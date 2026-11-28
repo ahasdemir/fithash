@@ -17,6 +17,35 @@ export type EquipmentType =
   | 'Kardiyo Cihazı' 
   | 'Diğer';
 
+/**
+ * Fine-grained muscle taxonomy used for substitution matching.
+ * Depth varies per group on purpose — see docs/muscle-taxonomy.md.
+ * `unknown` means "not classifiable"; such exercises are excluded from substitution
+ * rather than guessed.
+ */
+export type SubMuscle =
+  | 'upper-pec'
+  | 'mid-pec'
+  | 'front-delt'
+  | 'side-delt'
+  | 'rear-delt'
+  | 'upper-traps'
+  | 'mid-traps'
+  | 'lower-traps'
+  | 'lats'
+  | 'rotator-cuff'
+  | 'abs'
+  | 'quads'
+  | 'adductors'
+  | 'hamstrings'
+  | 'glutes'
+  | 'calves'
+  | 'tibialis'
+  | 'biceps'
+  | 'triceps'
+  | 'forearms'
+  | 'unknown';
+
 export interface Exercise {
   id: string;
   name: string;
@@ -24,6 +53,9 @@ export interface Exercise {
   equipment: EquipmentType;
   instructions?: string;
   targetMuscle?: string;
+  // Sub-muscle taxonomy (drives substitution matching). `muscleGroup` == `category`.
+  primaryMuscles?: SubMuscle[];
+  secondaryMuscles?: SubMuscle[];
   isCustom?: boolean;
   // Biomechanical & Hypertrophy Attributes (Phase 2 Spec)
   axialLoadingIndex?: 0 | 1 | 2 | 3;

@@ -121,23 +121,9 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
     onPressEdit(entry);
   };
 
-  const handleRowLongPress = () => {
-    if (isBusy || isDeletedPendingRefresh) return;
-    springTo(0);
-    onRequestDelete(entry);
-  };
-
   const handleSwipeDeletePress = () => {
     if (isBusy || isDeletedPendingRefresh) return;
     springTo(0);
-    onRequestDelete(entry);
-  };
-
-  const handleInlineDeletePress = () => {
-    if (isBusy || isDeletedPendingRefresh) return;
-    if (isSwipeOpenRef.current) {
-      springTo(0);
-    }
     onRequestDelete(entry);
   };
 
@@ -173,16 +159,14 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
             isError && styles.entryRowError,
           ]}
         >
-          {/* Main row content slot: tap to edit, long-press to delete */}
+          {/* Main row content slot: tap opens the edit sheet (delete lives there + swipe) */}
           <TouchableOpacity
             style={styles.entryMainTouch}
             onPress={handleRowPress}
-            onLongPress={handleRowLongPress}
-            delayLongPress={380}
             disabled={isBusy || isDeletedPendingRefresh}
             activeOpacity={0.78}
             accessibilityRole="button"
-            accessibilityLabel={`${entry.name}, ${entry.servingDescription || ''}, ${formatKcal(entry.calories)} kalori. Düzenlemek için dokun, silmek için basılı tut veya sola kaydır.`}
+            accessibilityLabel={`${entry.name}, ${entry.servingDescription || ''}, ${formatKcal(entry.calories)} kalori. Düzenlemek veya silmek için dokun.`}
             testID={`diary-row-edit-${entry.entryId}`}
           >
             <View style={styles.entryLeft}>
@@ -244,21 +228,6 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
               </Text>
             </View>
           </TouchableOpacity>
-
-          {/* Trailing delete button slot: independent 44x44 touch target, never swallowed by row edit */}
-          <TouchableOpacity
-            style={styles.inlineDeleteBtn}
-            onPress={handleInlineDeletePress}
-            disabled={isBusy || isDeletedPendingRefresh}
-            activeOpacity={0.72}
-            accessibilityRole="button"
-            accessibilityLabel={`${entry.name} kaydını sil`}
-            testID={`diary-row-delete-${entry.entryId}`}
-          >
-            <View style={styles.inlineDeleteIconWrap}>
-              <Ionicons name="trash-outline" size={16} color={colors.pastel.rose} />
-            </View>
-          </TouchableOpacity>
         </View>
       </Animated.View>
     </View>
@@ -303,7 +272,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       paddingLeft: 14,
-      paddingRight: 4,
+      paddingRight: 14,
       backgroundColor: colors.surface,
     },
     entryRowBusy: {

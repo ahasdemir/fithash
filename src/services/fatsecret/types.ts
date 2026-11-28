@@ -347,6 +347,10 @@ export interface FavoriteFoodRecord {
   name: string;
   brandName?: string;
   lastAmountLabel: string;
+  /** Numeric last amount expressed in `lastAmountUnit` (grams, ml, or count). */
+  lastAmount?: number;
+  /** Unit family of `lastAmount` so replay never mistakes units for grams. */
+  lastAmountUnit?: 'g' | 'ml' | 'count';
   lastUnits?: number;
   lastServingDescription?: string;
   lastCalories?: number;
@@ -385,6 +389,10 @@ export interface RecentFrequentFood {
   customFoodId?: string;
   /** Last logged numeric amount for instant one-tap confirm sheet hydration. */
   lastUnits?: number;
+  /** Last logged amount expressed in `lastAmountUnit` (grams, ml, or count). */
+  lastAmount?: number;
+  /** Unit family of `lastAmount`; replaying `lastUnits` as grams is forbidden. */
+  lastAmountUnit?: 'g' | 'ml' | 'count';
   /** Raw serving description from the most recent log entry. */
   lastServingDescription?: string;
   /** Last logged macro values for instant confirm-sheet preview without network calls. */
@@ -570,6 +578,12 @@ export interface QueuedResolvedPayload {
   idempotencyKey: string;
   name: string;
   request: LogFoodRequest;
+  /**
+   * `number_of_units` this request will produce, computed once at enqueue time via
+   * `computeItemExpectedUnits`. Duplicate detection must compare this against
+   * FatSecret's `numberOfUnits` — never raw grams/ml.
+   */
+  expectedUnits?: number;
 }
 
 export type OfflineQueueRecord =

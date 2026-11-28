@@ -6,7 +6,7 @@
  */
 
 import { FatSecretClient } from './client';
-import { buildLogFoodRequest } from './logQueue';
+import { buildLogFoodRequest, computeItemExpectedUnits } from './logQueue';
 import {
   describePreparationChoice,
   resolveServingAssumption,
@@ -485,11 +485,20 @@ export function buildQueuedPayloadsFromConfirmItems(
     if (!candidate) continue;
     try {
       const request = buildLogFoodRequest(item, date, meal);
+      let expectedUnits: number | undefined;
+      try {
+        expectedUnits = computeItemExpectedUnits(item);
+      } catch {
+        // Fall back to request.numberOfUnits at replay time.
+      }
       payloads.push({
         id: item.id,
         idempotencyKey: item.idempotencyKey,
         name: candidate.name,
         request,
+        ...(expectedUnits !== undefined && Number.isFinite(expectedUnits) && expectedUnits > 0
+          ? { expectedUnits }
+          : {}),
       });
     } catch {
       // Skip items with invalid conversion.

@@ -22,9 +22,18 @@ import { FILTER_CATEGORIES } from '../utils/exerciseHelpers';
 interface LibraryTabProps {
   workouts?: WorkoutSession[];
   prs?: Record<string, PersonalRecord>;
+  /**
+   * Rendered as the `Kütüphane` segment inside the Antrenman tab: hides the
+   * duplicate page title (the segmented control already labels the view).
+   */
+  embedded?: boolean;
 }
 
-export const LibraryTab: React.FC<LibraryTabProps> = ({ workouts = [], prs = {} }) => {
+export const LibraryTab: React.FC<LibraryTabProps> = ({
+  workouts = [],
+  prs = {},
+  embedded = false,
+}) => {
   const { mode } = useTheme();
   const insets = useSafeAreaInsets();
   const [exercises, setExercises] = useState<Exercise[]>([]);
@@ -112,11 +121,11 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({ workouts = [], prs = {} 
   }, [exercises, selectedCategory, searchQuery]);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, embedded && styles.containerEmbedded]}>
       {/* Top Title & Add Button */}
       <View style={styles.headerRow}>
         <View>
-          <Text style={styles.title}>Kütüphane</Text>
+          {!embedded && <Text style={styles.title}>Kütüphane</Text>}
           <Text style={styles.subtitle}>
             {filteredExercises.length} / {exercises.length} egzersiz
           </Text>
@@ -381,6 +390,9 @@ const createStyles = () =>
       flex: 1,
       backgroundColor: COLORS.background,
       padding: 16,
+    },
+    containerEmbedded: {
+      paddingTop: 4,
     },
     headerRow: {
       flexDirection: 'row',

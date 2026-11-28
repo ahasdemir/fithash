@@ -46,6 +46,10 @@ export interface DetailedNutritionModalProps {
   store: NutritionStore;
   endDate: string;
   dailyKcalTarget?: number;
+  /** False when the user has not set a calorie target — the target band is hidden. */
+  hasKcalTarget?: boolean;
+  /** Daily protein target in grams (shown as context when bodyweight is missing). */
+  proteinTargetG?: number;
   /** Stored bodyweight in kg; when absent or <= 0, Chart 3 is hidden entirely. */
   bodyWeightKg?: number;
 }
@@ -211,7 +215,9 @@ const CalorieBars30dCard: React.FC<{
   width: number;
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
-}> = ({ data, width, colors, styles }) => {
+  /** False when the user has not set a calorie target — band & judgement are hidden. */
+  hasKcalTarget?: boolean;
+}> = ({ data, width, colors, styles, hasKcalTarget = true }) => {
   const geom = useMemo(
     () => computeCalorieChartGeometry(data, width, CALORIE_CHART_HEIGHT),
     [data, width]
@@ -223,7 +229,9 @@ const CalorieBars30dCard: React.FC<{
         <View style={{ flex: 1 }}>
           <Text style={styles.cardTitle}>30 Günlük Kalori</Text>
           <Text style={styles.cardSubtitle}>
-            Hedef bant {data.bandLow}–{data.bandHigh} kcal ({data.target} ±150)
+            {hasKcalTarget
+              ? `Hedef bant ${data.bandLow}–${data.bandHigh} kcal (${data.target} ±150)`
+              : 'Kalori hedefi belirlenmedi · Ayarlar > Beslenme Hedefleri'}
           </Text>
         </View>
 
@@ -259,25 +267,29 @@ const CalorieBars30dCard: React.FC<{
           </G>
         ))}
 
-        {/* Target band (1600 ±150) */}
-        <Rect
-          x={geom.plotLeft}
-          y={geom.bandY}
-          width={geom.plotWidth}
-          height={geom.bandHeight}
-          fill={colors.pastel.greenBg}
-          opacity={0.75}
-        />
-        <Line
-          x1={geom.plotLeft}
-          y1={geom.targetY}
-          x2={geom.plotLeft + geom.plotWidth}
-          y2={geom.targetY}
-          stroke={colors.pastel.green}
-          strokeWidth={1}
-          strokeDasharray="3,3"
-          opacity={0.7}
-        />
+        {/* Target band (1600 ±150) — only when a real target exists */}
+        {hasKcalTarget ? (
+          <>
+            <Rect
+              x={geom.plotLeft}
+              y={geom.bandY}
+              width={geom.plotWidth}
+              height={geom.bandHeight}
+              fill={colors.pastel.greenBg}
+              opacity={0.75}
+            />
+            <Line
+              x1={geom.plotLeft}
+              y1={geom.targetY}
+              x2={geom.plotLeft + geom.plotWidth}
+              y2={geom.targetY}
+              stroke={colors.pastel.green}
+              strokeWidth={1}
+              strokeDasharray="3,3"
+              opacity={0.7}
+            />
+          </>
+        ) : null}
 
         {/* Daily calorie bars */}
         {geom.bars.map(bar => (
@@ -288,13 +300,16 @@ const CalorieBars30dCard: React.FC<{
             width={bar.width}
             height={bar.height}
             rx={1.5}
-            fill={bar.inTargetBand ? colors.pastel.green : colors.borderDark}
-            opacity={bar.inTargetBand ? 0.58 : 0.78}
+            fill={
+              hasKcalTarget && bar.inTargetBand ? colors.pastel.green : colors.borderDark
+            }
+            opacity={hasKcalTarget && bar.inTargetBand ? 0.58 : 0.78}
           />
         ))}
 
         {/* Target band label with contrasting backdrop, inset safely inside right plot edge */}
-        {(() => {
+        {hasKcalTarget
+          ? (() => {
           const bandLabel = `${data.target} ±150`;
           const pillW = Math.max(48, bandLabel.length * 5.2 + 8);
           const pillH = 13;
@@ -323,7 +338,8 @@ const CalorieBars30dCard: React.FC<{
               </SvgText>
             </G>
           );
-        })()}
+        })()
+          : null}
 
         {/* 7-day rolling average line */}
         {geom.rollingSegments.map((seg, idx) => (
@@ -1179,6 +1195,8 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
   store,
   endDate,
   dailyKcalTarget = DEFAULT_DAILY_KCAL_TARGET,
+  hasKcalTarget = true,
+  proteinTargetG,
   bodyWeightKg,
 }) => {
   const { colors } = useTheme();
@@ -1384,6 +1402,7 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                 width={chartWidth}
                 colors={colors}
                 styles={styles}
+                hasKcalTarget={hasKcalTarget}
               />
 
               {/* 2. Macro composition over 30 days as 100% stacked areas */}
@@ -1402,7 +1421,17 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                   colors={colors}
                   styles={styles}
                 />
-              ) : null}
+              ) : (
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>Protein / kg</Text>
+                  <Text style={styles.cardSubtitle}>
+                    {typeof proteinTargetG === 'number' && proteinTargetG > 0
+                      ? `Günlük protein hedefin ${Math.round(proteinTargetG)} g. `
+                      : ''}
+                    Bu grafik için Ayarlar &gt; Beslenme Hedefleri&apos;nden vücut ağırlığını gir.
+                  </Text>
+                </View>
+              )}
 
               {/* 4. Fibre & Sodium compact gauges (7d avg vs 30 g and 2300 mg) */}
               <MicroGaugesCard

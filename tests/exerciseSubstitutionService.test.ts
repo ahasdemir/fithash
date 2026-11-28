@@ -9,15 +9,18 @@ const byName = (name: string): Exercise => {
   return found;
 };
 
+const subsFor = (name: string) =>
+  getExerciseSubstitutes({ ...byName(name), lastWeight: 60, lastReps: 10, lastRir: 1 }, INITIAL_EXERCISES);
+
 const chestPool: Exercise[] = [
-  { id: 'src', name: 'Incline Dumbbell Press', category: 'Göğüs', equipment: 'Dumbbell', targetMuscle: 'Üst Göğüs' },
-  { id: 'e1', name: 'Dumbbell Flye', category: 'Göğüs', equipment: 'Dumbbell', targetMuscle: 'Göğüs İzolasyon' },
-  { id: 'e2', name: 'Cable Crossover / Fly', category: 'Göğüs', equipment: 'Kablo', targetMuscle: 'Alt & İç Göğüs' },
-  { id: 'e3', name: 'Barbell Bench Press', category: 'Göğüs', equipment: 'Barbell', targetMuscle: 'Orta Göğüs' },
+  { id: 'src', name: 'Incline Dumbbell Press', category: 'Göğüs', equipment: 'Dumbbell', targetMuscle: 'Üst Göğüs', primaryMuscles: ['upper-pec'], secondaryMuscles: ['mid-pec'] },
+  { id: 'e1', name: 'Dumbbell Flye', category: 'Göğüs', equipment: 'Dumbbell', targetMuscle: 'Göğüs İzolasyon', primaryMuscles: ['mid-pec'], secondaryMuscles: ['front-delt'] },
+  { id: 'e2', name: 'Cable Crossover / Fly', category: 'Göğüs', equipment: 'Kablo', targetMuscle: 'Alt & İç Göğüs', primaryMuscles: ['mid-pec'], secondaryMuscles: ['front-delt'] },
+  { id: 'e3', name: 'Barbell Bench Press', category: 'Göğüs', equipment: 'Barbell', targetMuscle: 'Orta Göğüs', primaryMuscles: ['mid-pec'], secondaryMuscles: ['triceps'] },
   // Same name as the source but different id: must be excluded.
-  { id: 'e5', name: 'Incline Dumbbell Press', category: 'Göğüs', equipment: 'Makine', targetMuscle: 'Üst Göğüs' },
+  { id: 'e5', name: 'Incline Dumbbell Press', category: 'Göğüs', equipment: 'Makine', targetMuscle: 'Üst Göğüs', primaryMuscles: ['upper-pec'] },
   // Unrelated cross-category exercise: must be excluded from the pool.
-  { id: 'e4', name: 'Barbell Back Squat', category: 'Bacak', equipment: 'Barbell', targetMuscle: 'Ön Bacak & Kalça' },
+  { id: 'e4', name: 'Barbell Back Squat', category: 'Bacak', equipment: 'Barbell', targetMuscle: 'Ön Bacak & Kalça', primaryMuscles: ['quads'], secondaryMuscles: ['glutes'] },
 ];
 
 const inclineSource = {
@@ -26,179 +29,158 @@ const inclineSource = {
   category: 'Göğüs' as const,
   equipment: 'Dumbbell',
   targetMuscle: 'Üst Göğüs',
+  primaryMuscles: ['upper-pec' as const],
+  secondaryMuscles: ['mid-pec' as const],
   lastWeight: 30,
   lastReps: 10,
   lastRir: 1,
 };
 
-describe('getExerciseSubstitutes — regression pairs & hard gates', () => {
-  it('1. Seated Cable Row -> Face Pull: score <= 40, capped at 35, not in top 3, labelled Farklı hareket modeli, no recommended weight', () => {
-    const src = byName('Seated Cable Row');
-    const result = getExerciseSubstitutes(
-      { ...src, lastWeight: 60, lastReps: 10, lastRir: 1 },
-      INITIAL_EXERCISES
-    );
+describe('getExerciseSubstitutes — the eight required pairs', () => {
+  it('1. Seated Cable Row -> Face Pull: <= 40 (capped 35), not in the top 3, labelled different pattern, no weight', () => {
+    const result = subsFor('Seated Cable Row');
 
-    const facePullIndex = result.findIndex(c => c.exercise.name === 'Face Pull');
-    expect(facePullIndex).toBeGreaterThanOrEqual(3);
+    const idx = result.findIndex(c => c.exercise.name === 'Face Pull');
+    expect(idx).toBeGreaterThanOrEqual(3);
 
-    const facePull = result[facePullIndex];
+    const facePull = result[idx];
     expect(facePull.matchScore).toBeLessThanOrEqual(40);
     expect(facePull.matchScore).toBeLessThanOrEqual(35);
     expect(facePull.patternMatch).toBe('MISMATCH');
+    expect(facePull.primaryOverlap).toBe('NONE');
     expect(facePull.isLessSuitable).toBe(true);
     expect(facePull.matchReason).toContain('Farklı hareket modeli');
     expect(facePull.recommendedStartingWeight).toBe(0);
+    // Rear delt is a shoulder muscle, not a back muscle: it must never sit in the row pool.
+    expect(facePull.primaryMuscles).toEqual(['rear-delt']);
 
-    // Top 3 must all be actual horizontal rows
-    const top3 = result.slice(0, 3);
-    top3.forEach(c => {
+    result.slice(0, 3).forEach(c => {
       expect(c.movementPattern).toBe('HORIZONTAL_PULL');
       expect(c.patternMatch).toBe('EXACT');
       expect(c.isLessSuitable).toBe(false);
     });
   });
 
-  it('2. Seated Cable Row -> Lat Pulldown: score in 55-75 (capped <= 60 as related pattern, no weight carry-over)', () => {
-    const src = byName('Seated Cable Row');
-    const result = getExerciseSubstitutes(
-      { ...src, lastWeight: 60, lastReps: 10 },
-      INITIAL_EXERCISES
-    );
-
-    const pulldown = result.find(c => c.exercise.name === 'Lat Pulldown');
+  it('2. Seated Cable Row -> Lat Pulldown: 55-75, related pattern, shared lats, no weight carry-over', () => {
+    const pulldown = subsFor('Seated Cable Row').find(c => c.exercise.name === 'Lat Pulldown');
     expect(pulldown).toBeDefined();
     expect(pulldown!.matchScore).toBeGreaterThanOrEqual(55);
     expect(pulldown!.matchScore).toBeLessThanOrEqual(75);
-    expect(pulldown!.matchScore).toBeLessThanOrEqual(60);
     expect(pulldown!.patternMatch).toBe('RELATED');
+    expect(pulldown!.primaryOverlap).toBe('PARTIAL');
+    expect(pulldown!.sharedPrimaryMuscles).toContain('lats');
     expect(pulldown!.isLessSuitable).toBe(false);
     expect(pulldown!.recommendedStartingWeight).toBe(0);
   });
 
-  it('3. Bench Press -> Cable Fly: allowed in main list, strictly below a second bench variant', () => {
-    const src = byName('Barbell Bench Press');
-    const result = getExerciseSubstitutes(
-      { ...src, lastWeight: 100, lastReps: 8 },
-      INITIAL_EXERCISES
-    );
+  it('3. Bench Press -> Incline Press: 60-80, same pattern but a different pec region', () => {
+    const result = subsFor('Barbell Bench Press');
+
+    for (const name of ['Incline Barbell Bench Press', 'Incline Press MCH']) {
+      const incline = result.find(c => c.exercise.name === name);
+      expect(incline, name).toBeDefined();
+      expect(incline!.matchScore).toBeGreaterThanOrEqual(60);
+      expect(incline!.matchScore).toBeLessThanOrEqual(80);
+      expect(incline!.patternMatch).toBe('EXACT');
+      // Different region: partial overlap, so the load is NOT carried over.
+      expect(incline!.primaryOverlap).toBe('PARTIAL');
+      expect(incline!.primaryMuscles).toContain('upper-pec');
+      expect(incline!.recommendedStartingWeight).toBe(0);
+    }
+  });
+
+  it('4. Bench Press -> Cable Fly: 45-65, same region but a different pattern, below the press variants', () => {
+    const result = subsFor('Barbell Bench Press');
 
     const cableFly = result.find(c => c.exercise.name === 'Cable Crossover / Fly');
     const benchMch = result.find(c => c.exercise.name === 'Bench Press MCH');
     const inclineBarbell = result.find(c => c.exercise.name === 'Incline Barbell Bench Press');
 
     expect(cableFly).toBeDefined();
-    expect(benchMch).toBeDefined();
-    expect(inclineBarbell).toBeDefined();
-
-    expect(cableFly!.isLessSuitable).toBe(false);
-    expect(cableFly!.patternMatch).toBe('RELATED');
+    expect(cableFly!.matchScore).toBeGreaterThanOrEqual(45);
+    expect(cableFly!.matchScore).toBeLessThanOrEqual(65);
     expect(cableFly!.matchScore).toBeLessThanOrEqual(60);
+    expect(cableFly!.patternMatch).toBe('RELATED');
+    expect(cableFly!.primaryOverlap).toBe('FULL');
+    expect(cableFly!.isLessSuitable).toBe(false);
     expect(cableFly!.recommendedStartingWeight).toBe(0);
 
-    expect(benchMch!.patternMatch).toBe('EXACT');
     expect(benchMch!.matchScore).toBeGreaterThan(cableFly!.matchScore);
     expect(inclineBarbell!.matchScore).toBeGreaterThan(cableFly!.matchScore);
   });
 
-  it('4. Leg Extension -> Squat: hard-capped <= 35, labelled Farklı hareket modeli, collapsed', () => {
-    const src = byName('Leg Extension');
-    const result = getExerciseSubstitutes(
-      { ...src, lastWeight: 50, lastReps: 12 },
-      INITIAL_EXERCISES
-    );
+  it('5. Leg Extension -> Squat: 55-75, shared quads primary, different pattern', () => {
+    const result = subsFor('Leg Extension');
 
-    const backSquat = result.find(c => c.exercise.name === 'Barbell Back Squat');
-    const hackSquat = result.find(c => c.exercise.name === 'Hack Squat Machine');
-
-    expect(backSquat).toBeDefined();
-    expect(backSquat!.matchScore).toBeLessThanOrEqual(35);
-    expect(backSquat!.patternMatch).toBe('MISMATCH');
-    expect(backSquat!.isLessSuitable).toBe(true);
-    expect(backSquat!.matchReason).toContain('Farklı hareket modeli');
-    expect(backSquat!.recommendedStartingWeight).toBe(0);
-
-    expect(hackSquat).toBeDefined();
-    expect(hackSquat!.matchScore).toBeLessThanOrEqual(35);
-    expect(hackSquat!.isLessSuitable).toBe(true);
+    const squat = result.find(c => c.exercise.name === 'Barbell Back Squat');
+    expect(squat).toBeDefined();
+    expect(squat!.matchScore).toBeGreaterThanOrEqual(55);
+    expect(squat!.matchScore).toBeLessThanOrEqual(75);
+    expect(squat!.patternMatch).toBe('RELATED');
+    expect(squat!.primaryOverlap).toBe('FULL');
+    expect(squat!.sharedPrimaryMuscles).toEqual(['quads']);
+    expect(squat!.isLessSuitable).toBe(false);
+    expect(squat!.recommendedStartingWeight).toBe(0);
   });
 
-  it('5. Lat Pulldown -> Pull-Up: score >= 75, exact pattern match, carries over weight', () => {
-    const src = byName('Lat Pulldown');
-    const result = getExerciseSubstitutes(
-      { ...src, lastWeight: 65, lastReps: 10 },
-      INITIAL_EXERCISES
-    );
-
-    const pullUp = result.find(c => c.exercise.name === 'Pull-Up');
-    expect(pullUp).toBeDefined();
-    expect(pullUp!.matchScore).toBeGreaterThanOrEqual(75);
-    expect(pullUp!.patternMatch).toBe('EXACT');
-    expect(pullUp!.isLessSuitable).toBe(false);
-    expect(pullUp!.recommendedStartingWeight).toBeGreaterThan(0);
+  it('6. Leg Curl -> Leg Extension: <= 40 (hamstrings vs quads, different pattern)', () => {
+    const legExt = subsFor('Leg Curl').find(c => c.exercise.name === 'Leg Extension');
+    expect(legExt).toBeDefined();
+    expect(legExt!.matchScore).toBeLessThanOrEqual(40);
+    expect(legExt!.patternMatch).toBe('MISMATCH');
+    expect(legExt!.primaryOverlap).toBe('NONE');
+    expect(legExt!.isLessSuitable).toBe(true);
+    expect(legExt!.recommendedStartingWeight).toBe(0);
   });
 
-  it('6. Romanian Deadlift -> Leg Curl: mid score, strictly below top HINGE substitutes (for both RDL variants)', () => {
-    for (const rdlName of ['Romanian Deadlift (RDL)', 'Dumbbell Romanian Deadlift']) {
-      const src = byName(rdlName);
-      const result = getExerciseSubstitutes(
-        { ...src, lastWeight: 80, lastReps: 8 },
-        INITIAL_EXERCISES
-      );
+  it('7. Shrug -> Seated Cable Row: low score, different pattern and different primary', () => {
+    const row = subsFor('Barbell Shrug').find(c => c.exercise.name === 'Seated Cable Row');
+    expect(row).toBeDefined();
+    expect(row!.matchScore).toBeLessThanOrEqual(40);
+    expect(row!.patternMatch).toBe('MISMATCH');
+    expect(row!.isLessSuitable).toBe(true);
+    expect(row!.recommendedStartingWeight).toBe(0);
 
-      const legCurlIdx = result.findIndex(c => c.exercise.name === 'Leg Curl');
-      expect(legCurlIdx, `for ${rdlName}`).toBeGreaterThan(0);
-
-      const legCurl = result[legCurlIdx];
-      expect(legCurl.matchScore).toBeGreaterThanOrEqual(40);
-      expect(legCurl.matchScore).toBeLessThanOrEqual(60);
-      expect(legCurl.patternMatch).toBe('RELATED');
-      expect(legCurl.isLessSuitable).toBe(false);
-      expect(legCurl.recommendedStartingWeight).toBe(0);
-
-      // Top candidate must be an exact HINGE match scoring well above Leg Curl
-      expect(result[0].movementPattern).toBe('HINGE');
-      expect(result[0].patternMatch).toBe('EXACT');
-      expect(result[0].matchScore).toBeGreaterThan(legCurl.matchScore);
-    }
+    // The only real substitute for a shrug is other direct trap work.
+    const traps = subsFor('Barbell Shrug')[0];
+    expect(traps.exercise.name).toBe('Dumbbell Shrug');
+    expect(traps.matchScore).toBeGreaterThanOrEqual(80);
   });
 
-  it('7. Global invariant: no candidate above 60 without an exact matching pattern, and no weight carry-over on non-exact pattern', () => {
+  it('8. Invariant: no candidate above 60 without an exact pattern match, ever', () => {
     for (const src of INITIAL_EXERCISES) {
-      const subs = getExerciseSubstitutes(
-        { ...src, lastWeight: 60, lastReps: 10 },
-        INITIAL_EXERCISES
-      );
+      const subs = getExerciseSubstitutes({ ...src, lastWeight: 60, lastReps: 10 }, INITIAL_EXERCISES);
       for (const c of subs) {
         if (c.patternMatch !== 'EXACT') {
-          expect(
-            c.matchScore,
-            `${src.name} -> ${c.exercise.name} (${c.patternMatch})`
-          ).toBeLessThanOrEqual(60);
-          expect(
-            c.recommendedStartingWeight,
-            `${src.name} -> ${c.exercise.name} should not carry over weight`
-          ).toBe(0);
+          expect(c.matchScore, `${src.name} -> ${c.exercise.name} (${c.patternMatch})`).toBeLessThanOrEqual(60);
+          expect(c.recommendedStartingWeight, `${src.name} -> ${c.exercise.name}`).toBe(0);
         }
         if (c.patternMatch === 'MISMATCH') {
           expect(c.matchScore).toBeLessThanOrEqual(35);
           expect(c.isLessSuitable).toBe(true);
           expect(c.matchReason).toContain('Farklı hareket modeli');
         }
+        if (c.primaryOverlap === 'NONE') {
+          expect(c.matchScore, `${src.name} -> ${c.exercise.name} has no shared primary`).toBeLessThanOrEqual(40);
+        }
+        if (c.recommendedStartingWeight > 0) {
+          expect(c.patternMatch).toBe('EXACT');
+          expect(c.primaryOverlap).toBe('FULL');
+        }
       }
     }
   });
 });
 
-describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering', () => {
+describe('getExerciseSubstitutes — taxonomy gates & pool filtering', () => {
   it('filters same-id, same-name and unrelated cross-category exercises out of the pool', () => {
     const result = getExerciseSubstitutes(inclineSource, chestPool);
     expect(result.map(c => c.exercise.id).sort()).toEqual(['e1', 'e2', 'e3']);
   });
 
-  it('ranks exact-pattern press above related flyes when swapping Incline Dumbbell Press', () => {
+  it('ranks an exact-pattern press above related flyes when swapping Incline Dumbbell Press', () => {
     const result = getExerciseSubstitutes(inclineSource, chestPool);
-    expect(result[0].exercise.id).toBe('e3'); // Barbell Bench Press (HORIZONTAL_PUSH)
+    expect(result[0].exercise.id).toBe('e3'); // Barbell Bench Press
     expect(result[0].patternMatch).toBe('EXACT');
     expect(result[0].matchScore).toBeGreaterThan(60);
 
@@ -208,12 +190,13 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
     expect(flye.recommendedStartingWeight).toBe(0);
   });
 
-  it('caps score at 45 when prime-mover targetMuscle sets have no intersection even on the same pattern', () => {
+  it('caps at 40 when the primary sub-muscles do not intersect, even on the same movement pattern', () => {
     const source = {
-      name: 'Custom Dumbbell Press',
+      name: 'Özel Göğüs Presi',
       category: 'Göğüs' as const,
       equipment: 'Dumbbell',
       targetMuscle: 'Ön Omuz',
+      primaryMuscles: ['front-delt' as const],
     };
     const pool: Exercise[] = [
       {
@@ -222,21 +205,54 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
         category: 'Göğüs',
         equipment: 'Dumbbell',
         targetMuscle: 'Üst Göğüs',
+        primaryMuscles: ['upper-pec'],
       },
     ];
     const [cand] = getExerciseSubstitutes(source, pool);
     expect(cand.patternMatch).toBe('EXACT');
-    expect(cand.matchScore).toBeLessThanOrEqual(45);
-    expect(cand.matchReason).toContain('Farklı birincil kas grubu');
+    expect(cand.primaryOverlap).toBe('NONE');
+    expect(cand.matchScore).toBeLessThanOrEqual(40);
+    expect(cand.matchReason).toContain('Farklı birincil kas bölgesi');
+    expect(cand.recommendedStartingWeight).toBe(0);
   });
 
-  it('applies equipment leverage ratios only when movement pattern matches exactly', () => {
-    // Dumbbell -> Barbell (2.2x): Incline Dumbbell Press (30 kg) -> Barbell Bench Press (65 kg)
-    const inclineResult = getExerciseSubstitutes(inclineSource, chestPool);
-    const bench = inclineResult.find(c => c.exercise.id === 'e3')!;
-    expect(bench.recommendedStartingWeight).toBe(65);
+  it('excludes exercises whose muscles are UNKNOWN instead of guessing them', () => {
+    const pool: Exercise[] = [
+      { id: 'u1', name: 'Gizemli Alet', category: 'Sırt', equipment: 'Makine', primaryMuscles: ['unknown'] },
+      { id: 'u2', name: 'Lat Pulldown', category: 'Sırt', equipment: 'Kablo', primaryMuscles: ['lats'] },
+    ];
+    const result = getExerciseSubstitutes(
+      { name: 'Seated Cable Row', category: 'Sırt', equipment: 'Kablo', primaryMuscles: ['lats', 'mid-traps'] },
+      pool
+    );
+    expect(result.map(c => c.exercise.id)).toEqual(['u2']);
+  });
 
-    // Barbell -> Machine (1.05x): Barbell Bench Press (100 kg) -> Bench Press MCH (105 kg)
+  it('classifies legacy custom candidates that have no muscle fields yet', () => {
+    const pool: Exercise[] = [
+      // Persisted before the taxonomy: no primaryMuscles/secondaryMuscles.
+      { id: 'legacy', name: 'Cable Row', category: 'Sırt', equipment: 'Kablo', targetMuscle: 'Orta Sırt' },
+    ];
+    const [legacy] = getExerciseSubstitutes(
+      { name: 'Seated Cable Row', category: 'Sırt', equipment: 'Kablo', primaryMuscles: ['lats', 'mid-traps'] },
+      pool
+    );
+    expect(legacy).toBeDefined();
+    expect(legacy.primaryMuscles).toEqual(['lats', 'mid-traps']);
+    expect(legacy.patternMatch).toBe('EXACT');
+    expect(legacy.matchScore).toBeGreaterThan(60);
+  });
+
+  it('returns no substitutes for a source that cannot be classified', () => {
+    const result = getExerciseSubstitutes(
+      { name: 'Bilinmeyen Hareket', category: 'Kardiyo', equipment: 'Kardiyo Cihazı', primaryMuscles: ['unknown'] },
+      INITIAL_EXERCISES
+    );
+    expect(result).toEqual([]);
+  });
+
+  it('applies equipment leverage ratios only when pattern matches AND primary overlap is full', () => {
+    // Barbell -> Machine (1.05x) on a full mid-pec overlap: 100 kg -> 105 kg
     const [machine] = getExerciseSubstitutes(
       {
         name: 'Barbell Bench Press',
@@ -253,14 +269,22 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
           category: 'Göğüs',
           equipment: 'Makine',
           targetMuscle: 'Orta Göğüs',
+          primaryMuscles: ['mid-pec'],
         },
       ]
     );
     expect(machine.recommendedStartingWeight).toBe(105);
     expect(machine.matchScore).toBeGreaterThanOrEqual(80);
+    expect(machine.primaryOverlap).toBe('FULL');
+
+    // Dumbbell -> Barbell on a *partial* (region-adjacent) overlap: no carry-over.
+    const inclineBench = getExerciseSubstitutes(inclineSource, chestPool).find(c => c.exercise.id === 'e3')!;
+    expect(inclineBench.patternMatch).toBe('EXACT');
+    expect(inclineBench.primaryOverlap).toBe('PARTIAL');
+    expect(inclineBench.recommendedStartingWeight).toBe(0);
   });
 
-  it('resolves targetMuscle from the library when caller omits it (ActiveWorkoutModal / RoutineBuilderModal)', () => {
+  it('resolves muscles from the library when the caller omits them (ActiveWorkoutModal / RoutineBuilderModal)', () => {
     const result = getExerciseSubstitutes(
       {
         id: 'ex_seated_cable_row',
@@ -281,9 +305,9 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
 
   it('discards higher-axial candidates when lowerAxialOnly is requested', () => {
     const legsPool: Exercise[] = [
-      { id: 'd1', name: 'Barbell Deadlift', category: 'Bacak', equipment: 'Barbell', targetMuscle: 'Arka Zincir & Bel' },
-      { id: 'h1', name: 'Hack Squat Machine', category: 'Bacak', equipment: 'Makine', targetMuscle: 'Ön Bacak (Quadriceps)' },
-      { id: 'b1', name: 'Bulgarian Split Squat', category: 'Bacak', equipment: 'Dumbbell', targetMuscle: 'Tek Bacak & Kalça' },
+      { id: 'd1', name: 'Barbell Deadlift', category: 'Bacak', equipment: 'Barbell', targetMuscle: 'Arka Zincir & Bel', primaryMuscles: ['hamstrings'] },
+      { id: 'h1', name: 'Hack Squat Machine', category: 'Bacak', equipment: 'Makine', targetMuscle: 'Ön Bacak (Quadriceps)', primaryMuscles: ['quads'] },
+      { id: 'b1', name: 'Bulgarian Split Squat', category: 'Bacak', equipment: 'Dumbbell', targetMuscle: 'Tek Bacak & Kalça', primaryMuscles: ['quads'] },
     ];
     const source = {
       name: 'Leg Press',
@@ -302,7 +326,7 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
     expect(lowerAxial.map(c => c.exercise.id)).toEqual(['h1']);
   });
 
-  it('caps the match score at 100 for identical-biomechanics twins', () => {
+  it('scores identical-biomechanics twins at 90+ and carries the load over', () => {
     const source = {
       name: 'Cable Crossover / Fly',
       category: 'Göğüs' as const,
@@ -312,10 +336,11 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
       lastReps: 12,
     };
     const candidates: Exercise[] = [
-      { id: 'cf', name: 'Cable Fly', category: 'Göğüs', equipment: 'Kablo', targetMuscle: 'İç Göğüs' },
+      { id: 'cf', name: 'Cable Fly', category: 'Göğüs', equipment: 'Kablo', targetMuscle: 'İç Göğüs', primaryMuscles: ['mid-pec'] },
     ];
     const [fly] = getExerciseSubstitutes(source, candidates);
-    expect(fly.matchScore).toBe(100);
+    expect(fly.matchScore).toBeGreaterThanOrEqual(90);
+    expect(fly.matchScore).toBeLessThanOrEqual(100);
     expect(fly.recommendedStartingWeight).toBe(40);
   });
 
@@ -329,7 +354,7 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
       lastReps: 5,
     };
     const candidates: Exercise[] = [
-      { id: 'cp', name: 'Cable Pullover', category: 'Sırt', equipment: 'Kablo', targetMuscle: 'Kanat (Latissimus)' },
+      { id: 'cp', name: 'Cable Pullover', category: 'Sırt', equipment: 'Kablo', targetMuscle: 'Kanat (Latissimus)', primaryMuscles: ['lats'] },
     ];
     const [pullover] = getExerciseSubstitutes(source, candidates);
     expect(pullover.patternMatch).toBe('MISMATCH');
@@ -338,16 +363,12 @@ describe('getExerciseSubstitutes — gates, leverage carry-over & pool filtering
   });
 
   it('recommends zero weight when the source has no load history', () => {
-    const result = getExerciseSubstitutes(
-      { name: 'Incline Dumbbell Press', category: 'Göğüs' },
-      chestPool
-    );
+    const result = getExerciseSubstitutes({ name: 'Incline Dumbbell Press', category: 'Göğüs' }, chestPool);
     expect(result.length).toBeGreaterThan(0);
     result.forEach(c => expect(c.recommendedStartingWeight).toBe(0));
   });
 
   it('returns an empty list when pool is empty', () => {
-    const result = getExerciseSubstitutes(inclineSource, []);
-    expect(result).toEqual([]);
+    expect(getExerciseSubstitutes(inclineSource, [])).toEqual([]);
   });
 });

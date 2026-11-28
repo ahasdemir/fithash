@@ -24,6 +24,10 @@ export interface AppSettings {
   weeklyTargetHistory?: Record<string, number>; // 'YYYY-MM-DD' (Monday of week) -> target days (1-7)
   /** Optional user bodyweight in kg; never defaulted if unset. */
   bodyWeightKg?: number;
+  /** Optional daily calorie goal (kcal) shown on Bugün / Beslenme / Analiz. */
+  dailyKcalTarget?: number;
+  /** Optional daily protein goal (grams). Falls back to bodyweight × 1.6 g/kg. */
+  dailyProteinTargetG?: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

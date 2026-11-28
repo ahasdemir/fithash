@@ -16,6 +16,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { foldTurkishDiacritics } from './client';
 import { dateToEpochDay } from './date';
+import {
+  formatAmountModelLabel,
+  resolveDiaryEntryAmountModel,
+} from './entryAmount';
 import { buildConfirmItemsFromDiaryEntries } from './resolver';
 import { CUSTOM_FOOD_TYPE, CustomBrandedFood, loadCustomFoods } from './searchCustomFoods';
 import { NutritionStore } from './store';
@@ -24,6 +28,7 @@ import {
   DiaryDay,
   DiaryEntry,
   FavoriteFoodRecord,
+  FoodDetail,
   MealType,
   RecentFrequentFood,
 } from './types';
@@ -35,82 +40,19 @@ export const FAVORITE_FOODS_STORAGE_KEY = '@fithash/fatsecret_favorite_foods_v1'
 
 export const FAVORITE_LIMIT_MESSAGE = `En fazla ${MAX_FAVORITE_FOODS} favori besin sabitleyebilirsin.`;
 
-function formatAmountNumber(value: number): string {
-  const safe = Number.isFinite(value) && value > 0 ? value : 1;
-  const rounded = Math.round(safe * 10) / 10;
-  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
-}
-
 /**
  * Extracts a clean Turkish amount string for a logged `DiaryEntry`,
  * e.g. `"150 g"`, `"200 ml"`, `"2 adet"`, `"1 dilim"`, `"1 porsiyon"`.
+ *
+ * The amount is rebuilt from the entry's serving lineage: with authoritative
+ * `foodDetail` metadata the stored `numberOfUnits` is multiplied by the serving's
+ * gram weight. Without it, a leading `"5 g"` description is treated as the size of
+ * one serving, so `numberOfUnits = 30` becomes `150 g` instead of `30 g`.
  * Designed to round-trip cleanly through `parseMealInput`.
  */
-export function formatEntryAmountLabel(entry: DiaryEntry): string {
-  const units = entry.numberOfUnits > 0 ? entry.numberOfUnits : 1;
-  const numStr = formatAmountNumber(units);
-  const desc = (entry.servingDescription ?? '').trim();
-
-  // Pure or leading gram description: "150 g", "150 g Tavuk Göğsü", "100 gr ..."
-  const gramMatch = /^\s*(\d+(?:[.,]\d+)?)\s*(g|gr|gram|grams)\b/i.exec(desc);
-  if (gramMatch || desc.toLowerCase() === 'g') {
-    return `${numStr} g`;
-  }
-
-  // Pure or leading ml description: "200 ml", "200 ml Süt"
-  const mlMatch = /^\s*(\d+(?:[.,]\d+)?)\s*(ml|milliliters?|millilitres?)\b/i.exec(desc);
-  if (mlMatch || desc.toLowerCase() === 'ml') {
-    return `${numStr} ml`;
-  }
-
-  // Leading oz description
-  const ozMatch = /^\s*(\d+(?:[.,]\d+)?)\s*(oz|ounces?)\b/i.exec(desc);
-  if (ozMatch) {
-    return `${numStr} oz`;
-  }
-
-  // Known count units at start of description (e.g. "2 large Egg", "1 cup Rice", "2 slices Bread")
-  const countUnitMatch =
-    /^\s*\d+(?:[.,]\d+)?\s*(cups?|bardak|slices?|dilim|pieces?|adet|tane|large|medium|small|extra\s+large|whole|scoops?|ölçek|olcek|tbsp|tablespoons?|tsp|teaspoons?|bowls?|kase|packs?|paket|cans?|kutu|bottles?|şişe|sise|bars?|servings?|porsiyon)\b/i.exec(
-      desc
-    );
-
-  if (countUnitMatch) {
-    const rawUnit = countUnitMatch[1].toLowerCase().replace(/\s+/g, ' ');
-    if (rawUnit.startsWith('cup') || rawUnit === 'bardak') return `${numStr} bardak`;
-    if (rawUnit.startsWith('slice') || rawUnit === 'dilim') return `${numStr} dilim`;
-    if (
-      rawUnit.startsWith('piece') ||
-      rawUnit === 'adet' ||
-      rawUnit === 'tane' ||
-      rawUnit === 'large' ||
-      rawUnit === 'medium' ||
-      rawUnit === 'small' ||
-      rawUnit === 'extra large' ||
-      rawUnit === 'whole'
-    ) {
-      return `${numStr} adet`;
-    }
-    if (rawUnit.startsWith('scoop') || rawUnit === 'ölçek' || rawUnit === 'olcek') {
-      return `${numStr} ölçek`;
-    }
-    if (rawUnit === 'tbsp' || rawUnit.startsWith('tablespoon')) {
-      return `${numStr} yemek kaşığı`;
-    }
-    if (rawUnit === 'tsp' || rawUnit.startsWith('teaspoon')) {
-      return `${numStr} çay kaşığı`;
-    }
-    if (rawUnit.startsWith('bowl') || rawUnit === 'kase') return `${numStr} kase`;
-    if (rawUnit.startsWith('pack') || rawUnit === 'paket') return `${numStr} paket`;
-    if (rawUnit.startsWith('can') || rawUnit === 'kutu') return `${numStr} kutu`;
-    if (rawUnit.startsWith('bottle') || rawUnit === 'şişe' || rawUnit === 'sise') {
-      return `${numStr} şişe`;
-    }
-    if (rawUnit.startsWith('bar')) return `${numStr} bar`;
-    return `${numStr} porsiyon`;
-  }
-
-  return `${numStr} porsiyon`;
+export function formatEntryAmountLabel(entry: DiaryEntry, foodDetail?: FoodDetail | null): string {
+  const model = resolveDiaryEntryAmountModel(entry, foodDetail);
+  return formatAmountModelLabel(entry, model);
 }
 
 // --- AsyncStorage Favorites Persistence (max 5, decoupled from diary deletions) ---
@@ -137,6 +79,11 @@ function normalizeFavoriteRecord(raw: unknown): FavoriteFoodRecord | null {
         ? obj.lastAmountLabel.trim()
         : '100 g',
     lastUnits: numOrUndef(obj.lastUnits),
+    lastAmount: numOrUndef(obj.lastAmount),
+    lastAmountUnit:
+      obj.lastAmountUnit === 'g' || obj.lastAmountUnit === 'ml' || obj.lastAmountUnit === 'count'
+        ? obj.lastAmountUnit
+        : undefined,
     lastServingDescription:
       typeof obj.lastServingDescription === 'string' && obj.lastServingDescription.trim()
         ? obj.lastServingDescription.trim()
@@ -199,6 +146,8 @@ export function toFavoriteFoodRecord(
     brandName: food.brandName,
     lastAmountLabel: food.lastAmountLabel,
     lastUnits: food.lastUnits,
+    lastAmount: 'lastAmount' in food ? food.lastAmount : undefined,
+    lastAmountUnit: 'lastAmountUnit' in food ? food.lastAmountUnit : undefined,
     lastServingDescription: food.lastServingDescription,
     lastCalories: food.lastCalories,
     lastProtein: food.lastProtein,
@@ -357,6 +306,8 @@ export function computeRecentFrequentFoods(
   options: {
     limit?: number;
     favorites?: readonly FavoriteFoodRecord[];
+    /** Permanent-cache `getFood` metadata keyed by foodId for unit-exact labels. */
+    foodDetails?: ReadonlyMap<string, FoodDetail>;
   } = {}
 ): RecentFrequentFood[] {
   const limit = Math.max(1, Math.floor(options.limit ?? RECENT_FOODS_LIMIT));
@@ -381,6 +332,8 @@ export function computeRecentFrequentFoods(
     brandName?: string;
     lastAmountLabel: string;
     lastUnits?: number;
+    lastAmount?: number;
+    lastAmountUnit?: 'g' | 'ml' | 'count';
     lastServingDescription?: string;
     lastCalories?: number;
     lastProtein?: number;
@@ -416,7 +369,9 @@ export function computeRecentFrequentFoods(
           : `name:${foldedName}`;
 
       const displayName = customMatch ? customMatch.displayName : name;
-      const lastAmountLabel = formatEntryAmountLabel(entry);
+      const foodDetail = entry.foodId ? options.foodDetails?.get(entry.foodId) ?? null : null;
+      const amountModel = resolveDiaryEntryAmountModel(entry, foodDetail);
+      const lastAmountLabel = formatAmountModelLabel(entry, amountModel);
       const existing = byKey.get(key);
 
       if (existing) {
@@ -426,6 +381,8 @@ export function computeRecentFrequentFoods(
         existing.lastOrder = orderCounter;
         existing.lastAmountLabel = lastAmountLabel;
         existing.lastUnits = entry.numberOfUnits;
+        existing.lastAmount = amountModel.amount;
+        existing.lastAmountUnit = amountModel.unit;
         existing.lastServingDescription = entry.servingDescription;
         existing.lastCalories = entry.calories;
         existing.lastProtein = entry.protein;
@@ -442,6 +399,8 @@ export function computeRecentFrequentFoods(
           brandName: customMatch?.brandName ?? entry.brandName,
           lastAmountLabel,
           lastUnits: entry.numberOfUnits,
+          lastAmount: amountModel.amount,
+          lastAmountUnit: amountModel.unit,
           lastServingDescription: entry.servingDescription,
           lastCalories: entry.calories,
           lastProtein: entry.protein,
@@ -484,6 +443,8 @@ export function computeRecentFrequentFoods(
         brandName: fav.brandName,
         lastAmountLabel: fav.lastAmountLabel,
         lastUnits: fav.lastUnits,
+        lastAmount: fav.lastAmount,
+        lastAmountUnit: fav.lastAmountUnit,
         lastServingDescription: fav.lastServingDescription,
         lastCalories: fav.lastCalories,
         lastProtein: fav.lastProtein,
@@ -531,6 +492,8 @@ export function computeRecentFrequentFoods(
     isCustom: item.isCustom,
     ...(item.customFoodId ? { customFoodId: item.customFoodId } : {}),
     ...(item.lastUnits !== undefined ? { lastUnits: item.lastUnits } : {}),
+    ...(item.lastAmount !== undefined ? { lastAmount: item.lastAmount } : {}),
+    ...(item.lastAmountUnit !== undefined ? { lastAmountUnit: item.lastAmountUnit } : {}),
     ...(item.lastServingDescription !== undefined
       ? { lastServingDescription: item.lastServingDescription }
       : {}),
@@ -574,9 +537,35 @@ export async function readRecentFrequentFoodsFromCache(
     return [];
   }
 
+  // Unit-exact amount labels: read authoritative serving metadata from the
+  // permanent food cache only (never the network).
+  const foodDetails = new Map<string, FoodDetail>();
+  if (store.peekCachedFood) {
+    const ids: string[] = [];
+    for (const day of days) {
+      for (const entry of day.entries) {
+        const id = (entry.foodId ?? '').trim();
+        if (id && entry.servingId && !ids.includes(id)) ids.push(id);
+        if (ids.length >= 24) break;
+      }
+      if (ids.length >= 24) break;
+    }
+    await Promise.all(
+      ids.map(async id => {
+        try {
+          const detail = await store.peekCachedFood(id);
+          if (detail && detail.servings.length > 0) foodDetails.set(id, detail);
+        } catch {
+          // Ignore cache read failure; labels fall back to description parsing.
+        }
+      })
+    );
+  }
+
   return computeRecentFrequentFoods(days, customFoods, {
     limit: options.limit ?? RECENT_FOODS_LIMIT,
     favorites,
+    foodDetails,
   });
 }
 
@@ -607,34 +596,58 @@ function parseAmountLabelFallback(label: string): { units: number; servingDescri
  */
 export function buildConfirmItemFromRecentFood(
   item: RecentFrequentFood,
-  meal: MealType
+  meal: MealType,
+  options: { foodDetail?: FoodDetail | null } = {}
 ): ConfirmItem {
   const fallback = parseAmountLabelFallback(item.lastAmountLabel);
-  const units =
+  const storedUnits =
     typeof item.lastUnits === 'number' && Number.isFinite(item.lastUnits) && item.lastUnits > 0
       ? item.lastUnits
       : fallback.units;
+  const numericLastAmount =
+    typeof item.lastAmount === 'number' && Number.isFinite(item.lastAmount) && item.lastAmount > 0
+      ? item.lastAmount
+      : null;
+
+  // With authoritative metadata the raw stored units are replayed and the serving
+  // math rebuilds grams. Without metadata, replay the resolved amount in its own
+  // unit family so it is never mistaken for grams.
+  const numberOfUnits = options.foodDetail
+    ? storedUnits
+    : numericLastAmount !== null && item.lastAmountUnit
+      ? numericLastAmount
+      : storedUnits;
+
   const servingDescription =
     item.lastServingDescription && item.lastServingDescription.trim().length > 0
       ? item.lastServingDescription.trim()
-      : fallback.servingDescription;
+      : numericLastAmount !== null && item.lastAmountUnit && item.lastAmountUnit !== 'count'
+        ? `${numericLastAmount} ${item.lastAmountUnit}`
+        : fallback.servingDescription;
 
   const syntheticEntry: DiaryEntry = {
     entryId: `recent:${item.key}`,
     foodId: item.foodId,
-    servingId: item.servingId ?? 'default',
+    servingId: item.servingId,
     name: item.name,
     brandName: item.brandName,
     meal,
     servingDescription,
-    numberOfUnits: units,
+    numberOfUnits,
     calories: item.lastCalories ?? 0,
     protein: item.lastProtein ?? 0,
     carbs: item.lastCarbs ?? 0,
     fat: item.lastFat ?? 0,
   };
 
-  const [confirmItem] = buildConfirmItemsFromDiaryEntries([syntheticEntry], meal);
+  const foodDetails = new Map<string, FoodDetail>();
+  if (options.foodDetail) {
+    foodDetails.set(item.foodId, options.foodDetail);
+  }
+
+  const [confirmItem] = buildConfirmItemsFromDiaryEntries([syntheticEntry], meal, {
+    foodDetails,
+  });
   const candidates = item.isCustom
     ? confirmItem.candidates.map(cand => ({
         ...cand,
@@ -665,13 +678,14 @@ export interface QuickRelogConfirmSession {
  */
 export function buildQuickRelogConfirmSession(
   item: RecentFrequentFood,
-  meal: MealType
+  meal: MealType,
+  options: { foodDetail?: FoodDetail | null } = {}
 ): QuickRelogConfirmSession {
   return {
     phase: 'REVIEWING',
     meal,
     rawText: item.composerPrefillText,
-    items: [buildConfirmItemFromRecentFood(item, meal)],
+    items: [buildConfirmItemFromRecentFood(item, meal, options)],
     autoFocusFirstAmount: true,
   };
 }

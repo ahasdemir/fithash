@@ -1,21 +1,24 @@
 import React, { useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Modal,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Modal } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
-import { Routine, WorkoutSession } from '../types/fitness';
+import { PersonalRecord, Routine, WorkoutSession } from '../types/fitness';
 import { RoutineBuilderModal } from '../components/RoutineBuilderModal';
 import { DraggableList, DragGripHandle } from '../components/DraggableList';
-import { getLocalDateString } from '../services/storage';
+import { HistoryTab } from './HistoryTab';
+import { LibraryTab } from './LibraryTab';
 import { getAppSettings } from '../services/settings';
 import { isIsometricExerciseName } from '../utils/exerciseHelpers';
+import { buildFreestyleSession, buildSessionFromRoutine } from '../utils/sessionBuilder';
+
+export type WorkoutSubTab = 'routines' | 'history' | 'library';
+
+const WORKOUT_SUB_TABS: ReadonlyArray<{ id: WorkoutSubTab; label: string }> = [
+  { id: 'routines', label: 'Programlar' },
+  { id: 'history', label: 'Geçmiş' },
+  { id: 'library', label: 'Kütüphane' },
+];
 
 interface WorkoutTabProps {
   routines: Routine[];
@@ -25,6 +28,14 @@ interface WorkoutTabProps {
   onSaveRoutine: (routine: Routine) => void;
   onReorderRoutines: (routines: Routine[]) => void;
   onDeleteRoutine: (id: string) => void;
+  /** Antrenman segment state is owned by the App shell for deep links + back handling. */
+  subTab: WorkoutSubTab;
+  onChangeSubTab: (subTab: WorkoutSubTab) => void;
+  workouts: WorkoutSession[];
+  prs: Record<string, PersonalRecord>;
+  onDeleteWorkout: (id: string) => void;
+  onReuseWorkout: (workout: WorkoutSession) => void;
+  onUpdateWorkout: (workout: WorkoutSession) => void;
 }
 
 export const WorkoutTab: React.FC<WorkoutTabProps> = ({
@@ -35,6 +46,13 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
   onSaveRoutine,
   onReorderRoutines,
   onDeleteRoutine,
+  subTab,
+  onChangeSubTab,
+  workouts,
+  prs,
+  onDeleteWorkout,
+  onReuseWorkout,
+  onUpdateWorkout,
 }) => {
   useTheme();
   const insets = useSafeAreaInsets();
@@ -52,81 +70,13 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
   );
 
   const handleStartFreestyle = () => {
-    const session: WorkoutSession = {
-      id: `session_${Date.now()}`,
-      name: 'Serbest Antrenman',
-      date: getLocalDateString(),
-      startTime: Date.now(),
-      durationSeconds: 0,
-      exercises: [],
-      totalVolume: 0,
-      totalSets: 0,
-      completed: false,
-    };
-    onStartSession(session);
+    onStartSession(buildFreestyleSession());
   };
 
   const handleStartRoutine = async (routine: Routine) => {
     const settings = await getAppSettings();
     const defaultRir = settings.defaultRir ?? 1;
-    const now = Date.now();
-    const exercises = routine.exercises.map((rEx, idx) => {
-      const isCardio = rEx.category === 'Kardiyo';
-      const isIso =
-        !isCardio &&
-        (isIsometricExerciseName(rEx.exerciseName) || !!rEx.targetDurationSeconds);
-      const warmupCount = rEx.targetWarmupSets || 0;
-
-      const warmupSets = Array.from({ length: warmupCount }, (_, i) => ({
-        id: `set_${idx}_w_${i}_${now}`,
-        setNumber: i + 1,
-        weight: 0,
-        reps: isCardio || isIso ? 0 : rEx.targetReps || 10,
-        rir: undefined,
-        isWarmup: true,
-        durationSeconds: isIso ? rEx.targetDurationSeconds || 60 : undefined,
-        durationMinutes: isCardio ? rEx.targetDurationMinutes || 15 : undefined,
-        distanceKm: isCardio ? rEx.targetDistanceKm || 2.5 : undefined,
-        completed: false,
-      }));
-
-      const workingSets = Array.from({ length: rEx.targetSets }, (_, i) => ({
-        id: `set_${idx}_${i}_${now}`,
-        setNumber: i + 1,
-        weight: rEx.targetWeight || 0,
-        reps: isCardio || isIso ? 0 : rEx.targetReps || 10,
-        rir: isCardio ? undefined : rEx.targetRir ?? defaultRir,
-        isWarmup: false,
-        durationSeconds: isIso ? rEx.targetDurationSeconds || 60 : undefined,
-        durationMinutes: isCardio ? rEx.targetDurationMinutes || 15 : undefined,
-        distanceKm: isCardio ? rEx.targetDistanceKm || 2.5 : undefined,
-        completed: false,
-      }));
-
-      return {
-        id: `wex_${idx}_${now}`,
-        exerciseId: rEx.exerciseId,
-        exerciseName: rEx.exerciseName,
-        category: rEx.category,
-        equipment: rEx.equipment,
-        sets: [...warmupSets, ...workingSets],
-      };
-    });
-
-    const session: WorkoutSession = {
-      id: `session_${now}`,
-      name: routine.name,
-      routineId: routine.id,
-      date: getLocalDateString(),
-      startTime: now,
-      durationSeconds: 0,
-      exercises,
-      totalVolume: 0,
-      totalSets: 0,
-      completed: false,
-    };
-
-    onStartSession(session);
+    onStartSession(buildSessionFromRoutine(routine, defaultRir));
   };
 
   const handleOpenEdit = (routine: Routine) => {
@@ -148,14 +98,42 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      scrollEnabled={!isDraggingRoutine}
-      contentContainerStyle={[
-        styles.content,
-        { paddingBottom: 120 + Math.max(insets.bottom, 16) },
-      ]}
-    >
+    <View style={styles.container}>
+      {/* Segmented control: Programlar | Geçmiş | Kütüphane */}
+      <View style={styles.segmentWrap}>
+        <View style={styles.subTabContainer}>
+          {WORKOUT_SUB_TABS.map(tab => {
+            const isSelected = subTab === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                style={[styles.subTabBtn, isSelected && styles.subTabBtnSelected]}
+                onPress={() => onChangeSubTab(tab.id)}
+                activeOpacity={0.8}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: isSelected }}
+              >
+                <Text
+                  style={[styles.subTabBtnText, isSelected && styles.subTabBtnTextSelected]}
+                  numberOfLines={1}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {subTab === 'routines' && (
+        <ScrollView
+          style={styles.container}
+          scrollEnabled={!isDraggingRoutine}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: 120 + Math.max(insets.bottom, 16) },
+          ]}
+        >
       {/* Active Session Sticky Banner */}
       {activeSession && (
         <TouchableOpacity
@@ -428,7 +406,22 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           setEditingRoutine(null);
         }}
       />
-    </ScrollView>
+        </ScrollView>
+      )}
+
+      {subTab === 'history' && (
+        <HistoryTab
+          embedded
+          workouts={workouts}
+          routines={routines}
+          onDeleteWorkout={onDeleteWorkout}
+          onReuseWorkout={onReuseWorkout}
+          onUpdateWorkout={onUpdateWorkout}
+        />
+      )}
+
+      {subTab === 'library' && <LibraryTab embedded workouts={workouts} prs={prs} />}
+    </View>
   );
 };
 
@@ -441,6 +434,39 @@ const createStyles = () =>
     content: {
       padding: 16,
       gap: 11,
+    },
+    segmentWrap: {
+      paddingHorizontal: 16,
+      paddingTop: 10,
+      paddingBottom: 4,
+    },
+    subTabContainer: {
+      flexDirection: 'row',
+      backgroundColor: COLORS.surfaceSubtle,
+      borderRadius: 7,
+      padding: 3,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      gap: 3,
+    },
+    subTabBtn: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 8,
+      borderRadius: 5,
+    },
+    subTabBtnSelected: {
+      backgroundColor: COLORS.primary,
+    },
+    subTabBtnText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: COLORS.textSecondary,
+    },
+    subTabBtnTextSelected: {
+      color: COLORS.primaryText,
+      fontWeight: '700',
     },
     activeBanner: {
       backgroundColor: COLORS.surfaceElevated,

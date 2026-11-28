@@ -8,6 +8,7 @@ export type MovementPattern =
   | 'REAR_DELT'
   | 'FLYE'
   | 'LATERAL_RAISE'
+  | 'SHRUG'
   | 'BICEP_CURL'
   | 'TRICEP_EXTENSION'
   | 'SQUAT'
@@ -21,31 +22,6 @@ export type MovementPattern =
   | 'UNKNOWN';
 
 export type PatternRelation = 'EXACT' | 'RELATED' | 'MISMATCH';
-
-export type PrimeMover =
-  | 'CHEST'
-  | 'LATS'
-  | 'MID_BACK'
-  | 'UPPER_BACK'
-  | 'LOWER_BACK'
-  | 'REAR_DELT'
-  | 'FRONT_DELT'
-  | 'SIDE_DELT'
-  | 'TRAPS'
-  | 'BICEPS'
-  | 'FOREARMS'
-  | 'TRICEPS'
-  | 'QUADS'
-  | 'HAMSTRINGS'
-  | 'GLUTES'
-  | 'ADDUCTORS'
-  | 'ABDUCTORS'
-  | 'CALVES'
-  | 'TIBIALIS'
-  | 'ABS'
-  | 'OBLIQUES';
-
-export type MuscleSubRegion = 'UPPER' | 'MID' | 'LOWER' | 'INNER';
 
 export interface ExerciseClassificationInput {
   name: string;
@@ -62,6 +38,7 @@ export const MOVEMENT_PATTERN_LABELS_TR: Record<MovementPattern, string> = {
   REAR_DELT: 'Arka Omuz',
   FLYE: 'Göğüs Açış (Fly)',
   LATERAL_RAISE: 'Yana Açış',
+  SHRUG: 'Silkme (Shrug)',
   BICEP_CURL: 'Biceps Büküş',
   TRICEP_EXTENSION: 'Triceps Uzatma',
   SQUAT: 'Çömelme (Squat)',
@@ -210,6 +187,11 @@ const PATTERN_RULES: readonly PatternRule[] = [
   {
     pattern: 'LATERAL_RAISE',
     nameKeywords: ['lateral raise', 'side raise', 'upright row', 'yan omuz', 'y-raise', 'y raise'],
+  },
+  // 6b. Shrug (before HORIZONTAL_PULL so a shrug is never read as a row)
+  {
+    pattern: 'SHRUG',
+    nameKeywords: ['shrug', 'silme'],
   },
   // 7. Leg curl (before BICEP_CURL so "Leg Curl" & "Seated Leg Curl" classify as LEG_CURL)
   {
@@ -447,6 +429,9 @@ const RELATED_PATTERN_PAIRS: ReadonlyArray<readonly [MovementPattern, MovementPa
   ['HORIZONTAL_PUSH', 'FLYE'],
   ['HINGE', 'LEG_CURL'],
   ['SQUAT', 'LUNGE'],
+  // Quad-dominant knee extension vs. quad-dominant squat: same prime mover, different pattern.
+  ['LEG_EXTENSION', 'SQUAT'],
+  ['LEG_EXTENSION', 'LUNGE'],
 ];
 
 export function getPatternRelation(
@@ -463,147 +448,4 @@ export function getPatternRelation(
     ([a, b]) => (a === source && b === candidate) || (a === candidate && b === source)
   );
   return isRelated ? 'RELATED' : 'MISMATCH';
-}
-
-interface PrimeMoverKeywordRule {
-  keywords: readonly KeywordMatcher[];
-  excludeKeywords?: readonly KeywordMatcher[];
-  movers: readonly PrimeMover[];
-}
-
-const PRIME_MOVER_KEYWORD_RULES: readonly PrimeMoverKeywordRule[] = [
-  {
-    keywords: ['gogus', 'chest', 'pec', 'klavikuler'],
-    excludeKeywords: ['gogus kafesi'],
-    movers: ['CHEST'],
-  },
-  { keywords: ['kanat', 'latissimus', /\blats?\b/], movers: ['LATS'] },
-  { keywords: ['tum sirt', 'all back'], movers: ['LATS', 'MID_BACK', 'UPPER_BACK'] },
-  // Mid-back rows recruit both rhomboids/mid-traps and lats
-  { keywords: ['orta sirt', 'mid back', 'rhomboid', 'kalinlik'], movers: ['MID_BACK', 'LATS'] },
-  { keywords: ['ust sirt', 'upper back'], movers: ['UPPER_BACK'] },
-  { keywords: ['arka zincir', 'posterior chain'], movers: ['HAMSTRINGS', 'GLUTES', 'LOWER_BACK'] },
-  { keywords: [/\bbel\b/, 'erector', 'lower back'], movers: ['LOWER_BACK'] },
-  { keywords: ['arka omuz', 'rear delt', 'posterior delt'], movers: ['REAR_DELT'] },
-  { keywords: ['on omuz', 'front delt', 'anterior delt'], movers: ['FRONT_DELT'] },
-  { keywords: ['yan omuz', 'side delt', 'lateral delt', 'medial delt'], movers: ['SIDE_DELT'] },
-  { keywords: ['tum omuz', 'all delt'], movers: ['FRONT_DELT', 'SIDE_DELT', 'REAR_DELT'] },
-  { keywords: ['trapez', /\btraps?\b/], movers: ['TRAPS'] },
-  { keywords: ['biceps', 'brachialis'], movers: ['BICEPS'] },
-  { keywords: ['on kol', 'brachioradialis', 'forearm', 'bilek'], movers: ['FOREARMS'] },
-  { keywords: ['triceps', 'arka kol'], movers: ['TRICEPS'] },
-  {
-    keywords: ['on bacak', 'quad', 'rektus femoris', 'rectus femoris', 'tek bacak'],
-    movers: ['QUADS'],
-  },
-  { keywords: ['arka bacak', 'hamstring'], movers: ['HAMSTRINGS'] },
-  { keywords: ['dis bacak', 'gluteus medius', 'abductor'], movers: ['ABDUCTORS'] },
-  { keywords: ['ic bacak', 'adductor'], movers: ['ADDUCTORS'] },
-  {
-    keywords: ['kalca', 'glute'],
-    excludeKeywords: ['kalca fleksor', 'gluteus medius'],
-    movers: ['GLUTES'],
-  },
-  { keywords: ['kalf', 'calf', 'soleus', 'gastrocnemius'], movers: ['CALVES'] },
-  { keywords: ['tibialis', 'kaval'], movers: ['TIBIALIS'] },
-  { keywords: ['oblik', 'oblique', 'yan karin'], movers: ['OBLIQUES'] },
-  { keywords: ['karin', 'core', /\babs\b/, 'abdominis'], movers: ['ABS'] },
-];
-
-const PATTERN_DEFAULT_PRIME_MOVERS: Record<MovementPattern, readonly PrimeMover[]> = {
-  HORIZONTAL_PUSH: ['CHEST'],
-  VERTICAL_PUSH: ['FRONT_DELT', 'SIDE_DELT'],
-  HORIZONTAL_PULL: ['MID_BACK', 'LATS'],
-  VERTICAL_PULL: ['LATS'],
-  REAR_DELT: ['REAR_DELT'],
-  FLYE: ['CHEST'],
-  LATERAL_RAISE: ['SIDE_DELT'],
-  BICEP_CURL: ['BICEPS'],
-  TRICEP_EXTENSION: ['TRICEPS'],
-  SQUAT: ['QUADS', 'GLUTES'],
-  HINGE: ['HAMSTRINGS', 'GLUTES'],
-  LUNGE: ['QUADS', 'GLUTES'],
-  LEG_EXTENSION: ['QUADS'],
-  LEG_CURL: ['HAMSTRINGS'],
-  CALF: ['CALVES'],
-  CORE: ['ABS'],
-  CARRY: ['TRAPS', 'FOREARMS', 'ABS'],
-  UNKNOWN: [],
-};
-
-/**
- * Extracts a canonical set of prime-mover muscle tokens from targetMuscle.
- * Falls back to the exercise's classified MovementPattern only when targetMuscle is absent.
- */
-export function extractPrimeMovers(
-  input: ExerciseClassificationInput,
-  classifiedPattern?: MovementPattern
-): Set<PrimeMover> {
-  const target = normalizeMovementText(input.targetMuscle);
-  const movers = new Set<PrimeMover>();
-
-  if (target) {
-    for (const rule of PRIME_MOVER_KEYWORD_RULES) {
-      if (rule.excludeKeywords && matchesAny(target, rule.excludeKeywords)) {
-        continue;
-      }
-      if (matchesAny(target, rule.keywords)) {
-        for (const m of rule.movers) {
-          movers.add(m);
-        }
-      }
-    }
-
-    // Compound phrasing like "Ön & Yan Omuz" where "ön" precedes "& yan omuz"
-    if (target.includes('omuz') && /\bon\b/.test(target)) {
-      movers.add('FRONT_DELT');
-    }
-
-    // Bare "sırt" without a more specific region (e.g. "Kanat & Sırt")
-    if (
-      target.includes('sirt') &&
-      !movers.has('MID_BACK') &&
-      !movers.has('UPPER_BACK') &&
-      !movers.has('LOWER_BACK')
-    ) {
-      movers.add('MID_BACK');
-    }
-
-    // If an explicit targetMuscle string was provided and parsed at least one token, return it
-    // without injecting pattern defaults so prime-mover mismatches stay detectable.
-    if (movers.size > 0) {
-      return movers;
-    }
-  }
-
-  // Fallback to pattern defaults when targetMuscle is missing or unlabelled
-  const pattern = classifiedPattern ?? classifyMovementPattern(input);
-  for (const m of PATTERN_DEFAULT_PRIME_MOVERS[pattern]) {
-    movers.add(m);
-  }
-  return movers;
-}
-
-/**
- * Extracts regional sub-focus (e.g. Üst/Orta/Alt/İç Göğüs) for fine-grained prime-mover tie-breaking.
- */
-export function extractMuscleSubRegions(targetMuscle?: string): Set<MuscleSubRegion> {
-  const target = normalizeMovementText(targetMuscle);
-  const regions = new Set<MuscleSubRegion>();
-  if (!target) return regions;
-
-  if (/\bust\b/.test(target) || target.includes('upper') || target.includes('klavikuler')) {
-    regions.add('UPPER');
-  }
-  if (/\borta\b/.test(target) || /\bmid\b/.test(target)) {
-    regions.add('MID');
-  }
-  if (/\balt\b/.test(target) || target.includes('lower')) {
-    regions.add('LOWER');
-  }
-  if (/\bic\b/.test(target) || target.includes('inner')) {
-    regions.add('INNER');
-  }
-
-  return regions;
 }

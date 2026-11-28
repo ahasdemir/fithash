@@ -1,44 +1,68 @@
 import { Exercise, MuscleCategory, EquipmentType } from '../types/fitness';
-import { getBiomechanicalProfile, calculateAutoregulatedE1RM } from './progressionEngine';
+import type { SubMuscle } from '../types/fitness';
+import { getBiomechanicalProfile } from './progressionEngine';
 import {
   MovementPattern,
   PatternRelation,
   MOVEMENT_PATTERN_LABELS_TR,
   classifyMovementPattern,
   getPatternRelation,
-  extractPrimeMovers,
-  extractMuscleSubRegions,
   normalizeMovementText,
 } from './movementPattern';
+import {
+  SUB_MUSCLE_LABELS_TR,
+  expandSubMuscleFamily,
+  isUnknownMuscleSet,
+  resolveExerciseMuscles,
+} from './muscleTaxonomy';
+
+export type PrimaryOverlap = 'FULL' | 'PARTIAL' | 'NONE';
 
 export interface ExerciseSubstitutionCandidate {
   exercise: Exercise;
   matchScore: number; // 0 - 100
   matchReason: string;
-  recommendedStartingWeight: number; // in kg (0 when movement pattern does not match)
+  /** kg — 0 unless the movement pattern matches AND the primary muscle overlap is full. */
+  recommendedStartingWeight: number;
   stretchBiasScore: number;
   axialRating: 0 | 1 | 2 | 3;
   resistanceProfile: 'LENGTHENED' | 'UNIFORM' | 'SHORTENED';
   movementPattern: MovementPattern;
   patternMatch: PatternRelation;
   isLessSuitable: boolean;
+  /** Candidate's sub-muscle data, resolved from explicit fields or the classifier. */
+  primaryMuscles: SubMuscle[];
+  secondaryMuscles: SubMuscle[];
+  /** Primary sub-muscles shared with the source (strict overlap first, then region-adjacent). */
+  sharedPrimaryMuscles: SubMuscle[];
+  primaryOverlap: PrimaryOverlap;
+  /** True when the load can be carried over (exact pattern + full primary overlap). */
+  canCarryOverLoad: boolean;
 }
 
-const WEIGHT_PATTERN = 30;
-const WEIGHT_PRIME_MOVER = 20;
-const WEIGHT_RESISTANCE_PROFILE = 15;
-const WEIGHT_EQUIPMENT = 10;
-const WEIGHT_AXIAL = 10;
-const MAX_RAW_SCORE =
-  WEIGHT_PATTERN +
-  WEIGHT_PRIME_MOVER +
-  WEIGHT_RESISTANCE_PROFILE +
-  WEIGHT_EQUIPMENT +
-  WEIGHT_AXIAL;
+/**
+ * Additive evidence weights. Total hard maximum is exactly 100.
+ * Movement pattern and primary sub-muscle overlap are gates first, points second.
+ */
+const W_PATTERN_EXACT = 32;
+const W_PATTERN_RELATED = 22;
+const W_PRIMARY_FULL = 24;
+const W_PRIMARY_PARTIAL = 12;
+const W_RESISTANCE_SAME = 14;
+const W_RESISTANCE_ADJACENT = 5;
+const W_EQUIPMENT_SAME = 10;
+const W_EQUIPMENT_FAMILY = 5;
+const W_AXIAL_LOWER = 10;
+const W_AXIAL_EQUAL = 5;
+const W_SECONDARY = 5;
+const W_SAME_GROUP = 5;
 
-const CAP_PATTERN_MISMATCH = 35;
-const CAP_PRIME_MOVER_MISMATCH = 45;
-const CAP_PATTERN_RELATED = 60;
+/** Hard gate 1: a different movement pattern can never look like a real substitute. */
+export const CAP_PATTERN_MISMATCH = 35;
+/** Hard gate 2: no primary sub-muscle in common with the source. */
+export const CAP_NO_PRIMARY_OVERLAP = 40;
+/** Biomechanically adjacent patterns may be useful, but are never a drop-in replacement. */
+export const CAP_PATTERN_RELATED = 60;
 
 const PATTERN_SORT_PRIORITY: Record<PatternRelation, number> = {
   EXACT: 2,
@@ -46,25 +70,48 @@ const PATTERN_SORT_PRIORITY: Record<PatternRelation, number> = {
   MISMATCH: 0,
 };
 
-function intersectSets<T>(a: Set<T>, b: Set<T>): Set<T> {
-  const result = new Set<T>();
-  for (const item of a) {
-    if (b.has(item)) {
-      result.add(item);
-    }
-  }
-  return result;
+const RESISTANCE_ADJACENT_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['LENGTHENED', 'UNIFORM'],
+  ['UNIFORM', 'SHORTENED'],
+];
+
+const EQUIPMENT_FAMILIES: ReadonlyArray<readonly string[]> = [
+  ['barbell', 'dumbbell', 'ez-bar', 'ez bar', 'smith'],
+  ['makine', 'kablo', 'machine', 'cable'],
+];
+
+function setsIntersect<T>(a: Iterable<T>, b: Iterable<T>): T[] {
+  const bSet = new Set(b);
+  return Array.from(new Set(Array.from(a).filter(item => bSet.has(item))));
+}
+
+function isAdjacentResistanceProfile(a: string, b: string): boolean {
+  return RESISTANCE_ADJACENT_PAIRS.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+}
+
+function sameEquipmentFamily(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  return EQUIPMENT_FAMILIES.some(family => family.some(t => a.includes(t)) && family.some(t => b.includes(t)));
+}
+
+function labels(muscles: readonly SubMuscle[]): string {
+  return muscles.map(m => SUB_MUSCLE_LABELS_TR[m]).join(', ');
 }
 
 /**
- * Biomechanical Exercise Substitution Engine:
- * Classifies movement pattern + prime movers first as hard gates, then scores from 0:
- * - Movement pattern: 30 pts (hard gate: mismatch capped at 35 & moved to "Daha az uygun"; related capped at 60)
- * - Prime mover overlap: 20 pts (hard gate: no intersection capped at 45)
- * - Resistance profile: 15 pts
- * - Equipment match: 10 pts
- * - Axial fatigue loading: 10 pts
- * e1RM / starting weight carry-over is enabled ONLY on exact pattern match.
+ * Biomechanical Exercise Substitution Engine (sub-muscle taxonomy).
+ *
+ * Hard gates, applied before any points are read as a score:
+ *  1. Movement pattern mismatch -> capped at 35, labelled "Farklı hareket modeli",
+ *     pushed into the collapsed "Daha az uygun" section.
+ *  2. No primary sub-muscle intersection (region-adjacent siblings count as partial)
+ *     -> capped at 40.
+ *
+ * Additive evidence: pattern +32 exact / +22 related, primary overlap +24 full /
+ * +12 partial, resistance profile +14 same / +5 adjacent, equipment +10 same / +5 family,
+ * axial load +10 lower / +5 equal, secondary overlap +5 once, same muscle group +5.
+ *
+ * e1RM / starting-weight carry-over requires EXACT pattern AND full primary overlap.
  */
 export function getExerciseSubstitutes(
   sourceExercise: {
@@ -73,6 +120,8 @@ export function getExerciseSubstitutes(
     category: MuscleCategory;
     equipment?: EquipmentType | string;
     targetMuscle?: string;
+    primaryMuscles?: SubMuscle[];
+    secondaryMuscles?: SubMuscle[];
     lastWeight?: number;
     lastReps?: number;
     lastRir?: number;
@@ -85,9 +134,11 @@ export function getExerciseSubstitutes(
   }
 ): ExerciseSubstitutionCandidate[] {
   const exercises = allExercises && allExercises.length > 0 ? allExercises : [];
+  if (exercises.length === 0) return [];
+
   const srcNameNorm = normalizeMovementText(sourceExercise.name);
 
-  // Resolve targetMuscle from library when callers (ActiveWorkoutModal / RoutineBuilderModal) omit it
+  // Resolve targetMuscle/muscles from the library when callers omit them.
   const matchedLibrarySource = exercises.find(
     ex =>
       (sourceExercise.id && ex.id === sourceExercise.id) ||
@@ -96,22 +147,25 @@ export function getExerciseSubstitutes(
   const resolvedTargetMuscle = sourceExercise.targetMuscle || matchedLibrarySource?.targetMuscle;
   const resolvedEquipment = sourceExercise.equipment || matchedLibrarySource?.equipment || '';
 
-  const srcPattern = classifyMovementPattern({
+  const srcInput = {
     name: sourceExercise.name,
     equipment: resolvedEquipment,
     targetMuscle: resolvedTargetMuscle,
     category: sourceExercise.category,
+  };
+  const srcPattern = classifyMovementPattern(srcInput);
+  const srcMuscles = resolveExerciseMuscles({
+    ...srcInput,
+    primaryMuscles: sourceExercise.primaryMuscles ?? matchedLibrarySource?.primaryMuscles,
+    secondaryMuscles: sourceExercise.secondaryMuscles ?? matchedLibrarySource?.secondaryMuscles,
   });
-  const srcMovers = extractPrimeMovers(
-    {
-      name: sourceExercise.name,
-      equipment: resolvedEquipment,
-      targetMuscle: resolvedTargetMuscle,
-      category: sourceExercise.category,
-    },
-    srcPattern
-  );
-  const srcSubRegions = extractMuscleSubRegions(resolvedTargetMuscle);
+
+  // Unclassifiable sources cannot be matched honestly — return no substitutes.
+  if (isUnknownMuscleSet(srcMuscles.primaryMuscles)) return [];
+
+  const srcPrimary = new Set(srcMuscles.primaryMuscles);
+  const srcAll = new Set<SubMuscle>([...srcMuscles.primaryMuscles, ...srcMuscles.secondaryMuscles]);
+  const srcPrimaryFamily = expandSubMuscleFamily(srcMuscles.primaryMuscles);
 
   const srcBiomech = getBiomechanicalProfile(
     sourceExercise.name,
@@ -119,23 +173,7 @@ export function getExerciseSubstitutes(
     sourceExercise.category
   );
 
-  // Compute source e1RM (used for exact pattern carry-over)
-  let srcE1RM = sourceExercise.e1rm || 0;
-  if (
-    srcE1RM === 0 &&
-    sourceExercise.lastWeight &&
-    sourceExercise.lastWeight > 0 &&
-    sourceExercise.lastReps &&
-    sourceExercise.lastReps > 0
-  ) {
-    srcE1RM = calculateAutoregulatedE1RM(
-      sourceExercise.lastWeight,
-      sourceExercise.lastReps,
-      sourceExercise.lastRir ?? 1
-    );
-  }
-  void srcE1RM;
-
+  const srcEqNorm = normalizeMovementText(resolvedEquipment);
   const candidates: ExerciseSubstitutionCandidate[] = [];
 
   for (const ex of exercises) {
@@ -149,33 +187,39 @@ export function getExerciseSubstitutes(
       category: ex.category,
     });
     const patternRelation = getPatternRelation(srcPattern, candPattern);
-    const candMovers = extractPrimeMovers(
-      {
-        name: ex.name,
-        equipment: ex.equipment,
-        targetMuscle: ex.targetMuscle,
-        category: ex.category,
-      },
-      candPattern
-    );
-    const sharedMovers = intersectSets(srcMovers, candMovers);
 
-    // Pool filter:
-    // Include same category OR cross-category exact pattern matches (e.g. RDL in Sırt <-> DB RDL in Bacak,
-    // Face Pull in Sırt <-> Reverse Fly in Omuz) OR cross-category related pattern matches with shared prime mover
-    // (e.g. RDL in Sırt <-> Leg Curl in Bacak).
+    // Legacy custom exercises without explicit fields fall back to the classifier;
+    // genuinely unclassifiable ones are excluded, never guessed.
+    const candMuscles = resolveExerciseMuscles(ex);
+    if (isUnknownMuscleSet(candMuscles.primaryMuscles)) continue;
+
+    const candPrimary = new Set(candMuscles.primaryMuscles);
+    const strictShared = setsIntersect(srcPrimary, candPrimary);
+    // Region-adjacent siblings (upper vs mid pec, front vs side delt, trapezius regions)
+    // earn partial credit but never full overlap.
+    const adjacentShared = strictShared.length
+      ? []
+      : setsIntersect(srcPrimaryFamily, candPrimary).filter(m => !srcPrimary.has(m));
+
+    const primaryOverlap: PrimaryOverlap =
+      strictShared.length === 0
+        ? adjacentShared.length > 0
+          ? 'PARTIAL'
+          : 'NONE'
+        : strictShared.length >= srcPrimary.size
+        ? 'FULL'
+        : 'PARTIAL';
+
+    const hasPrimaryOverlap = primaryOverlap !== 'NONE';
+
+    // Pool filter: same coarse group, or a compatible pattern / real muscle overlap.
     const sameCategory = ex.category === sourceExercise.category;
     const crossCategoryCompatible =
-      patternRelation === 'EXACT' ||
-      (patternRelation === 'RELATED' && sharedMovers.size > 0);
-
-    if (!sameCategory && !crossCategoryCompatible) {
-      continue;
-    }
+      primaryOverlap !== 'NONE' || patternRelation === 'EXACT';
+    if (!sameCategory && !crossCategoryCompatible) continue;
 
     const candidateBiomech = getBiomechanicalProfile(ex.name, ex.equipment, ex.category);
 
-    // If lowerAxialOnly is requested, discard higher axial options
     if (
       options?.lowerAxialOnly &&
       candidateBiomech.axialLoadingIndex > srcBiomech.axialLoadingIndex
@@ -183,100 +227,97 @@ export function getExerciseSubstitutes(
       continue;
     }
 
-    let rawScore = 0;
+    let score = 0;
     const reasons: string[] = [];
 
-    // 1. Movement Pattern (max 30 pts) — hard gate
+    // 1. Movement pattern
     if (patternRelation === 'EXACT') {
-      rawScore += WEIGHT_PATTERN;
+      score += W_PATTERN_EXACT;
       reasons.push(`Aynı hareket modeli: ${MOVEMENT_PATTERN_LABELS_TR[candPattern]}`);
     } else if (patternRelation === 'RELATED') {
-      rawScore += 10;
+      score += W_PATTERN_RELATED;
       reasons.push(`Yakın hareket modeli: ${MOVEMENT_PATTERN_LABELS_TR[candPattern]}`);
     } else {
       reasons.push('Farklı hareket modeli');
     }
 
-    // 2. Prime Mover Overlap (max 20 pts) — hard gate
-    const hasPrimeMoverIntersection =
-      srcMovers.size > 0 && candMovers.size > 0 && sharedMovers.size > 0;
+    // 2. Primary sub-muscle overlap (the actual gate)
+    const primaryCredit = strictShared.length > 0 ? strictShared : adjacentShared;
+    if (primaryOverlap === 'FULL') {
+      score += W_PRIMARY_FULL;
+    } else if (primaryOverlap === 'PARTIAL') {
+      score += W_PRIMARY_PARTIAL;
+    }
 
-    if (hasPrimeMoverIntersection) {
-      const candSubRegions = extractMuscleSubRegions(ex.targetMuscle);
-      const sharedSubRegions = intersectSets(srcSubRegions, candSubRegions);
-      const subRegionMismatch =
-        srcSubRegions.size > 0 && candSubRegions.size > 0 && sharedSubRegions.size === 0;
-
-      const coverage = sharedMovers.size / srcMovers.size;
-      let primeMoverPts: number;
-
-      if (coverage >= 1 && !subRegionMismatch) {
-        primeMoverPts = WEIGHT_PRIME_MOVER; // 20
-      } else if (coverage >= 1 && subRegionMismatch) {
-        primeMoverPts = 16;
-      } else if (sharedMovers.size >= 1) {
-        primeMoverPts = subRegionMismatch ? 14 : 16;
-      } else {
-        primeMoverPts = 0;
-      }
-
-      rawScore += primeMoverPts;
-      if (ex.targetMuscle) {
-        reasons.push(`Hedef kas uyumlu: ${ex.targetMuscle}`);
-      }
+    if (hasPrimaryOverlap) {
+      const sharedLabel = labels(primaryCredit);
+      reasons.push(
+        primaryOverlap === 'FULL'
+          ? `Birincil kas tam örtüşme: ${sharedLabel}`
+          : `Birincil kas kısmi örtüşme: ${sharedLabel}`
+      );
     } else {
-      reasons.push('Farklı birincil kas grubu');
+      reasons.push(
+        `Farklı birincil kas bölgesi: ${labels(candMuscles.primaryMuscles)} vs ${labels(
+          srcMuscles.primaryMuscles
+        )}`
+      );
     }
 
-    // 3. Resistance Profile Match (max 15 pts)
+    // 3. Resistance profile
     if (candidateBiomech.resistanceProfile === srcBiomech.resistanceProfile) {
-      rawScore += WEIGHT_RESISTANCE_PROFILE;
+      score += W_RESISTANCE_SAME;
       reasons.push(`Direnç profili eşleşiyor: ${candidateBiomech.resistanceProfile}`);
-    } else if (
-      (srcBiomech.resistanceProfile === 'LENGTHENED' &&
-        candidateBiomech.resistanceProfile === 'UNIFORM') ||
-      (srcBiomech.resistanceProfile === 'UNIFORM' &&
-        candidateBiomech.resistanceProfile === 'LENGTHENED')
-    ) {
-      rawScore += 5;
+    } else if (isAdjacentResistanceProfile(candidateBiomech.resistanceProfile, srcBiomech.resistanceProfile)) {
+      score += W_RESISTANCE_ADJACENT;
     }
 
-    // 4. Equipment Match (max 10 pts)
-    const srcEqNorm = normalizeMovementText(resolvedEquipment);
+    // 4. Equipment
     const candEqNorm = normalizeMovementText(ex.equipment);
     if (srcEqNorm && candEqNorm && srcEqNorm === candEqNorm) {
-      rawScore += WEIGHT_EQUIPMENT;
+      score += W_EQUIPMENT_SAME;
       reasons.push(`Aynı ekipman: ${ex.equipment}`);
+    } else if (sameEquipmentFamily(srcEqNorm, candEqNorm)) {
+      score += W_EQUIPMENT_FAMILY;
     }
 
-    // 5. Axial Loading Consideration (max 10 pts)
+    // 5. Axial load: a lower spinal cost is a real reason to pick the swap
     if (candidateBiomech.axialLoadingIndex < srcBiomech.axialLoadingIndex) {
-      rawScore += WEIGHT_AXIAL;
+      score += W_AXIAL_LOWER;
       reasons.push(
         `Daha düşük omurga/aksiyel yük (A:${candidateBiomech.axialLoadingIndex} vs A:${srcBiomech.axialLoadingIndex})`
       );
     } else if (candidateBiomech.axialLoadingIndex === srcBiomech.axialLoadingIndex) {
-      rawScore += candidateBiomech.axialLoadingIndex === 0 ? WEIGHT_AXIAL : 8;
+      score += W_AXIAL_EQUAL;
     }
 
-    // Scale 0..85 weighted sum onto 0..100, then enforce hard caps
-    let score = Math.round((rawScore / MAX_RAW_SCORE) * 100);
+    // 6. Secondary overlap — a small bonus, and only once
+    const secondaryShared = setsIntersect(candMuscles.secondaryMuscles, srcAll);
+    if (secondaryShared.length > 0) {
+      score += W_SECONDARY;
+      reasons.push(`İkincil kas desteği: ${labels(secondaryShared)}`);
+    }
 
+    // 7. Same coarse group (UI grouping still carries real signal)
+    if (sameCategory) {
+      score += W_SAME_GROUP;
+    }
+
+    // --- Hard caps, applied after the additive evidence
     if (patternRelation === 'MISMATCH') {
       score = Math.min(score, CAP_PATTERN_MISMATCH);
     } else if (patternRelation === 'RELATED') {
       score = Math.min(score, CAP_PATTERN_RELATED);
     }
-
-    if (!hasPrimeMoverIntersection) {
-      score = Math.min(score, CAP_PRIME_MOVER_MISMATCH);
+    if (!hasPrimaryOverlap) {
+      score = Math.min(score, CAP_NO_PRIMARY_OVERLAP);
     }
-
     score = Math.max(0, Math.min(100, score));
 
-    // e1RM / starting weight carry-over ONLY when the movement pattern matches exactly
+    // e1RM / starting weight carry-over: exact pattern AND full primary overlap only.
+    const canCarryOverLoad = patternRelation === 'EXACT' && primaryOverlap === 'FULL';
     let recWeight = 0;
-    if (patternRelation === 'EXACT' && sourceExercise.lastWeight && sourceExercise.lastWeight > 0) {
+    if (canCarryOverLoad && sourceExercise.lastWeight && sourceExercise.lastWeight > 0) {
       let leverageRatio = 1.0;
 
       if (srcEqNorm.includes('barbell') && candEqNorm.includes('dumbbell')) {
@@ -312,11 +353,15 @@ export function getExerciseSubstitutes(
       movementPattern: candPattern,
       patternMatch: patternRelation,
       isLessSuitable: patternRelation === 'MISMATCH',
+      primaryMuscles: candMuscles.primaryMuscles,
+      secondaryMuscles: candMuscles.secondaryMuscles,
+      sharedPrimaryMuscles: primaryCredit,
+      primaryOverlap,
+      canCarryOverLoad,
     });
   }
 
-  // Sort: primary candidates (!isLessSuitable) first, then score desc, then pattern match priority,
-  // then lower axial load, then name ascending for deterministic ordering.
+  // Sort: viable candidates first, then score, pattern priority, lower axial load, name.
   return candidates.sort((a, b) => {
     if (a.isLessSuitable !== b.isLessSuitable) {
       return a.isLessSuitable ? 1 : -1;

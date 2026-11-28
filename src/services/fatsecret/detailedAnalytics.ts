@@ -23,6 +23,7 @@ import {
   dateToEpochDay,
   epochDayToDate,
   formatLocalDate,
+  formatDayMonthLabel,
   getTodayDateString,
   parseCalendarDateString,
 } from './date';
@@ -36,21 +37,6 @@ export const CALORIE_TARGET_BAND_HALF = 150;
 export const DETAILED_TOP_FOODS_LIMIT = 8;
 export const FIBRE_GAUGE_MAX_G = 40;
 export const SODIUM_GAUGE_MAX_MG = 4000;
-
-const MONTH_SHORT_TR = [
-  'Oca',
-  'Şub',
-  'Mar',
-  'Nis',
-  'May',
-  'Haz',
-  'Tem',
-  'Ağu',
-  'Eyl',
-  'Eki',
-  'Kas',
-  'Ara',
-] as const;
 
 export const WEEKDAY_SHORT_TR = ['Pzt', 'Sal', 'Çrş', 'Per', 'Cum', 'Cmt', 'Paz'] as const;
 
@@ -75,11 +61,6 @@ function round1(value: number): number {
 
 function round2(value: number): number {
   return Math.round(safeFinite(value) * 100) / 100;
-}
-
-export function formatShortTurkishDate(dateStr: string): string {
-  const { month, day } = parseCalendarDateString(dateStr);
-  return `${day} ${MONTH_SHORT_TR[month - 1] ?? ''}`.trim();
 }
 
 /**
@@ -195,7 +176,7 @@ export function buildCalorieBars30d(
     }
     return {
       date: pt.date,
-      shortLabel: formatShortTurkishDate(pt.date),
+      shortLabel: formatDayMonthLabel(pt.date),
       dailyKcal: pt.dailyKcal,
       rollingAvgKcal: pt.rollingAvgKcal,
       inTargetBand:
@@ -401,7 +382,7 @@ export function buildMacroArea30d(
     if (!isLoggedDay(day)) {
       return {
         date,
-        shortLabel: formatShortTurkishDate(date),
+        shortLabel: formatDayMonthLabel(date),
         hasData: false,
         proteinPct: 0,
         carbsPct: 0,
@@ -417,7 +398,7 @@ export function buildMacroArea30d(
     if (total <= 0) {
       return {
         date,
-        shortLabel: formatShortTurkishDate(date),
+        shortLabel: formatDayMonthLabel(date),
         hasData: false,
         proteinPct: 0,
         carbsPct: 0,
@@ -434,7 +415,7 @@ export function buildMacroArea30d(
 
     return {
       date,
-      shortLabel: formatShortTurkishDate(date),
+      shortLabel: formatDayMonthLabel(date),
       hasData: true,
       proteinPct,
       carbsPct,
@@ -715,7 +696,7 @@ export function buildProteinPerKg30d(
     if (!isLoggedDay(day)) {
       return {
         date,
-        shortLabel: formatShortTurkishDate(date),
+        shortLabel: formatDayMonthLabel(date),
         proteinG: null,
         gPerKg: null,
         meetsThreshold: false,
@@ -729,7 +710,7 @@ export function buildProteinPerKg30d(
 
     return {
       date,
-      shortLabel: formatShortTurkishDate(date),
+      shortLabel: formatDayMonthLabel(date),
       proteinG: round1(proteinG),
       gPerKg,
       meetsThreshold: gPerKg >= threshold,
@@ -1147,7 +1128,7 @@ export function buildAdherenceStrip5w(
 
   for (let row = 0; row < safeWeeks; row++) {
     const rowMondayDate = epochDayToDate(startMondayEpoch + row * 7);
-    weekLabels.push(formatShortTurkishDate(rowMondayDate));
+    weekLabels.push(formatDayMonthLabel(rowMondayDate));
 
     for (let col = 0; col < 7; col++) {
       const cellEpoch = startMondayEpoch + row * 7 + col;

@@ -159,6 +159,91 @@ export function getYesterdayDateString(
 }
 
 /**
+ * Shifts a local calendar date (`YYYY-MM-DD`) by a number of days.
+ * Negative values move into the past. DST-safe because it operates on epoch days.
+ */
+export function shiftLocalDate(
+  date: string,
+  days: number,
+  timeZone: string = FATSECRET_TIMEZONE
+): string {
+  const step = Number.isFinite(days) ? Math.trunc(days) : 0;
+  return epochDayToDate(dateToEpochDay(date, timeZone) + step);
+}
+
+export const TURKISH_SHORT_MONTHS = [
+  'Oca',
+  'Şub',
+  'Mar',
+  'Nis',
+  'May',
+  'Haz',
+  'Tem',
+  'Ağu',
+  'Eyl',
+  'Eki',
+  'Kas',
+  'Ara',
+] as const;
+
+/**
+ * Formats a `YYYY-MM-DD` date as a compact Turkish day label, e.g. `"29 Kas"`.
+ */
+export function formatDayMonthLabel(date: string): string {
+  const { month, day } = parseCalendarDateString(date);
+  const monthLabel = TURKISH_SHORT_MONTHS[month - 1] ?? '';
+  return `${day} ${monthLabel}`.trim();
+}
+
+export interface DayStepperLabel {
+  /** `Bugün`, `Dün`, `Yarın`, or the short date (`29 Kas`). */
+  label: string;
+  /** Full date for the accessibility label. */
+  dateLabel: string;
+  isToday: boolean;
+  isPast: boolean;
+  isFuture: boolean;
+}
+
+/**
+ * Derives the header label for the nutrition date stepper.
+ */
+export function describeDayStepperLabel(date: string, todayDate: string): DayStepperLabel {
+  const delta = dateToEpochDay(date) - dateToEpochDay(todayDate);
+  const short = formatDayMonthLabel(date);
+  const label = delta === 0 ? 'Bugün' : delta === -1 ? 'Dün' : delta === 1 ? 'Yarın' : short;
+  return {
+    label,
+    dateLabel: short,
+    isToday: delta === 0,
+    isPast: delta < 0,
+    isFuture: delta > 0,
+  };
+}
+
+/**
+ * Builds the 6x7 calendar grid (Monday-first) used by the lightweight date picker.
+ * Each cell is a `YYYY-MM-DD` string; `null` pads the first week.
+ */
+export function buildMonthCalendarGrid(
+  year: number,
+  month: number
+): Array<string | null> {
+  const firstEpoch = dateToEpochDay(`${year}-${String(month).padStart(2, '0')}-01`);
+  // 1970-01-01 was a Thursday; with Monday=0 the epoch day 0 lands on index 3.
+  const firstWeekday = (((firstEpoch % 7) + 3) % 7 + 7) % 7;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+  const cells: Array<string | null> = [];
+  for (let i = 0; i < firstWeekday; i++) cells.push(null);
+  for (let day = 1; day <= daysInMonth; day++) {
+    cells.push(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`);
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
+}
+
+/**
  * Default meal target based on `Europe/Istanbul` local time:
  * - Before 15:00 -> `Lunch` (Öğle)
  * - 15:00 and after -> `Dinner` (Akşam)

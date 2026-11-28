@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
 import { Exercise, MuscleCategory, EquipmentType } from '../types/fitness';
 import { EXERCISE_CATEGORIES } from '../utils/exerciseHelpers';
+import { classifySubMuscles } from '../services/muscleTaxonomy';
 
 interface AddExerciseModalProps {
   visible: boolean;
@@ -46,12 +47,23 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
   const handleSave = () => {
     if (!name.trim()) return;
 
+    // Seed the sub-muscle taxonomy so custom lifts take part in substitution matching.
+    // The classifier is only a seed: the fields stay editable on the exercise.
+    const muscles = classifySubMuscles({
+      name: name.trim(),
+      category,
+      equipment,
+      targetMuscle: targetMuscle.trim() || undefined,
+    });
+
     const newExercise: Exercise = {
       id: `custom_ex_${Date.now()}`,
       name: name.trim(),
       category,
       equipment,
       targetMuscle: targetMuscle.trim() || undefined,
+      primaryMuscles: muscles.primaryMuscles,
+      secondaryMuscles: muscles.secondaryMuscles,
       instructions: instructions.trim() || undefined,
       isCustom: true,
     };

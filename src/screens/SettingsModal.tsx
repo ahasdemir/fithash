@@ -64,6 +64,14 @@ interface SettingsModalProps {
 const REST_TIME_OPTIONS = [30, 60, 90, 120, 180];
 const RIR_OPTIONS = [0, 1, 2, 3];
 
+/** Parses a free-text numeric field; blank/invalid clears the goal (undefined). */
+const parseOptionalPositiveNumber = (raw: string): number | undefined => {
+  const normalized = raw.trim().replace(',', '.');
+  if (!normalized) return undefined;
+  const value = Number(normalized);
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+};
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
@@ -85,6 +93,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [autoStartRestTimer, setAutoStartRestTimer] = useState(true);
   const [defaultRir, setDefaultRir] = useState(1);
   const [healthConnectEnabled, setHealthConnectEnabled] = useState(false);
+  // Nutrition goals (Bugün / Beslenme / Analiz read the same values)
+  const [kcalTargetInput, setKcalTargetInput] = useState('');
+  const [proteinTargetInput, setProteinTargetInput] = useState('');
+  const [bodyWeightInput, setBodyWeightInput] = useState('');
   const [isSyncingHC, setIsSyncingHC] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -188,6 +200,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAutoStartRestTimer(s.autoStartRestTimer ?? true);
     setDefaultRir(s.defaultRir ?? 1);
     setHealthConnectEnabled(s.healthConnectEnabled ?? false);
+    setKcalTargetInput(typeof s.dailyKcalTarget === 'number' ? String(s.dailyKcalTarget) : '');
+    setProteinTargetInput(
+      typeof s.dailyProteinTargetG === 'number' ? String(s.dailyProteinTargetG) : ''
+    );
+    setBodyWeightInput(typeof s.bodyWeightKg === 'number' ? String(s.bodyWeightKg) : '');
 
     setFatSecretConnected(hasCreds);
     setUseProxyMode(proxyEnabled);
@@ -550,6 +567,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       autoStartRestTimer,
       defaultRir,
       healthConnectEnabled,
+      dailyKcalTarget: parseOptionalPositiveNumber(kcalTargetInput),
+      dailyProteinTargetG: parseOptionalPositiveNumber(proteinTargetInput),
+      bodyWeightKg: parseOptionalPositiveNumber(bodyWeightInput),
     });
     await clearCachedAIAnalysis();
     onDataReload();
@@ -917,6 +937,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {saveSuccess ? 'Ayarlar Kaydedildi!' : 'Tüm Ayarları Kaydet'}
             </Text>
           </TouchableOpacity>
+
+          {/* SECTION: NUTRITION GOALS (Bugün / Beslenme / Analiz) */}
+          <View style={styles.bentoSection}>
+            <View style={styles.sectionTitleRow}>
+              <View style={styles.iconCircle}>
+                <Ionicons name="flag-outline" size={16} color={colors.primaryText} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>Beslenme Hedefleri</Text>
+                <Text style={styles.sectionSub}>
+                  Beslenme sekmesindeki kalori/protein çubukları bu hedefleri kullanır. Boş
+                  bırakılan hedef için sayı uydurulmaz; sekmede &quot;Hedef belirle&quot; bağlantısı
+                  görünür.
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.goalsGrid}>
+              <View style={styles.goalField}>
+                <Text style={styles.label}>Günlük Kalori (kcal)</Text>
+                <TextInput
+                  style={styles.textField}
+                  value={kcalTargetInput}
+                  onChangeText={setKcalTargetInput}
+                  placeholder="2200"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="numeric"
+                  accessibilityLabel="Günlük kalori hedefi"
+                />
+              </View>
+              <View style={styles.goalField}>
+                <Text style={styles.label}>Günlük Protein (g)</Text>
+                <TextInput
+                  style={styles.textField}
+                  value={proteinTargetInput}
+                  onChangeText={setProteinTargetInput}
+                  placeholder="160"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="numeric"
+                  accessibilityLabel="Günlük protein hedefi"
+                />
+              </View>
+            </View>
+
+            <View style={styles.goalField}>
+              <Text style={styles.label}>Vücut Ağırlığı (kg)</Text>
+              <TextInput
+                style={styles.textField}
+                value={bodyWeightInput}
+                onChangeText={setBodyWeightInput}
+                placeholder="Protein hedefi için (isteğe bağlı)"
+                placeholderTextColor={colors.textMuted}
+                keyboardType="numeric"
+                accessibilityLabel="Vücut ağırlığı"
+              />
+            </View>
+          </View>
 
           {/* SECTION: FATSECRET ACCOUNT (DIRECT ON-DEVICE OAUTH1) */}
           <View
@@ -1668,6 +1745,14 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 10,
       color: colors.textPrimary,
       fontSize: 13,
+    },
+    goalsGrid: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    goalField: {
+      flex: 1,
+      gap: 4,
     },
     secretInputRow: {
       flexDirection: 'row',

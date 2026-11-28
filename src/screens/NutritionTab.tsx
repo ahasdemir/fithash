@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   AppState,
   AppStateStatus,
+  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,14 +41,20 @@ import {
   UNDO_SESSION_WINDOW_MS,
   buildComposerTextWithRecentFood,
   buildConfirmItemsFromDiaryEntries,
+  buildMonthCalendarGrid,
   computeMacroTotals,
   computeNutritionAnalytics,
+  computeTargetProgress,
+  createDiaryDayCache,
   createSessionSaveUndoRecord,
   deleteDiaryEntry,
+  describeDayStepperLabel,
+  deriveDiaryViewState,
   enqueueRawDraft,
   enqueueResolvedBatch,
   fatSecretClient,
   flushOfflineResolvedQueue,
+  formatDayMonthLabel,
   formatDeleteConfirmation,
   formatLocalTimeHM,
   formatUnverifiedDaysSummary,
@@ -57,15 +64,20 @@ import {
   getTodayDateString,
   getYesterdayDateString,
   hasFatSecretCredentials,
+  hydrateFoodDetailsForEntries,
   isUndoRecordActive,
   mapFatSecretErrorToTurkish,
   parseMealInput,
+  parseCalendarDateString,
   readFoodPreferences,
   readOfflineQueue,
   readRecentFrequentFoodsFromCache,
   removeOfflineQueueRecord,
   resolveMealInput,
+  resolveNutritionTargets,
+  shiftLocalDate,
   subscribeFatSecretCredentials,
+  TURKISH_SHORT_MONTHS,
   undoConfirmSession,
   undoDeletedEntry,
 } from '../services/fatsecret';
@@ -86,11 +98,16 @@ import { CustomAlertModal } from '../components/CustomAlertModal';
 
 export interface NutritionTabProps {
   client?: FatSecretClient;
-  /** Optional YYYY-MM-DD local date override (defaults to today in Europe/Istanbul). */
+  /** Optional YYYY-MM-DD local date override (defaults to the date stepper state). */
   date?: string;
-  /** Optional daily calorie target override for 14-day analytics (defaults to 1600 kcal). */
+  /**
+   * Daily calorie target from settings. `undefined` means the user has not set one —
+   * the tab shows a "Hedef belirle" affordance instead of judging against a guess.
+   */
   dailyKcalTarget?: number;
-  /** Optional latest user bodyweight in kg for the 1.2 g/kg protein flag (omitted if unavailable). */
+  /** Daily protein target in grams from settings (never guessed). */
+  dailyProteinTargetG?: number;
+  /** Latest user bodyweight in kg for the 1.2 g/kg protein flag (omitted if unavailable). */
   bodyWeightKg?: number;
   /** Opens Settings scrolled directly to the "Beslenme Bağlantısı" section. */
   onOpenNutritionSettings?: () => void;
@@ -298,7 +315,8 @@ interface UndoSnackbarState {
 export const NutritionTab: React.FC<NutritionTabProps> = ({
   client = fatSecretClient,
   date,
-  dailyKcalTarget = DEFAULT_DAILY_KCAL_TARGET,
+  dailyKcalTarget,
+  dailyProteinTargetG,
   bodyWeightKg,
   onOpenNutritionSettings,
 }) => {
@@ -308,8 +326,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
   // F-11: Live local date state so crossing midnight updates cleanly on foreground/refresh
   const [todayDate, setTodayDate] = useState<string>(() => getTodayDateString());
-  const targetDate = date ?? todayDate;
+  // Blocker 4: local date navigation (never mutates the parent's data window).
+  const [selectedDate, setSelectedDate] = useState<string>(() => date ?? getTodayDateString());
+  const targetDate = date ?? selectedDate;
   const isToday = targetDate === todayDate;
+
+  // Blocker 4: per-date cache so stepping between days never refetches the 14-day window.
+  const dayCacheRef = useRef(createDiaryDayCache());
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
 
   const store = useMemo(() => getNutritionStoreForClient(client), [client]);
   const cachedClient = useMemo(() => store.asCachedClient(), [store]);
@@ -322,30 +346,51 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const [connectionVersion, setConnectionVersion] = useState(0);
   const activeConnectionSigRef = useRef<string | null>(null);
 
-  // Optional stored bodyweight from app settings (never invented if absent)
-  const [storedBodyWeightKg, setStoredBodyWeightKg] = useState<number | undefined>(undefined);
+  // Blocker 3: nutrition targets come from settings — absent means "not set", never a guess.
+  const [storedNutritionTargets, setStoredNutritionTargets] = useState<{
+    dailyKcalTarget?: number;
+    dailyProteinTargetG?: number;
+    bodyWeightKg?: number;
+  }>({});
+  // Optional stored bodyweight (never invented if absent).
   useEffect(() => {
-    if (bodyWeightKg !== undefined) return;
     let active = true;
     getAppSettings()
       .then(settings => {
         if (!active) return;
-        const w = settings.bodyWeightKg;
-        setStoredBodyWeightKg(
-          typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : undefined
-        );
+        setStoredNutritionTargets({
+          dailyKcalTarget: settings.dailyKcalTarget,
+          dailyProteinTargetG: settings.dailyProteinTargetG,
+          bodyWeightKg: settings.bodyWeightKg,
+        });
       })
       .catch(() => {
-        // Ignore settings read failure; never invent bodyweight.
+        // Ignore settings read failure; never invent targets or bodyweight.
       });
     return () => {
       active = false;
     };
-  }, [bodyWeightKg]);
-  const resolvedBodyWeightKg =
-    typeof bodyWeightKg === 'number' && Number.isFinite(bodyWeightKg) && bodyWeightKg > 0
-      ? bodyWeightKg
-      : storedBodyWeightKg;
+  }, [bodyWeightKg, dailyKcalTarget, dailyProteinTargetG]);
+
+  const resolvedTargets = useMemo(
+    () =>
+      resolveNutritionTargets({
+        dailyKcalTarget: dailyKcalTarget ?? storedNutritionTargets.dailyKcalTarget,
+        dailyProteinTargetG: dailyProteinTargetG ?? storedNutritionTargets.dailyProteinTargetG,
+        bodyWeightKg: bodyWeightKg ?? storedNutritionTargets.bodyWeightKg,
+      }),
+    [
+      dailyKcalTarget,
+      dailyProteinTargetG,
+      bodyWeightKg,
+      storedNutritionTargets.dailyKcalTarget,
+      storedNutritionTargets.dailyProteinTargetG,
+      storedNutritionTargets.bodyWeightKg,
+    ]
+  );
+  const kcalTarget = resolvedTargets.kcalTarget;
+  const proteinTargetG = resolvedTargets.proteinTargetG;
+  const resolvedBodyWeightKg = resolvedTargets.bodyWeightKg;
 
   // Diary state (backed by nutritionStore with stale offline fallback)
   const [diary, setDiary] = useState<DiaryDay | null>(null);
@@ -355,9 +400,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const [isLoadingDiary, setIsLoadingDiary] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [diaryError, setDiaryError] = useState<string | null>(null);
+  // Blocker 5: a stale/offline refresh keeps its Turkish error copy so the retry
+  // banner is reachable instead of being silently cleared.
+  const [staleError, setStaleError] = useState<TurkishErrorCopy | null>(null);
   const diaryReqIdRef = useRef(0);
   const diaryRef = useRef<DiaryDay | null>(null);
   diaryRef.current = diary;
+  const lastSyncedAtRef = useRef<number | null>(null);
+  lastSyncedAtRef.current = lastSyncedAt;
 
   // Composer & confirm-sheet state
   const [selectedMeal, setSelectedMeal] = useState<MealType>(() =>
@@ -573,6 +623,37 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     setSelectedMeal(meal);
   }, []);
 
+  /**
+   * Blocker 4: adding food to a past day is allowed but must be confirmed —
+   * editing/deleting existing entries stays unrestricted.
+   */
+  const [pendingPastDayAdd, setPendingPastDayAdd] = useState<{ run: () => void } | null>(null);
+  const guardPastDayAdd = useCallback(
+    (action: () => void) => {
+      if (isToday) {
+        action();
+        return;
+      }
+      setPendingPastDayAdd({ run: action });
+    },
+    [isToday]
+  );
+
+  const goToToday = useCallback(() => {
+    setSelectedDate(getTodayDateString());
+    setIsDatePickerOpen(false);
+  }, []);
+
+  const stepDay = useCallback(
+    (delta: number) => {
+      setSelectedDate(prev => {
+        const next = shiftLocalDate(prev, delta);
+        return next > getTodayDateString() ? prev : next;
+      });
+    },
+    []
+  );
+
   const loadAnalytics = useCallback(
     async (forceRefresh = false, includePastDays = false) => {
       const reqId = ++analyticsReqIdRef.current;
@@ -599,22 +680,44 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       const reqId = ++diaryReqIdRef.current;
 
       if (mode === 'initial') {
-        const cached = await store.peekCachedDay(targetDate);
-        if (reqId !== diaryReqIdRef.current) return;
-        if (cached) {
-          setDiary(cached.day);
-          if (cached.lastSyncedAt > 0) {
-            setLastSyncedAt(cached.lastSyncedAt);
-          }
+        // Per-date cache first so returning to a viewed day renders instantly.
+        const remembered = dayCacheRef.current.get(targetDate);
+        if (remembered) {
+          setDiary(remembered.day);
+          setLastSyncedAt(remembered.lastSyncedAt);
+          setIsShowingCachedDiary(remembered.stale);
+          setStaleError(
+            remembered.stale && remembered.error
+              ? mapFatSecretErrorToTurkish(remembered.error)
+              : null
+          );
+          setDiaryError(null);
           setIsLoadingDiary(false);
         } else {
-          setIsLoadingDiary(true);
+          // Never carry a previous date's offline badge/banner onto a new date.
+          setIsShowingCachedDiary(false);
+          setStaleError(null);
+          const cached = await store.peekCachedDay(targetDate);
+          if (reqId !== diaryReqIdRef.current) return;
+          if (cached) {
+            setDiary(cached.day);
+            if (cached.lastSyncedAt > 0) {
+              setLastSyncedAt(cached.lastSyncedAt);
+            }
+            setIsLoadingDiary(false);
+          } else {
+            setDiary(null);
+            setIsLoadingDiary(true);
+          }
         }
       } else {
         setIsRefreshing(true);
       }
 
       setDiaryError(null);
+      if (mode === 'refresh') {
+        setStaleError(null);
+      }
 
       // Silently prefetch yesterday's diary through store
       const yesterdayDate = getYesterdayDateString(targetDate);
@@ -638,13 +741,28 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         if (result.lastSyncedAt > 0) {
           setLastSyncedAt(result.lastSyncedAt);
         }
+        // Blocker 5: a non-throwing stale read still carries its error — keep it so
+        // the retry banner and "çevrimdışı" label are reachable.
+        const staleCopy = result.stale
+          ? result.error
+            ? mapFatSecretErrorToTurkish(result.error)
+            : null
+          : null;
         setIsShowingCachedDiary(result.stale);
+        setStaleError(staleCopy);
         setDiaryError(null);
+        dayCacheRef.current.set(targetDate, {
+          day: result.day,
+          lastSyncedAt: result.lastSyncedAt > 0 ? result.lastSyncedAt : lastSyncedAtRef.current,
+          stale: result.stale,
+          error: result.stale ? result.error ?? null : null,
+        });
       } catch (err: unknown) {
         if (reqId !== diaryReqIdRef.current) return;
         if (err instanceof FatSecretClientError && err.code === 'CONFIG_ERROR') {
           setConnectionState('unconfigured');
           setDiaryError(null);
+          setStaleError(null);
           return;
         }
         const copy = mapFatSecretErrorToTurkish(err);
@@ -653,13 +771,22 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           diaryRef.current.date === targetDate &&
           diaryRef.current.verificationStatus !== 'unverified'
             ? diaryRef.current
-            : null;
+            : dayCacheRef.current.get(targetDate)?.day ?? null;
         if (existingForDate) {
-          // Serve stale cache quietly with "çevrimdışı veri" chip rather than error screen
+          // Keep cached data on screen, but never pretend it is fresh: the banner,
+          // the header pill and the retry action all stay available.
           setIsShowingCachedDiary(true);
+          setStaleError(copy);
           setDiaryError(null);
+          dayCacheRef.current.set(targetDate, {
+            day: existingForDate,
+            lastSyncedAt: lastSyncedAtRef.current,
+            stale: true,
+            error: err,
+          });
         } else {
           setDiaryError(`${copy.title}. ${copy.body}`);
+          setStaleError(null);
         }
       } finally {
         if (reqId === diaryReqIdRef.current) {
@@ -710,6 +837,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       const freshToday = getTodayDateString();
       if (freshToday !== todayDate) {
         setTodayDate(freshToday);
+        // Follow the day rollover only while the user is looking at "today";
+        // a deliberately viewed past day never jumps forward.
+        setSelectedDate(prev => (prev === todayDate ? freshToday : prev));
       }
       if (!mealManuallySelectedRef.current) {
         setSelectedMeal(getDefaultMealForLocalTime());
@@ -801,11 +931,13 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const analytics = useMemo(() => {
     if (!analyticsWindow) return null;
     return computeNutritionAnalytics(analyticsWindow, {
-      dailyKcalTarget,
-      bodyWeightKg: resolvedBodyWeightKg,
+      // Only a real, user-set target is passed through; analytics keeps its own
+      // neutral default internally but the UI never displays it as this user's goal.
+      dailyKcalTarget: kcalTarget ?? undefined,
+      bodyWeightKg: resolvedBodyWeightKg ?? undefined,
       todayDate,
     });
-  }, [analyticsWindow, dailyKcalTarget, resolvedBodyWeightKg, todayDate]);
+  }, [analyticsWindow, kcalTarget, resolvedBodyWeightKg, todayDate]);
 
   // --- Resolve & Confirm-Sheet Handlers ---
 
@@ -866,12 +998,19 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     [cachedClient]
   );
 
-  const handleCopyYesterday = useCallback(() => {
+  const handleCopyYesterday = useCallback(async () => {
     const entries = yesterdayDiary?.meals[selectedMeal] ?? [];
     if (entries.length === 0) return;
 
+    // Blocker 1: rebuild amounts from authoritative serving metadata so a food whose
+    // serving is not 1 g is never replayed at the wrong weight.
+    const foodDetails = await hydrateFoodDetailsForEntries(entries, {
+      peekCachedFood: id => store.peekCachedFood(id),
+      getFood: id => store.getFood(id),
+    });
+
     const sessionKey = generateIdempotencyKey();
-    const items = buildConfirmItemsFromDiaryEntries(entries, selectedMeal);
+    const items = buildConfirmItemsFromDiaryEntries(entries, selectedMeal, { foodDetails });
     setConfirmSession({
       visible: true,
       sessionKey,
@@ -880,28 +1019,44 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       error: null,
       rawText: '',
     });
-  }, [yesterdayDiary, selectedMeal]);
+  }, [yesterdayDiary, selectedMeal, store]);
 
   const handleDiaryUpdated = useCallback(
     (freshDiary: DiaryDay) => {
       setDiary(freshDiary);
-      setLastSyncedAt(Date.now());
+      const now = Date.now();
+      setLastSyncedAt(now);
       setIsShowingCachedDiary(false);
+      setStaleError(null);
       setDiaryError(null);
+      dayCacheRef.current.set(targetDate, {
+        day: freshDiary,
+        lastSyncedAt: now,
+        stale: false,
+        error: null,
+      });
       if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
         loadAnalytics(false, false);
       }
     },
-    [loadAnalytics]
+    [loadAnalytics, targetDate]
   );
 
   const syncAfterMutation = useCallback(
     async (freshDay: DiaryDay | null) => {
       if (freshDay) {
+        const now = Date.now();
         setDiary(freshDay);
-        setLastSyncedAt(Date.now());
+        setLastSyncedAt(now);
         setIsShowingCachedDiary(false);
+        setStaleError(null);
         setDiaryError(null);
+        dayCacheRef.current.set(targetDate, {
+          day: freshDay,
+          lastSyncedAt: now,
+          stale: false,
+          error: null,
+        });
       }
       const cachedWin = await store.readCachedWindow(targetDate, { days: 14 });
       if (cachedWin) {
@@ -928,10 +1083,18 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       setComposerText('');
 
       if (summary.diary) {
+        const now = Date.now();
         setDiary(summary.diary);
-        setLastSyncedAt(Date.now());
+        setLastSyncedAt(now);
         setIsShowingCachedDiary(false);
+        setStaleError(null);
         setDiaryError(null);
+        dayCacheRef.current.set(targetDate, {
+          day: summary.diary,
+          lastSyncedAt: now,
+          stale: false,
+          error: null,
+        });
       }
 
       if (summary.writtenEntryIds.length > 0) {
@@ -1167,6 +1330,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     const freshToday = getTodayDateString();
     if (freshToday !== todayDate) {
       setTodayDate(freshToday);
+      setSelectedDate(prev => (prev === todayDate ? freshToday : prev));
     }
     if (connectionState !== 'configured') {
       checkRuntimeConnection();
@@ -1195,13 +1359,40 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     [totals.protein, totals.carbs, totals.fat]
   );
 
+  const dayStepperLabel = useMemo(
+    () => describeDayStepperLabel(targetDate, todayDate),
+    [targetDate, todayDate]
+  );
+
+  const offlineViewState = useMemo(
+    () =>
+      deriveDiaryViewState({
+        day: diary,
+        stale: isShowingCachedDiary,
+        error: staleError,
+        lastSyncedAt,
+      }),
+    [diary, isShowingCachedDiary, staleError, lastSyncedAt]
+  );
+
+  const kcalProgress = useMemo(
+    () => computeTargetProgress(totals.calories, kcalTarget),
+    [totals.calories, kcalTarget]
+  );
+  const proteinProgress = useMemo(
+    () => computeTargetProgress(totals.protein, proteinTargetG),
+    [totals.protein, proteinTargetG]
+  );
+
   const nonEmptyMeals = useMemo(() => {
     if (!diary) return [];
     return MEAL_ORDER.filter(meal => (diary.meals[meal]?.length ?? 0) > 0);
   }, [diary]);
 
   const isDiaryUnverified =
-    (Boolean(diaryError) && !diary) || diary?.verificationStatus === 'unverified';
+    offlineViewState.isUnverified ||
+    (Boolean(diaryError) && !diary) ||
+    diary?.verificationStatus === 'unverified';
 
   const yesterdaySelectedMealEntries = yesterdayDiary?.meals[selectedMeal] ?? [];
   const todaySelectedMealCount = diary?.meals[selectedMeal]?.length ?? 0;
@@ -1209,13 +1400,16 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const renderAnalyticsCard = () => {
     const fibreTone = getThresholdStyleColors(analytics?.fibre7d.status ?? 'none', colors);
     const sodiumTone = getThresholdStyleColors(analytics?.sodium7d.status ?? 'none', colors);
+    const analyticsTarget = kcalTarget ?? analytics?.dailyKcalTarget ?? null;
     const deltaColor = getKcalDeltaColor(
       analytics?.kcalDeltaFromTarget ?? null,
-      analytics?.dailyKcalTarget ?? dailyKcalTarget,
+      analyticsTarget ?? 0,
       colors
     );
     const deltaLabel =
-      analytics?.kcalDeltaFromTarget === null || analytics?.kcalDeltaFromTarget === undefined
+      kcalTarget === null ||
+      analytics?.kcalDeltaFromTarget === null ||
+      analytics?.kcalDeltaFromTarget === undefined
         ? null
         : analytics.kcalDeltaFromTarget === 0
           ? 'Hedefte'
@@ -1340,9 +1534,13 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                           ? formatKcal(analytics.currentAvgKcal)
                           : '—'}
                       </Text>
-                      <Text style={styles.trendTargetText}>
-                        / {formatKcal(analytics.dailyKcalTarget)} kcal
-                      </Text>
+                      {analyticsTarget !== null ? (
+                        <Text style={styles.trendTargetText}>
+                          / {formatKcal(analyticsTarget)} kcal
+                        </Text>
+                      ) : (
+                        <Text style={styles.trendTargetText}>· hedef belirlenmedi</Text>
+                      )}
                       {deltaLabel ? (
                         <Text style={[styles.trendDeltaText, { color: deltaColor }]}>
                           {deltaLabel}
@@ -1353,7 +1551,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
                   <KcalSparkline
                     points={analytics.trend}
-                    target={analytics.dailyKcalTarget}
+                    target={analyticsTarget ?? 0}
                     colors={colors}
                   />
                 </View>
@@ -1620,12 +1818,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           />
         }
       >
-        {/* Top Header */}
+        {/* Top Header + one-handed date stepper (Blocker 4) */}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Beslenme</Text>
             <Text style={styles.subtitle}>
-              {isToday ? `Bugün · ${targetDate}` : targetDate}
+              {dayStepperLabel.isToday
+                ? `Bugün · ${dayStepperLabel.dateLabel}`
+                : `${dayStepperLabel.label} · ${dayStepperLabel.dateLabel}`}
               {connectionState === 'configured' && lastSyncedAt
                 ? ` · son güncelleme ${formatLocalTimeHM(new Date(lastSyncedAt))}`
                 : ''}
@@ -1633,7 +1833,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           </View>
 
           {connectionState === 'configured' && isShowingCachedDiary ? (
-            <View style={styles.cachedBadge}>
+            <TouchableOpacity
+              style={styles.cachedBadge}
+              onPress={() => loadDiary('refresh')}
+              activeOpacity={0.75}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={`${offlineViewState.offlineLabel ?? 'Çevrimdışı veri'}. Yenilemek için dokun.`}
+            >
               <Ionicons
                 name="cloud-offline-outline"
                 size={12}
@@ -1641,10 +1848,80 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 accessible={false}
                 importantForAccessibility="no"
               />
-              <Text style={styles.cachedBadgeText}>çevrimdışı veri</Text>
-            </View>
+              <Text style={styles.cachedBadgeText}>
+                {offlineViewState.isAuthError
+                  ? 'oturum süresi doldu'
+                  : lastSyncedAt
+                    ? `çevrimdışı · ${formatLocalTimeHM(new Date(lastSyncedAt))}`
+                    : 'çevrimdışı veri'}
+              </Text>
+            </TouchableOpacity>
           ) : null}
         </View>
+
+        {date !== undefined ? null : (
+          <View style={styles.dateStepper} accessibilityRole="adjustable">
+            <TouchableOpacity
+              style={styles.dateStepBtn}
+              onPress={() => stepDay(-1)}
+              activeOpacity={0.75}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel="Önceki gün"
+            >
+              <Ionicons name="chevron-back" size={16} color={colors.textPrimary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.dateStepperCenter}
+              onPress={() => setIsDatePickerOpen(true)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel={`Tarih seç · ${dayStepperLabel.label} ${dayStepperLabel.dateLabel}`}
+            >
+              <Ionicons
+                name="calendar-outline"
+                size={13}
+                color={colors.textSecondary}
+                accessible={false}
+                importantForAccessibility="no"
+              />
+              <Text style={styles.dateStepperText}>{dayStepperLabel.label}</Text>
+              {!dayStepperLabel.isToday ? (
+                <Text style={styles.dateStepperDate}>{dayStepperLabel.dateLabel}</Text>
+              ) : null}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.dateStepBtn, isToday && styles.dateStepBtnDisabled]}
+              onPress={() => stepDay(1)}
+              disabled={isToday}
+              activeOpacity={0.75}
+              hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: isToday }}
+              accessibilityLabel="Sonraki gün"
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={isToday ? colors.textMuted : colors.textPrimary}
+              />
+            </TouchableOpacity>
+
+            {!dayStepperLabel.isToday ? (
+              <TouchableOpacity
+                style={styles.todayPill}
+                onPress={goToToday}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Bugüne dön"
+              >
+                <Text style={styles.todayPillText}>Bugüne dön</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        )}
 
         {connectionState === 'unconfigured' ? (
           <View style={styles.emptyConnectionCard}>
@@ -1676,31 +1953,41 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           </View>
         ) : (
           <>
-            {/* Quiet status toast */}
-            {statusToast ? (
-              <View style={styles.toastBanner} accessibilityLiveRegion="polite">
-                <Ionicons
-                  name="checkmark-circle"
-                  size={15}
-                  color={colors.pastel.green}
-                  accessible={false}
-                  importantForAccessibility="no"
-                />
-                <Text style={styles.toastText}>{statusToast}</Text>
-              </View>
-            ) : null}
-
             {/* Daily Macro Summary Card */}
             <View style={styles.summaryCard}>
               <View style={styles.summaryTopRow}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={styles.summaryLabel}>GÜNLÜK TOPLAM</Text>
                   <View style={styles.calorieRow}>
                     <Text style={styles.calorieValue}>
                       {isDiaryUnverified ? '—' : formatKcal(totals.calories)}
                     </Text>
-                    <Text style={styles.calorieUnit}>kcal</Text>
+                    <Text style={styles.calorieUnit}>
+                      {kcalTarget !== null && !isDiaryUnverified
+                        ? `/ ${formatKcal(kcalTarget)} kcal`
+                        : 'kcal'}
+                    </Text>
                   </View>
+                  {/* Blocker 3: target is always visible so no number is unexplained */}
+                  {isDiaryUnverified ? null : kcalProgress ? (
+                    <Text style={styles.targetRemainingText}>
+                      {kcalProgress.over > 0
+                        ? `${formatKcal(kcalProgress.over)} kcal hedefin üzerinde`
+                        : `${formatKcal(kcalProgress.remaining)} kcal kaldı`}
+                    </Text>
+                  ) : onOpenNutritionSettings ? (
+                    <TouchableOpacity
+                      onPress={onOpenNutritionSettings}
+                      activeOpacity={0.7}
+                      hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Kalori hedefi belirle, Ayarlar'ı aç"
+                    >
+                      <Text style={styles.setTargetLink}>Hedef belirle</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={styles.targetRemainingText}>Hedef belirlenmedi</Text>
+                  )}
                 </View>
 
                 <View style={styles.entryCountBadge}>
@@ -1712,6 +1999,25 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   </Text>
                 </View>
               </View>
+
+              {/* Calorie target progress (only when a real target exists) */}
+              {kcalProgress && !isDiaryUnverified ? (
+                <View style={styles.progressBlock}>
+                  <View style={styles.progressTrack}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${Math.round(kcalProgress.ratio * 100)}%`,
+                          backgroundColor: kcalProgress.over > 0
+                            ? colors.pastel.rose
+                            : colors.pastel.green,
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+              ) : null}
 
               {/* Macro Proportion Bar (F-14: flex proportions instead of % width + gap) */}
               <View style={styles.macroBarTrack}>
@@ -1759,8 +2065,25 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 <View style={[styles.macroBox, { backgroundColor: colors.pastel.blueBg }]}>
                   <Text style={[styles.macroBoxLabel, { color: colors.pastel.blue }]}>Protein</Text>
                   <Text style={styles.macroBoxValue}>
-                    {isDiaryUnverified ? '—' : `${formatGram(totals.protein)} g`}
+                    {isDiaryUnverified
+                      ? '—'
+                      : proteinProgress
+                        ? `${formatGram(totals.protein)} / ${formatGram(proteinProgress.target)} g`
+                        : `${formatGram(totals.protein)} g`}
                   </Text>
+                  {proteinProgress && !isDiaryUnverified ? (
+                    <View style={styles.macroTargetTrack}>
+                      <View
+                        style={[
+                          styles.macroTargetFill,
+                          {
+                            width: `${Math.round(proteinProgress.ratio * 100)}%`,
+                            backgroundColor: colors.pastel.blue,
+                          },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
                 </View>
 
                 <View style={[styles.macroBox, { backgroundColor: colors.pastel.amberBg }]}>
@@ -1790,14 +2113,15 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               onSelectMeal={handleSelectMeal}
               text={composerText}
               onChangeText={setComposerText}
-              onSubmit={() => startResolveFlow(composerText)}
+              onSubmit={() => guardPastDayAdd(() => startResolveFlow(composerText))}
               isResolving={
                 confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING'
               }
               yesterdayMealEntries={yesterdaySelectedMealEntries}
               todayMealEntryCount={todaySelectedMealCount}
-              onCopyYesterday={handleCopyYesterday}
+              onCopyYesterday={() => guardPastDayAdd(() => { void handleCopyYesterday(); })}
               inputRef={composerInputRef}
+              activeDateLabel={dayStepperLabel.isToday ? null : dayStepperLabel.label}
             />
 
             {/* Collapsible 14-Day Nutrition Analytics Card (closed by default) */}
@@ -1812,16 +2136,18 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               onDeleteRecord={handleDeleteQueueRecord}
             />
 
-            {/* Today's Diary Grouped by Meal */}
+            {/* Diary Grouped by Meal */}
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Bugünün Öğünleri</Text>
-                <Text style={styles.sectionHint}>Düzenle: dokun · Sil: çöp simgesi / kaydır</Text>
+                <Text style={styles.sectionTitle}>
+                  {isToday ? 'Bugünün Öğünleri' : `${dayStepperLabel.label} Öğünleri`}
+                </Text>
               </View>
 
-              {/* Subtle offline notice when proxy is unreachable but cached diary is intact */}
-              {isShowingCachedDiary && diaryError ? (
-                <View style={styles.errorCardCompact}>
+              {/* Blocker 5: an explicit offline state with last-sync time and a retry action.
+                  Never renders cached data as fresh truth. */}
+              {offlineViewState.isOffline ? (
+                <View style={styles.errorCardCompact} accessibilityRole="alert">
                   <View style={styles.errorRow}>
                     <Ionicons
                       name="cloud-offline-outline"
@@ -1831,15 +2157,43 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                       importantForAccessibility="no"
                     />
                     <Text style={styles.cachedNoticeText}>
-                      {diaryError} · Önbellekteki günlük gösteriliyor.
+                      {offlineViewState.offlineLabel} · önbellekteki gün gösteriliyor
+                      {offlineViewState.offlineBannerText
+                        ? ` (${offlineViewState.offlineBannerText})`
+                        : ''}
                     </Text>
                   </View>
                   <TouchableOpacity
                     style={styles.retryBtnSmall}
-                    onPress={() => loadDiary('refresh')}
+                    onPress={() => {
+                      if (offlineViewState.retryOpensSettings && onOpenNutritionSettings) {
+                        onOpenNutritionSettings();
+                        return;
+                      }
+                      loadDiary('refresh');
+                    }}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={offlineViewState.retryLabel}
                   >
-                    <Text style={styles.retryBtnSmallText}>Yenile</Text>
+                    <Text style={styles.retryBtnSmallText}>{offlineViewState.retryLabel}</Text>
                   </TouchableOpacity>
+                </View>
+              ) : null}
+
+              {/* Past-day context: adding requires confirmation, editing stays free */}
+              {!isToday ? (
+                <View style={styles.pastDayNotice}>
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={13}
+                    color={colors.textMuted}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <Text style={styles.pastDayNoticeText}>
+                    Geçmiş gün görüntüleniyor · kayıtları düzenleyebilir veya silebilirsin
+                  </Text>
                 </View>
               ) : null}
 
@@ -1871,9 +2225,15 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               ) : nonEmptyMeals.length === 0 ? (
                 <View style={styles.stateCard}>
                   <Ionicons name="restaurant-outline" size={24} color={colors.textMuted} />
-                  <Text style={styles.stateTitle}>Bugün henüz besin kaydı yok</Text>
+                  <Text style={styles.stateTitle}>
+                    {isToday
+                      ? 'Bugün henüz besin kaydı yok'
+                      : `${dayStepperLabel.label} için besin kaydı yok`}
+                  </Text>
                   <Text style={styles.stateSub}>
-                    Yukarıya yediklerini yaz veya dünün öğününü tek dokunuşla kopyala.
+                    {isToday
+                      ? 'Yukarıya yediklerini yaz veya dünün öğününü tek dokunuşla kopyala.'
+                      : 'Geçmiş güne kayıt eklerken onay istenir; mevcut kayıtları düzenleyebilirsin.'}
                   </Text>
                 </View>
               ) : (
@@ -1913,17 +2273,20 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         onClose={() => setShowDetailedAnalytics(false)}
         store={store}
         endDate={targetDate}
-        dailyKcalTarget={dailyKcalTarget}
-        bodyWeightKg={resolvedBodyWeightKg}
+        dailyKcalTarget={kcalTarget ?? undefined}
+        bodyWeightKg={resolvedBodyWeightKg ?? undefined}
+        hasKcalTarget={kcalTarget !== null}
+        proteinTargetG={proteinTargetG ?? undefined}
       />
 
-      {/* Edit Entry Amount & Meal Bottom Sheet */}
+      {/* Edit Entry Amount & Meal Bottom Sheet (single visible delete lives here) */}
       <EditFoodEntryModal
         visible={editingEntry !== null}
         entry={editingEntry}
         date={targetDate}
         client={client}
         onClose={() => setEditingEntry(null)}
+        onRequestDelete={handleRequestDeleteEntry}
         onSaved={handleEditEntrySaved}
       />
 
@@ -1946,10 +2309,11 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         );
       })()}
 
-      {/* Floating Undo Toast fixed above bottom tab bar (8s countdown + server-failure feedback) */}
+      {/* Shared bottom toast slot: undo takes priority, quiet status toasts share the same
+          safe-area-aware position so confirmations never scroll off-screen (should-fix #6). */}
       {undoSnackbar ? (
         <View
-          style={[styles.undoSnackbarWrap, { bottom: 84 }]}
+          style={[styles.undoSnackbarWrap, { bottom: 76 + insets.bottom }]}
           pointerEvents="box-none"
           testID="nutrition-undo-toast"
         >
@@ -2060,7 +2424,59 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             </View>
           )}
         </View>
+      ) : statusToast ? (
+        <View
+          style={[styles.statusToastWrap, { bottom: 76 + insets.bottom }]}
+          pointerEvents="none"
+          accessibilityLiveRegion="polite"
+          testID="nutrition-status-toast"
+        >
+          <View style={styles.statusToast}>
+            <Ionicons
+              name="checkmark-circle"
+              size={15}
+              color={colors.pastel.green}
+              accessible={false}
+              importantForAccessibility="no"
+            />
+            <Text style={styles.statusToastText} numberOfLines={2}>
+              {statusToast}
+            </Text>
+          </View>
+        </View>
       ) : null}
+
+      {/* Lightweight month calendar date picker (no new dependencies) */}
+      <DatePickerSheet
+        visible={isDatePickerOpen}
+        selectedDate={targetDate}
+        todayDate={todayDate}
+        onSelect={dateStr => {
+          setSelectedDate(dateStr);
+          setIsDatePickerOpen(false);
+        }}
+        onClose={() => setIsDatePickerOpen(false)}
+        onToday={goToToday}
+        colors={colors}
+        styles={styles}
+        insetsBottom={insets.bottom}
+      />
+
+      {/* Past-day add confirmation (editing existing entries never asks) */}
+      <CustomAlertModal
+        visible={pendingPastDayAdd !== null}
+        type="warning"
+        title="Geçmiş güne kayıt ekle"
+        message={`${dayStepperLabel.label} (${dayStepperLabel.dateLabel}) gününe yeni kayıt eklemek üzeresin. Emin misin?`}
+        confirmText="Ekle"
+        cancelText="Vazgeç"
+        onConfirm={() => {
+          const action = pendingPastDayAdd?.run;
+          setPendingPastDayAdd(null);
+          action?.();
+        }}
+        onCancel={() => setPendingPastDayAdd(null)}
+      />
     </View>
   );
 };
@@ -2160,6 +2576,263 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       fontSize: 12,
       fontWeight: '700',
       color: colors.pastel.green,
+    },
+    statusToastWrap: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      alignItems: 'center',
+      zIndex: 55,
+    },
+    statusToast: {
+      width: '100%',
+      maxWidth: 520,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.pastel.greenBg,
+      borderWidth: 1,
+      borderColor: colors.pastel.green,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.28,
+      shadowRadius: 12,
+      elevation: 8,
+    },
+    statusToastText: {
+      flex: 1,
+      fontSize: 12.5,
+      fontWeight: '700',
+      color: colors.pastel.green,
+    },
+    // --- Date stepper ---
+    dateStepper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingVertical: 2,
+    },
+    dateStepBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    dateStepBtnDisabled: {
+      opacity: 0.45,
+    },
+    dateStepperCenter: {
+      flex: 1,
+      minHeight: 40,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceSubtle,
+      paddingHorizontal: 10,
+    },
+    dateStepperText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    dateStepperDate: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    todayPill: {
+      minHeight: 40,
+      justifyContent: 'center',
+      borderRadius: 8,
+      paddingHorizontal: 10,
+      backgroundColor: colors.pastel.cyanBg,
+      borderWidth: 1,
+      borderColor: colors.pastel.cyan,
+    },
+    todayPillText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.pastel.cyan,
+    },
+    // --- Target progress ---
+    targetRemainingText: {
+      marginTop: 3,
+      fontSize: 11.5,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    setTargetLink: {
+      marginTop: 3,
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.pastel.cyan,
+      textDecorationLine: 'underline',
+    },
+    progressBlock: {
+      marginTop: -4,
+    },
+    progressTrack: {
+      height: 5,
+      borderRadius: 3,
+      overflow: 'hidden',
+      backgroundColor: colors.surfaceSubtle,
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: 3,
+    },
+    macroTargetTrack: {
+      marginTop: 4,
+      height: 3,
+      borderRadius: 2,
+      overflow: 'hidden',
+      backgroundColor: 'rgba(0, 0, 0, 0.12)',
+    },
+    macroTargetFill: {
+      height: '100%',
+      borderRadius: 2,
+    },
+    pastDayNotice: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceSubtle,
+      borderRadius: 6,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+    },
+    pastDayNoticeText: {
+      flex: 1,
+      fontSize: 11,
+      color: colors.textSecondary,
+    },
+    // --- Date picker sheet ---
+    dpScrim: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.6)',
+      justifyContent: 'flex-end',
+    },
+    dpBackdrop: {
+      flex: 1,
+    },
+    dpSheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      gap: 10,
+    },
+    dpHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    dpNavBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    dpTitle: {
+      flex: 1,
+      textAlign: 'center',
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    dpWeekdayRow: {
+      flexDirection: 'row',
+    },
+    dpWeekday: {
+      flex: 1,
+      textAlign: 'center',
+      fontSize: 10,
+      fontWeight: '700',
+      color: colors.textMuted,
+      letterSpacing: 0.4,
+    },
+    dpGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    },
+    dpCell: {
+      width: `${100 / 7}%`,
+      height: 42,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    dpCellInner: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    dpCellToday: {
+      borderWidth: 1,
+      borderColor: colors.pastel.cyan,
+    },
+    dpCellSelected: {
+      backgroundColor: colors.primary,
+    },
+    dpCellText: {
+      fontSize: 12.5,
+      fontWeight: '600',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    dpCellTextMuted: {
+      color: colors.textMuted,
+    },
+    dpCellTextSelected: {
+      color: colors.primaryText,
+      fontWeight: '800',
+    },
+    dpFooterRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    dpFooterBtn: {
+      flex: 1,
+      height: 44,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    dpFooterBtnPrimary: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    dpFooterText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    dpFooterTextPrimary: {
+      color: colors.primaryText,
     },
     summaryCard: {
       backgroundColor: colors.surface,
@@ -2892,3 +3565,150 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       opacity: 0.72,
     },
   });
+
+// ============================================================================
+// Lightweight month calendar date picker (zero new dependencies)
+// ============================================================================
+
+interface DatePickerSheetProps {
+  visible: boolean;
+  selectedDate: string;
+  todayDate: string;
+  onSelect: (date: string) => void;
+  onClose: () => void;
+  onToday: () => void;
+  colors: ThemeColors;
+  styles: ReturnType<typeof createStyles>;
+  insetsBottom: number;
+}
+
+const DP_WEEKDAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'] as const;
+
+const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
+  visible,
+  selectedDate,
+  todayDate,
+  onSelect,
+  onClose,
+  onToday,
+  colors,
+  styles,
+  insetsBottom,
+}) => {
+  const initialMonth = useMemo(() => {
+    const parts = parseCalendarDateString(selectedDate);
+    return { year: parts.year, month: parts.month };
+  }, [selectedDate]);
+  const [view, setView] = useState(initialMonth);
+
+  useEffect(() => {
+    if (visible) setView(initialMonth);
+  }, [visible, initialMonth]);
+
+  if (!visible) return null;
+
+  const cells = buildMonthCalendarGrid(view.year, view.month);
+  const monthLabel = `${TURKISH_SHORT_MONTHS[view.month - 1] ?? ''} ${view.year}`;
+
+  const stepMonth = (delta: number) => {
+    setView(prev => {
+      const nextMonth = prev.month + delta;
+      if (nextMonth < 1) return { year: prev.year - 1, month: 12 };
+      if (nextMonth > 12) return { year: prev.year + 1, month: 1 };
+      return { year: prev.year, month: nextMonth };
+    });
+  };
+
+  return (
+    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.dpScrim}>
+        <TouchableOpacity style={styles.dpBackdrop} activeOpacity={1} onPress={onClose} />
+        <View style={[styles.dpSheet, { paddingBottom: 16 + insetsBottom }]}>
+          <View style={styles.dpHeaderRow}>
+            <TouchableOpacity
+              style={styles.dpNavBtn}
+              onPress={() => stepMonth(-1)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Önceki ay"
+            >
+              <Ionicons name="chevron-back" size={16} color={colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={styles.dpTitle}>{monthLabel}</Text>
+            <TouchableOpacity
+              style={styles.dpNavBtn}
+              onPress={() => stepMonth(1)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Sonraki ay"
+            >
+              <Ionicons name="chevron-forward" size={16} color={colors.textPrimary} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.dpWeekdayRow}>
+            {DP_WEEKDAYS.map(day => (
+              <Text key={day} style={styles.dpWeekday}>
+                {day}
+              </Text>
+            ))}
+          </View>
+
+          <View style={styles.dpGrid}>
+            {cells.map((dateStr, idx) => {
+              if (!dateStr) {
+                return <View key={`pad_${idx}`} style={styles.dpCell} />;
+              }
+              const isFuture = dateStr > todayDate;
+              const isSelected = dateStr === selectedDate;
+              const isToday = dateStr === todayDate;
+              return (
+                <TouchableOpacity
+                  key={dateStr}
+                  style={styles.dpCell}
+                  disabled={isFuture}
+                  onPress={() => onSelect(dateStr)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected, disabled: isFuture }}
+                  accessibilityLabel={formatDayMonthLabel(dateStr)}
+                >
+                  <View
+                    style={[
+                      styles.dpCellInner,
+                      isToday && styles.dpCellToday,
+                      isSelected && styles.dpCellSelected,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.dpCellText,
+                        isFuture && styles.dpCellTextMuted,
+                        isSelected && styles.dpCellTextSelected,
+                      ]}
+                    >
+                      {Number(dateStr.slice(8, 10))}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.dpFooterRow}>
+            <TouchableOpacity style={styles.dpFooterBtn} onPress={onClose} activeOpacity={0.8}>
+              <Text style={styles.dpFooterText}>Kapat</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.dpFooterBtn, styles.dpFooterBtnPrimary]}
+              onPress={onToday}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.dpFooterText, styles.dpFooterTextPrimary]}>Bugün</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+};

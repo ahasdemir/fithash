@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
+  BackHandler,
+  Platform,
   StatusBar,
   StyleSheet,
   View,
@@ -11,11 +13,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, ThemeMode, ThemeProvider, setThemeMode, useTheme } from './src/theme';
 import { Header } from './src/components/Header';
-import { WorkoutTab } from './src/screens/WorkoutTab';
+import { HomeTab } from './src/screens/HomeTab';
+import { WorkoutTab, WorkoutSubTab } from './src/screens/WorkoutTab';
 import { NutritionTab } from './src/screens/NutritionTab';
 import { AnalyticsTab } from './src/screens/AnalyticsTab';
-import { HistoryTab } from './src/screens/HistoryTab';
-import { LibraryTab } from './src/screens/LibraryTab';
 import { ActiveWorkoutModal } from './src/screens/ActiveWorkoutModal';
 import { SettingsModal, SettingsSection } from './src/screens/SettingsModal';
 import { WorkoutSummaryModal } from './src/components/WorkoutSummaryModal';
@@ -37,7 +38,10 @@ import {
   getLocalDateString,
   getMondayOfWeek,
 } from './src/services/storage';
-import { getAppSettings, saveAppSettings } from './src/services/settings';
+import { AppSettings, DEFAULT_SETTINGS, getAppSettings, saveAppSettings } from './src/services/settings';
+import { resolveKcalTarget, resolveProteinTargetG } from './src/utils/nutritionTargets';
+import { formatDayMonth } from './src/utils/turkishDate';
+import { buildFreestyleSession, buildSessionFromRoutine } from './src/utils/sessionBuilder';
 import { syncWorkoutToHealthConnect } from './src/services/healthConnectService';
 import {
   configureNotifications,
@@ -64,9 +68,11 @@ function AppContent() {
   const { mode, colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const [currentTab, setCurrentTab] = useState<
-    'workout' | 'nutrition' | 'analytics' | 'history' | 'library'
-  >('workout');
+  const [currentTab, setCurrentTab] = useState<'home' | 'workout' | 'nutrition' | 'analytics'>(
+    'home'
+  );
+  const [workoutSubTab, setWorkoutSubTab] = useState<WorkoutSubTab>('routines');
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [workouts, setWorkouts] = useState<WorkoutSession[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [prs, setPrs] = useState<Record<string, PersonalRecord>>({});
@@ -219,26 +225,27 @@ function AppContent() {
   };
 
   const loadAllData = async () => {
-    const [wData, rData, prData, appSettings] = await Promise.all([
+    const [wData, rData, prData, appSettingsData] = await Promise.all([
       getWorkouts(),
       getRoutines(),
       getPersonalRecords(),
       getAppSettings(),
     ]);
     hasLoadedRef.current = true;
-    const resolvedTheme: ThemeMode = appSettings.themeMode === 'light' ? 'light' : 'dark';
+    const resolvedTheme: ThemeMode = appSettingsData.themeMode === 'light' ? 'light' : 'dark';
     setThemeMode(resolvedTheme);
 
+    setAppSettings(appSettingsData);
     setWorkouts(wData);
     setRoutines(rData);
     setPrs(prData);
-    syncRoutinesToWearable(rData, appSettings);
+    syncRoutinesToWearable(rData, appSettingsData);
     syncWorkoutsHistoryToWearable(wData);
-    if (appSettings.workoutDays) {
-      setWorkoutDays(appSettings.workoutDays);
+    if (appSettingsData.workoutDays) {
+      setWorkoutDays(appSettingsData.workoutDays);
     }
-    if (appSettings.weeklyTargetHistory) {
-      setWeeklyTargetHistory(appSettings.weeklyTargetHistory);
+    if (appSettingsData.weeklyTargetHistory) {
+      setWeeklyTargetHistory(appSettingsData.weeklyTargetHistory);
     }
   };
 
@@ -389,6 +396,64 @@ function AppContent() {
     handleStartSession(newSession);
   };
 
+  const kcalTarget = resolveKcalTarget(appSettings);
+  const proteinTargetG = resolveProteinTargetG(appSettings);
+
+  const handleSelectTab = (tab: 'home' | 'workout' | 'nutrition' | 'analytics') => {
+    // Tapping the Antrenman tab always lands on its root segment.
+    if (tab === 'workout') setWorkoutSubTab('routines');
+    setCurrentTab(tab);
+  };
+
+  const openWorkoutSubTab = (subTab: WorkoutSubTab) => {
+    setWorkoutSubTab(subTab);
+    setCurrentTab('workout');
+  };
+
+  const handleStartRoutineFromHome = (routine: Routine) => {
+    handleStartSession(buildSessionFromRoutine(routine, appSettings.defaultRir ?? 1));
+  };
+
+  const headerTitle =
+    currentTab === 'home'
+      ? `Bugün · ${formatDayMonth(getLocalDateString())}`
+      : currentTab === 'workout'
+      ? 'Antrenman'
+      : 'FitHash';
+
+  /**
+   * Android hardware back:
+   *  - an open modal keeps its own dismissal behaviour (return false);
+   *  - a non-root Antrenman segment returns to Programlar;
+   *  - any other tab returns to Bugün;
+   *  - Bugün itself returns false so Android exits the app (no stale stack).
+   */
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showActiveModal || showSettingsModal || showSummaryModal || showStreakModal) {
+        return false;
+      }
+      if (currentTab === 'workout' && workoutSubTab !== 'routines') {
+        setWorkoutSubTab('routines');
+        return true;
+      }
+      if (currentTab !== 'home') {
+        setCurrentTab('home');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    currentTab,
+    workoutSubTab,
+    showActiveModal,
+    showSettingsModal,
+    showSummaryModal,
+    showStreakModal,
+  ]);
+
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.container} edges={['right', 'bottom', 'left']}>
@@ -399,7 +464,7 @@ function AppContent() {
 
         {/* Top Application Header */}
         <Header
-          title="FitHash"
+          title={headerTitle}
           streakDays={stats.streakDays}
           onOpenSettings={() => openSettings()}
           onOpenStreak={() => setShowStreakModal(true)}
@@ -408,6 +473,27 @@ function AppContent() {
 
         {/* Tab Screen Content */}
         <View style={styles.mainContent}>
+          {currentTab === 'home' && (
+            <HomeTab
+              workouts={workouts}
+              routines={routines}
+              workoutDays={workoutDays}
+              activeSession={activeSession}
+              streakDays={stats.streakDays}
+              kcalTarget={kcalTarget}
+              proteinTargetG={proteinTargetG}
+              onOpenDiary={() => setCurrentTab('nutrition')}
+              onOpenComposer={() => setCurrentTab('nutrition')}
+              onOpenHistory={() => openWorkoutSubTab('history')}
+              onOpenRoutines={() => openWorkoutSubTab('routines')}
+              onOpenActiveSession={() => setShowActiveModal(true)}
+              onStartRoutine={handleStartRoutineFromHome}
+              onStartFreestyle={() => handleStartSession(buildFreestyleSession())}
+              onOpenStreak={() => setShowStreakModal(true)}
+              onOpenNutritionSettings={() => openSettings('nutrition')}
+            />
+          )}
+
           {currentTab === 'workout' && (
             <WorkoutTab
               routines={routines}
@@ -417,11 +503,21 @@ function AppContent() {
               onSaveRoutine={handleSaveRoutine}
               onReorderRoutines={handleReorderRoutines}
               onDeleteRoutine={handleDeleteRoutine}
+              subTab={workoutSubTab}
+              onChangeSubTab={setWorkoutSubTab}
+              workouts={workouts}
+              prs={prs}
+              onDeleteWorkout={handleDeleteWorkout}
+              onReuseWorkout={handleReuseWorkout}
+              onUpdateWorkout={handleUpdateWorkout}
             />
           )}
 
           {currentTab === 'nutrition' && (
             <NutritionTab
+              dailyKcalTarget={appSettings.dailyKcalTarget}
+              dailyProteinTargetG={appSettings.dailyProteinTargetG}
+              bodyWeightKg={appSettings.bodyWeightKg}
               onOpenNutritionSettings={() => openSettings('nutrition')}
             />
           )}
@@ -434,20 +530,6 @@ function AppContent() {
               weeklyTargetHistory={weeklyTargetHistory}
             />
           )}
-
-          {currentTab === 'history' && (
-            <HistoryTab
-              workouts={workouts}
-              routines={routines}
-              onDeleteWorkout={handleDeleteWorkout}
-              onReuseWorkout={handleReuseWorkout}
-              onUpdateWorkout={handleUpdateWorkout}
-            />
-          )}
-
-          {currentTab === 'library' && (
-            <LibraryTab workouts={workouts} prs={prs} />
-          )}
         </View>
 
         {/* Bottom fade: masks content scrolling beneath the floating nav */}
@@ -457,98 +539,41 @@ function AppContent() {
           style={[styles.bottomFade, { pointerEvents: 'none' }]}
         />
 
-        {/* Structured 5-Column Segmented Bottom Navigation Bar */}
+        {/* Structured 4-Column Segmented Bottom Navigation Bar */}
         <View style={styles.bottomNavContainer}>
           <View style={styles.segmentedBar}>
-            <TouchableOpacity
-              style={[styles.navTab, currentTab === 'workout' && styles.activeNavTab]}
-              onPress={() => setCurrentTab('workout')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={currentTab === 'workout' ? 'barbell' : 'barbell-outline'}
-                size={16}
-                color={currentTab === 'workout' ? colors.primaryText : colors.textSecondary}
-              />
-              <Text
-                style={[styles.navText, currentTab === 'workout' && styles.activeNavText]}
-                numberOfLines={1}
-              >
-                Antrenman
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.navTab, currentTab === 'nutrition' && styles.activeNavTab]}
-              onPress={() => setCurrentTab('nutrition')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={currentTab === 'nutrition' ? 'nutrition' : 'nutrition-outline'}
-                size={16}
-                color={currentTab === 'nutrition' ? colors.primaryText : colors.textSecondary}
-              />
-              <Text
-                style={[styles.navText, currentTab === 'nutrition' && styles.activeNavText]}
-                numberOfLines={1}
-              >
-                Beslenme
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.navTab, currentTab === 'analytics' && styles.activeNavTab]}
-              onPress={() => setCurrentTab('analytics')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={currentTab === 'analytics' ? 'stats-chart' : 'stats-chart-outline'}
-                size={16}
-                color={currentTab === 'analytics' ? colors.primaryText : colors.textSecondary}
-              />
-              <Text
-                style={[styles.navText, currentTab === 'analytics' && styles.activeNavText]}
-                numberOfLines={1}
-              >
-                Analiz
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.navTab, currentTab === 'history' && styles.activeNavTab]}
-              onPress={() => setCurrentTab('history')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={currentTab === 'history' ? 'time' : 'time-outline'}
-                size={16}
-                color={currentTab === 'history' ? colors.primaryText : colors.textSecondary}
-              />
-              <Text
-                style={[styles.navText, currentTab === 'history' && styles.activeNavText]}
-                numberOfLines={1}
-              >
-                Geçmiş
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.navTab, currentTab === 'library' && styles.activeNavTab]}
-              onPress={() => setCurrentTab('library')}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name={currentTab === 'library' ? 'book' : 'book-outline'}
-                size={16}
-                color={currentTab === 'library' ? colors.primaryText : colors.textSecondary}
-              />
-              <Text
-                style={[styles.navText, currentTab === 'library' && styles.activeNavText]}
-                numberOfLines={1}
-              >
-                Kütüphane
-              </Text>
-            </TouchableOpacity>
+            {(
+              [
+                { id: 'home', label: 'Bugün', icon: 'home-outline', iconActive: 'home' },
+                { id: 'workout', label: 'Antrenman', icon: 'barbell-outline', iconActive: 'barbell' },
+                { id: 'nutrition', label: 'Beslenme', icon: 'nutrition-outline', iconActive: 'nutrition' },
+                { id: 'analytics', label: 'Analiz', icon: 'stats-chart-outline', iconActive: 'stats-chart' },
+              ] as const
+            ).map(tab => {
+              const isActive = currentTab === tab.id;
+              return (
+                <TouchableOpacity
+                  key={tab.id}
+                  style={[styles.navTab, isActive && styles.activeNavTab]}
+                  onPress={() => handleSelectTab(tab.id)}
+                  activeOpacity={0.8}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: isActive }}
+                >
+                  <Ionicons
+                    name={isActive ? tab.iconActive : tab.icon}
+                    size={17}
+                    color={isActive ? colors.primaryText : colors.textSecondary}
+                  />
+                  <Text
+                    style={[styles.navText, isActive && styles.activeNavText]}
+                    numberOfLines={1}
+                  >
+                    {tab.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
 
@@ -663,8 +688,8 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 2,
-      height: 44,
+      gap: 3,
+      height: 50,
       paddingHorizontal: 3,
       borderRadius: 6,
     },
@@ -674,13 +699,13 @@ const createStyles = (colors: ThemeColors) =>
     navText: {
       color: colors.textSecondary,
       fontWeight: '600',
-      fontSize: 10,
+      fontSize: 11,
       letterSpacing: -0.2,
     },
     activeNavText: {
       color: colors.primaryText,
       fontWeight: '700',
-      fontSize: 10,
+      fontSize: 11,
       letterSpacing: -0.2,
     },
   });

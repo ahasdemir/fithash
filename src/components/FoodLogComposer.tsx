@@ -155,6 +155,8 @@ export interface FoodLogComposerProps {
   onCopyYesterday?: () => void;
   /** Per-meal callback that receives `(meal, confirmItems)` to open the confirm sheet directly. */
   onCopyYesterdayMeal?: (meal: MealType, items: ConfirmItem[]) => void;
+  /** Non-null when the composer targets a past day (e.g. `Dün`), shown as a context chip. */
+  activeDateLabel?: string | null;
   inputRef?: React.RefObject<TextInput | null>;
 }
 
@@ -170,6 +172,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
   todayMealEntryCount,
   onCopyYesterday,
   onCopyYesterdayMeal,
+  activeDateLabel = null,
   inputRef,
 }) => {
   const { colors } = useTheme();
@@ -217,6 +220,21 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
 
   return (
     <View style={styles.card}>
+      {/* Blocker 4: explicit active-date context when composing into a past day */}
+      {activeDateLabel ? (
+        <View style={styles.activeDateChip} accessibilityRole="text">
+          <Ionicons
+            name="calendar-outline"
+            size={13}
+            color={colors.pastel.amber}
+            accessible={false}
+            importantForAccessibility="no"
+          />
+          <Text style={styles.activeDateChipText} numberOfLines={1}>
+            {activeDateLabel} · {SHORT_MEAL_LABELS[selectedMeal]} öğününe eklenecek
+          </Text>
+        </View>
+      ) : null}
       {/* Always-visible meal override pill strip (frequency-ordered) */}
       <View style={styles.mealStrip} accessibilityRole="radiogroup">
         {COMPOSER_MEAL_ORDER.map(meal => {
@@ -384,6 +402,21 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 10,
       padding: 12,
       gap: 10,
+    },
+    activeDateChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.pastel.amberBg,
+      borderRadius: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+    },
+    activeDateChipText: {
+      flex: 1,
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.pastel.amber,
     },
     mealStrip: {
       flexDirection: 'row',

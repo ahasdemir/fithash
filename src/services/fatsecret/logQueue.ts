@@ -843,11 +843,18 @@ export async function flushOfflineResolvedQueue(
 
     const failedItems: QueuedResolvedPayload[] = [];
     for (const queuedItem of record.items) {
+      // Duplicate protection MUST compare like with like: FatSecret returns
+      // `numberOfUnits` (serving-relative), so raw grams/ml never match a
+      // non-1g serving (e.g. 90 g of a "1 bar (45 g)" serving is 2 units).
       const units =
-        queuedItem.request.grams ??
-        queuedItem.request.ml ??
-        queuedItem.request.numberOfUnits ??
-        0;
+        typeof queuedItem.expectedUnits === 'number' &&
+        Number.isFinite(queuedItem.expectedUnits) &&
+        queuedItem.expectedUnits > 0
+          ? queuedItem.expectedUnits
+          : queuedItem.request.numberOfUnits ??
+            queuedItem.request.grams ??
+            queuedItem.request.ml ??
+            0;
       const dup = findDuplicateEntry(
         { foodId: queuedItem.request.foodId, meal: queuedItem.request.meal, units },
         dayDiary.entries,

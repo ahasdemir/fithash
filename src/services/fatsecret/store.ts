@@ -220,6 +220,8 @@ export interface NutritionStore {
   searchFoods(query: string, options?: StoreSearchOptions): Promise<FoodSearchResult[]>;
   /** Get food detail & servings with permanent memory + AsyncStorage cache. */
   getFood(foodId: string, options?: StoreFoodOptions): Promise<FoodDetail>;
+  /** Non-network read of cached food detail (memory or AsyncStorage), or `null`. */
+  peekCachedFood(foodId: string): Promise<FoodDetail | null>;
   /** Returns a `FatSecretClient`-compatible adapter whose `searchFoods` and `getFood` read through this store. */
   asCachedClient(): FatSecretClient;
   /** Clears only in-memory maps (AsyncStorage remains intact; useful for cold-start tests). */
@@ -1056,6 +1058,26 @@ export function createNutritionStore(
     return detail;
   }
 
+  async function peekCachedFood(foodId: string): Promise<FoodDetail | null> {
+    const trimmedId = (foodId ?? '').trim();
+    if (!trimmedId) return null;
+
+    const inMemory = foodMap.get(trimmedId);
+    if (inMemory) return inMemory;
+
+    try {
+      const raw = await AsyncStorage.getItem(getFoodStorageKey(trimmedId));
+      const parsed = parseFoodDetail(raw, trimmedId);
+      if (parsed) {
+        foodMap.set(trimmedId, parsed);
+        return parsed;
+      }
+    } catch {
+      // Ignore AsyncStorage read failure
+    }
+    return null;
+  }
+
   function asCachedClient(): FatSecretClient {
     return {
       baseUrl: client.baseUrl,
@@ -1094,6 +1116,7 @@ export function createNutritionStore(
     editFoodEntry,
     searchFoods,
     getFood,
+    peekCachedFood,
     asCachedClient,
     clearMemoryCache,
   };

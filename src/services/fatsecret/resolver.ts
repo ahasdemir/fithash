@@ -16,6 +16,10 @@
 
 import { FatSecretClient, foldTurkishDiacritics } from './client';
 import { generateIdempotencyKey } from './logQueue';
+import {
+  formatAmountModelLabel,
+  resolveDiaryEntryAmountModel,
+} from './entryAmount';
 import { parseMealInput } from './parser';
 import type { NegativeSearchCache } from './searchCache';
 import {
@@ -1381,33 +1385,22 @@ export async function resolveMealInput(
  * Hydrates yesterday's diary entries for a meal directly into `ConfirmItem[]`
  * with zero `/search` calls (UI spec §5.2 "Dünün aynısı").
  * Always routes through the confirm sheet — never performs a silent write.
+ *
+ * Amounts are rebuilt from serving metadata (`numberOfUnits * gramsPerUnit`) so a
+ * food whose serving is not 1 g is never replayed at the wrong weight. Entries whose
+ * `servingId` cannot be resolved are surfaced as `needs_review` instead of sending a
+ * fabricated `servingId: 'default'` (FatSecret rejects that with HTTP 400).
  */
 export function buildConfirmItemsFromDiaryEntries(
   entries: readonly DiaryEntry[],
-  _meal: MealType
+  _meal: MealType,
+  options: { foodDetails?: ReadonlyMap<string, FoodDetail> } = {}
 ): ConfirmItem[] {
   return entries.map(entry => {
-    const isGramLike =
-      /\b\d+(?:[.,]\d+)?\s*(?:g|gr|gram)\b/i.test(entry.servingDescription) ||
-      entry.servingDescription.trim().toLowerCase() === 'g';
-    const isMlLike = /\b\d+(?:[.,]\d+)?\s*ml\b/i.test(entry.servingDescription);
-    const units = entry.numberOfUnits > 0 ? entry.numberOfUnits : 1;
-
-    const serving: ServingOption = {
-      servingId: entry.servingId ?? 'default',
-      description: entry.servingDescription || (isGramLike ? `${units} g` : '1 serving'),
-      measurementDescription: isGramLike ? 'g' : isMlLike ? 'ml' : undefined,
-      metricAmount: isGramLike || isMlLike ? units : undefined,
-      metricUnit: isGramLike ? 'g' : isMlLike ? 'ml' : undefined,
-      numberOfUnits: units,
-      calories: entry.calories,
-      protein: entry.protein,
-      carbs: entry.carbs,
-      fat: entry.fat,
-      isGramBased: isGramLike,
-      isMlBased: isMlLike,
-      supportsGrams: isGramLike,
-    };
+    const foodDetail = entry.foodId ? options.foodDetails?.get(entry.foodId) ?? null : null;
+    const model = resolveDiaryEntryAmountModel(entry, foodDetail);
+    const serving = model.serving;
+    const isGramMode = model.inputMode === 'grams';
 
     const density = computeDensityPer100(serving);
     const qualifier = deriveFoodQualifier({
@@ -1430,33 +1423,41 @@ export function buildConfirmItemsFromDiaryEntries(
       carbsPer100g: density.carbsPer100,
       fatPer100g: density.fatPer100,
       qualifier,
-      supportsGrams: isGramLike,
-      isMlBased: isMlLike,
+      supportsGrams: isGramMode,
+      isMlBased: model.unit === 'ml',
     };
 
     const clause: ParsedFoodClause = {
-      raw: `${units}${isGramLike ? ' g' : ''} ${entry.name}`,
+      raw: `${formatAmountModelLabel(entry, model)} ${entry.name}`,
       foodName: entry.name,
       normalizedClause: foldTurkishDiacritics(entry.name),
-      grams: isGramLike || isMlLike ? units : null,
-      count: isGramLike || isMlLike ? null : units,
-      unit: isGramLike ? 'g' : isMlLike ? 'ml' : 'adet',
+      grams: isGramMode ? model.amount : null,
+      count: isGramMode ? null : model.amount,
+      unit: model.unitLabel,
       gramsPerUnit: null,
-      isLiquid: isMlLike,
+      isLiquid: model.unit === 'ml',
       category: entry.brandName ? 'branded' : 'generic',
       matchedBrand: entry.brandName ?? null,
       explicitState: null,
     };
 
+    const needsReview = model.needsReviewReason !== null;
+
     return {
       id: generateIdempotencyKey(),
       idempotencyKey: generateIdempotencyKey(),
       clause,
-      status: 'auto_accepted',
+      status: needsReview ? ('needs_review' as const) : ('auto_accepted' as const),
+      ...(needsReview
+        ? {
+            reviewReasonCode: 'VERIFY_QUANTITY' as const,
+            reviewReasonLabel: 'Porsiyon bilgisi eksik',
+          }
+        : {}),
       hasDensitySpreadOver25Pct: false,
-      grams: isGramLike || isMlLike ? units : DEFAULT_FALLBACK_GRAMS,
-      count: isGramLike || isMlLike ? 1 : units,
-      inputMode: isGramLike || isMlLike ? 'grams' : 'count',
+      grams: isGramMode ? model.amount : DEFAULT_FALLBACK_GRAMS,
+      count: isGramMode ? 1 : model.amount,
+      inputMode: model.inputMode,
       candidates: [candidate],
       selectedCandidateIndex: 0,
       entryNameOverride: entry.name,

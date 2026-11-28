@@ -22,6 +22,11 @@ interface HistoryTabProps {
   onDeleteWorkout: (id: string) => void;
   onReuseWorkout: (workout: WorkoutSession) => void;
   onUpdateWorkout?: (workout: WorkoutSession) => void;
+  /**
+   * Rendered as the `Geçmiş` segment inside the Antrenman tab: hides the
+   * duplicate page title and tightens the top padding.
+   */
+  embedded?: boolean;
 }
 
 const formatDuration = (secs: number) => {
@@ -199,6 +204,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   onDeleteWorkout,
   onReuseWorkout,
   onUpdateWorkout,
+  embedded = false,
 }) => {
   const { mode } = useTheme();
   const insets = useSafeAreaInsets();
@@ -271,16 +277,19 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
         removeClippedSubviews={false}
         contentContainerStyle={[
           styles.content,
+          embedded && styles.contentEmbedded,
           { paddingBottom: 120 + Math.max(insets.bottom, 16) },
         ]}
         ListHeaderComponent={
-          <View style={styles.headerBlock}>
-            <View style={styles.headerRow}>
-              <View style={styles.headerLeft}>
-                <Text style={styles.title}>Geçmiş</Text>
-                <Text style={styles.subtitle}>Tamamlanan antrenman ve kardiyo kayıtları</Text>
+          <View style={[styles.headerBlock, embedded && workouts.length === 0 && { marginBottom: 0 }]}>
+            {!embedded && (
+              <View style={styles.headerRow}>
+                <View style={styles.headerLeft}>
+                  <Text style={styles.title}>Geçmiş</Text>
+                  <Text style={styles.subtitle}>Tamamlanan antrenman ve kardiyo kayıtları</Text>
+                </View>
               </View>
-            </View>
+            )}
 
             {workouts.length > 0 && (
               <View style={styles.summaryStrip}>
@@ -960,6 +969,9 @@ const createStyles = () =>
     },
     content: {
       padding: 16,
+    },
+    contentEmbedded: {
+      paddingTop: 4,
     },
     headerBlock: {
       gap: 12,

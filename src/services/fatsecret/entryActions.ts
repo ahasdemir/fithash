@@ -15,6 +15,7 @@ import {
   foldTurkishDiacritics,
 } from './client';
 import { formatLocalDate } from './date';
+import { resolveDiaryEntryAmountModel } from './entryAmount';
 import { TurkishErrorCopy, mapFatSecretErrorToTurkish } from './logQueue';
 import { NutritionStore, getNutritionStoreForClient } from './store';
 import {
@@ -348,31 +349,6 @@ export interface EntryEditModel {
   hasAuthoritativeServing: boolean;
 }
 
-function buildSyntheticServingFromEntry(entry: DiaryEntry): ServingOption {
-  const desc = (entry.servingDescription ?? '').trim();
-  const units = entry.numberOfUnits > 0 ? entry.numberOfUnits : 1;
-  const isGramLike =
-    /^\s*\d+(?:[.,]\d+)?\s*(?:g|gr|gram|grams)\b/i.test(desc) ||
-    desc.toLowerCase() === 'g';
-  const isMlLike = /^\s*\d+(?:[.,]\d+)?\s*(?:ml|milliliters?|millilitres?)\b/i.test(desc);
-
-  return {
-    servingId: entry.servingId ?? '',
-    description: desc || (isGramLike ? `${units} g` : '1 porsiyon'),
-    measurementDescription: isGramLike ? 'g' : isMlLike ? 'ml' : undefined,
-    metricAmount: isGramLike || isMlLike ? units : undefined,
-    metricUnit: isGramLike ? 'g' : isMlLike ? 'ml' : undefined,
-    numberOfUnits: units,
-    calories: entry.calories,
-    protein: entry.protein,
-    carbs: entry.carbs,
-    fat: entry.fat,
-    isGramBased: isGramLike,
-    isMlBased: isMlLike,
-    supportsGrams: isGramLike,
-  };
-}
-
 /**
  * Derives the edit-sheet model for a logged `DiaryEntry` using the exact same serving
  * classification and conversion rules as the logging flow (`units.ts`).
@@ -381,69 +357,15 @@ export function deriveEntryEditModel(
   entry: DiaryEntry,
   foodDetail: FoodDetail | null
 ): EntryEditModel {
-  const units = entry.numberOfUnits > 0 ? entry.numberOfUnits : 1;
-  let serving: ServingOption | undefined;
-  let hasAuthoritativeServing = false;
-
-  if (foodDetail && foodDetail.servings.length > 0) {
-    if (entry.servingId) {
-      serving = foodDetail.servings.find(s => s.servingId === entry.servingId);
-    }
-    if (serving) {
-      hasAuthoritativeServing = true;
-    }
-  }
-
-  if (!serving) {
-    serving = buildSyntheticServingFromEntry(entry);
-  }
-
-  if (isGramBasedServing(serving)) {
-    return {
-      entry,
-      serving,
-      inputMode: 'grams',
-      isMlOnly: false,
-      unitLabel: 'g',
-      initialAmount: Math.round(units * 10) / 10,
-      hasAuthoritativeServing,
-    };
-  }
-
-  const gramsPerUnit = getServingGramsPerUnit(serving);
-  if (gramsPerUnit !== null && gramsPerUnit > 0) {
-    const initialGrams = Math.round(units * gramsPerUnit * 10) / 10;
-    return {
-      entry,
-      serving,
-      inputMode: 'grams',
-      isMlOnly: false,
-      unitLabel: 'g',
-      initialAmount: initialGrams,
-      hasAuthoritativeServing,
-    };
-  }
-
-  if (isMlBasedServing(serving)) {
-    return {
-      entry,
-      serving,
-      inputMode: 'grams',
-      isMlOnly: true,
-      unitLabel: 'ml',
-      initialAmount: Math.round(units * 10) / 10,
-      hasAuthoritativeServing,
-    };
-  }
-
+  const model = resolveDiaryEntryAmountModel(entry, foodDetail);
   return {
     entry,
-    serving,
-    inputMode: 'count',
-    isMlOnly: false,
-    unitLabel: serving.measurementDescription || 'porsiyon',
-    initialAmount: Math.round(units * 100) / 100,
-    hasAuthoritativeServing,
+    serving: model.serving,
+    inputMode: model.inputMode,
+    isMlOnly: model.unit === 'ml',
+    unitLabel: model.unitLabel,
+    initialAmount: model.amount,
+    hasAuthoritativeServing: model.isAuthoritativeServing,
   };
 }
 

@@ -12,33 +12,21 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
 import { Exercise, MuscleCategory, EquipmentType } from '../types/fitness';
+import { formatSubMusclesTR } from '../services/muscleTaxonomy';
 import {
   getExerciseSubstitutes,
   ExerciseSubstitutionCandidate,
 } from '../services/exerciseSubstitutionService';
 import { MOVEMENT_PATTERN_LABELS_TR } from '../services/movementPattern';
 
-export const SWAP_SHEET_MAX_HEIGHT_RATIO = 0.9;
-export const SWAP_SHEET_MIN_TOP_GAP = 44;
-export const SWAP_LIST_BOTTOM_GAP = 24;
-
-export function computeSwapSheetLayout(
-  windowHeight: number,
-  insets: { top: number; bottom: number }
-): { sheetMaxHeight: number; listPaddingBottom: number } {
-  const topClearance = Math.max(insets.top + 28, SWAP_SHEET_MIN_TOP_GAP);
-  const sheetMaxHeight = Math.max(
-    320,
-    Math.min(
-      Math.round(windowHeight * SWAP_SHEET_MAX_HEIGHT_RATIO),
-      windowHeight - topClearance
-    )
-  );
-  return {
-    sheetMaxHeight,
-    listPaddingBottom: insets.bottom + SWAP_LIST_BOTTOM_GAP,
-  };
-}
+// Full-height sheet: the header stays fixed and the list is the only flex:1 child,
+// so the final card can always be scrolled clear of the home indicator.
+export {
+  computeSwapSheetLayout,
+  SWAP_LIST_BOTTOM_GAP,
+  SWAP_HEADER_TOP_GAP,
+} from '../utils/swapSheetLayout';
+import { computeSwapSheetLayout } from '../utils/swapSheetLayout';
 
 interface ExerciseSwapModalProps {
   visible: boolean;
@@ -88,7 +76,10 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
     [candidates]
   );
 
-  const { sheetMaxHeight, listPaddingBottom } = computeSwapSheetLayout(windowHeight, insets);
+  const { sheetHeight, headerPaddingTop, listPaddingBottom } = computeSwapSheetLayout(
+    windowHeight,
+    insets
+  );
 
   if (!sourceExercise) return null;
 
@@ -98,6 +89,7 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
     const isPatternMismatch = cand.patternMatch === 'MISMATCH';
     const showRecommendedWeight =
       cand.patternMatch === 'EXACT' && cand.recommendedStartingWeight > 0;
+    const primaryMuscleLabel = formatSubMusclesTR(cand.primaryMuscles);
 
     return (
       <TouchableOpacity
@@ -117,6 +109,13 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
               <View style={styles.candEquipmentBadge}>
                 <Text style={styles.candEquipmentText}>{cand.exercise.equipment}</Text>
               </View>
+              {primaryMuscleLabel.length > 0 && (
+                <View style={styles.candMuscleBadge}>
+                  <Text style={styles.candMuscleText} numberOfLines={1}>
+                    {primaryMuscleLabel}
+                  </Text>
+                </View>
+              )}
               {isPatternMismatch ? (
                 <View style={styles.patternMismatchBadge}>
                   <Text style={styles.patternMismatchText}>Farklı hareket modeli</Text>
@@ -208,10 +207,13 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
       <View style={styles.overlay}>
         <View
           testID="exercise-swap-sheet"
-          style={[styles.sheetContainer, { maxHeight: sheetMaxHeight }]}
+          style={[styles.sheetContainer, { height: sheetHeight }]}
         >
           {/* Fixed Header Section */}
-          <View testID="exercise-swap-header" style={styles.fixedTop}>
+          <View
+            testID="exercise-swap-header"
+            style={[styles.fixedTop, { paddingTop: headerPaddingTop }]}
+          >
             <View style={styles.header}>
               <View style={styles.headerTextCol}>
                 <View style={styles.headerTitleRow}>
@@ -457,6 +459,20 @@ const createStyles = () =>
     candEquipmentText: {
       fontSize: 11,
       color: COLORS.textSecondary,
+      fontWeight: '600',
+    },
+    candMuscleBadge: {
+      backgroundColor: COLORS.surface,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      borderRadius: 6,
+      borderWidth: 1,
+      borderColor: COLORS.border,
+      maxWidth: 180,
+    },
+    candMuscleText: {
+      fontSize: 10,
+      color: COLORS.textPrimary,
       fontWeight: '600',
     },
     patternBadge: {

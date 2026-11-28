@@ -37,6 +37,8 @@ export interface EditFoodEntryModalProps {
   date: string;
   client: FatSecretClient;
   onClose: () => void;
+  /** Destructive delete entry point (single visible delete affordance lives here). */
+  onRequestDelete?: (entry: DiaryEntry) => void;
   onSaved: (result: {
     edit: EditFoodEntryResponse;
     day: DiaryDay;
@@ -57,6 +59,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
   date,
   client,
   onClose,
+  onRequestDelete,
   onSaved,
 }) => {
   const { colors } = useTheme();
@@ -382,6 +385,26 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
               </View>
             ) : null}
 
+            {/* Destructive delete — the single visible delete affordance (no gesture needed) */}
+            {onRequestDelete ? (
+              <TouchableOpacity
+                style={styles.deleteBtn}
+                onPress={() => {
+                  if (isSaving) return;
+                  onClose();
+                  onRequestDelete(entry);
+                }}
+                disabled={isSaving}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`${entry.name} kaydını sil`}
+                testID={`edit-entry-delete-${entry.entryId}`}
+              >
+                <Ionicons name="trash-outline" size={15} color={colors.pastel.rose} />
+                <Text style={styles.deleteBtnText}>Kaydı Sil</Text>
+              </TouchableOpacity>
+            ) : null}
+
             {/* Primary Save CTA */}
             <View style={styles.actionsRow}>
               <TouchableOpacity
@@ -638,6 +661,22 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       gap: 10,
       marginTop: 2,
+    },
+    deleteBtn: {
+      height: 44,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.pastel.rose,
+      backgroundColor: colors.pastel.roseBg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+    },
+    deleteBtnText: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.pastel.rose,
     },
     cancelBtn: {
       flex: 1,

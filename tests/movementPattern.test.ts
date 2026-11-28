@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   classifyMovementPattern,
   getPatternRelation,
-  extractPrimeMovers,
   MovementPattern,
   MOVEMENT_PATTERN_LABELS_TR,
 } from '../src/services/movementPattern';
@@ -16,6 +15,7 @@ const ALL_PATTERNS: MovementPattern[] = [
   'REAR_DELT',
   'FLYE',
   'LATERAL_RAISE',
+  'SHRUG',
   'BICEP_CURL',
   'TRICEP_EXTENSION',
   'SQUAT',
@@ -30,13 +30,14 @@ const ALL_PATTERNS: MovementPattern[] = [
 ];
 
 describe('classifyMovementPattern', () => {
-  it('defines Turkish UI labels for all 18 canonical movement patterns', () => {
+  it('defines Turkish UI labels for all 19 canonical movement patterns', () => {
     for (const pattern of ALL_PATTERNS) {
       expect(MOVEMENT_PATTERN_LABELS_TR[pattern]).toBeTruthy();
     }
+    expect(Object.keys(MOVEMENT_PATTERN_LABELS_TR)).toHaveLength(ALL_PATTERNS.length);
   });
 
-  it('classifies representative exercises into every one of the 18 movement patterns', () => {
+  it('classifies representative exercises into every one of the 19 movement patterns', () => {
     const cases: Array<[Parameters<typeof classifyMovementPattern>[0], MovementPattern]> = [
       [{ name: 'Barbell Bench Press', equipment: 'Barbell', targetMuscle: 'Orta Göğüs', category: 'Göğüs' }, 'HORIZONTAL_PUSH'],
       [{ name: 'Incline Dumbbell Press', equipment: 'Dumbbell', targetMuscle: 'Üst Göğüs', category: 'Göğüs' }, 'HORIZONTAL_PUSH'],
@@ -48,6 +49,7 @@ describe('classifyMovementPattern', () => {
       [{ name: 'Reverse Fly', equipment: 'Makine', targetMuscle: 'Arka Omuz', category: 'Omuz' }, 'REAR_DELT'],
       [{ name: 'Cable Crossover / Fly', equipment: 'Kablo', targetMuscle: 'Alt & İç Göğüs', category: 'Göğüs' }, 'FLYE'],
       [{ name: 'Cable Lateral Raise', equipment: 'Kablo', targetMuscle: 'Yan Omuz İzolasyon', category: 'Omuz' }, 'LATERAL_RAISE'],
+      [{ name: 'Barbell Shrug', equipment: 'Barbell', targetMuscle: 'Trapezler', category: 'Omuz' }, 'SHRUG'],
       [{ name: 'Barbell Curl', equipment: 'Barbell', targetMuscle: 'Biceps Hacim', category: 'Ön Kol' }, 'BICEP_CURL'],
       [{ name: 'Rope Pushdown', equipment: 'Kablo', targetMuscle: 'Triceps', category: 'Arka Kol' }, 'TRICEP_EXTENSION'],
       [{ name: 'Barbell Back Squat', equipment: 'Barbell', targetMuscle: 'Ön Bacak & Kalça', category: 'Bacak' }, 'SQUAT'],
@@ -86,14 +88,12 @@ describe('classifyMovementPattern', () => {
     expect(classifyMovementPattern({ name: 'Dumbbell Pullover', category: 'Göğüs', equipment: 'Dumbbell', targetMuscle: 'Üst Göğüs & Latissimus' })).toBe('FLYE');
   });
 
-  it('classifies every exercise in INITIAL_EXERCISES without throwing and leaves no primary compound UNKNOWN', () => {
+  it('classifies every exercise in INITIAL_EXERCISES without leaving resistance lifts UNKNOWN', () => {
     const allowedUnknown = new Set([
       'Hip Abductor Machine',
       'Hip Adductor Machine',
       'Anterior Tibialis Raise',
       'Dumbbell Front Raise',
-      'Barbell Shrug',
-      'Dumbbell Shrug',
     ]);
 
     for (const ex of INITIAL_EXERCISES) {
@@ -120,26 +120,15 @@ describe('getPatternRelation', () => {
     expect(getPatternRelation('HORIZONTAL_PUSH', 'FLYE')).toBe('RELATED');
     expect(getPatternRelation('HINGE', 'LEG_CURL')).toBe('RELATED');
     expect(getPatternRelation('SQUAT', 'LUNGE')).toBe('RELATED');
+    // Quad-dominant isolation vs. quad-dominant squat: same prime mover, adjacent pattern.
+    expect(getPatternRelation('LEG_EXTENSION', 'SQUAT')).toBe('RELATED');
+    expect(getPatternRelation('LEG_EXTENSION', 'LUNGE')).toBe('RELATED');
 
     expect(getPatternRelation('HORIZONTAL_PULL', 'REAR_DELT')).toBe('MISMATCH');
-    expect(getPatternRelation('LEG_EXTENSION', 'SQUAT')).toBe('MISMATCH');
+    expect(getPatternRelation('LEG_CURL', 'LEG_EXTENSION')).toBe('MISMATCH');
     expect(getPatternRelation('HORIZONTAL_PULL', 'HINGE')).toBe('MISMATCH');
     expect(getPatternRelation('SQUAT', 'HINGE')).toBe('MISMATCH');
     expect(getPatternRelation('VERTICAL_PUSH', 'LATERAL_RAISE')).toBe('MISMATCH');
-  });
-});
-
-describe('extractPrimeMovers', () => {
-  it('parses Turkish and English targetMuscle strings accurately', () => {
-    expect([...extractPrimeMovers({ name: 'Seated Cable Row', targetMuscle: 'Orta Sırt & Kalınlık' })].sort()).toEqual(['LATS', 'MID_BACK']);
-    expect([...extractPrimeMovers({ name: 'Face Pull', targetMuscle: 'Üst Sırt & Arka Omuz' })].sort()).toEqual(['REAR_DELT', 'UPPER_BACK']);
-    expect([...extractPrimeMovers({ name: 'Overhead Barbell Press', targetMuscle: 'Ön & Yan Omuz' })].sort()).toEqual(['FRONT_DELT', 'SIDE_DELT']);
-    expect([...extractPrimeMovers({ name: 'Machine Pullover', targetMuscle: 'Kanat (Latissimus) & Göğüs Kafesi' })]).toEqual(['LATS']);
-    expect([...extractPrimeMovers({ name: 'Toes-to-Bar', targetMuscle: 'Tüm Karın & Kalça Fleksörleri' })]).toEqual(['ABS']);
-  });
-
-  it('falls back to movement pattern defaults when targetMuscle is absent', () => {
-    expect([...extractPrimeMovers({ name: 'Barbell Bench Press', category: 'Göğüs' })]).toEqual(['CHEST']);
-    expect([...extractPrimeMovers({ name: 'Lat Pulldown', category: 'Sırt' })]).toEqual(['LATS']);
+    expect(getPatternRelation('SHRUG', 'HORIZONTAL_PULL')).toBe('MISMATCH');
   });
 });
