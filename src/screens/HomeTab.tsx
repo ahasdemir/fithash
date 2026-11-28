@@ -447,7 +447,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     accessibilityRole="button"
                     accessibilityLabel={`${item.chipLabel} — günlükte aç`}
                   >
-                    <Text style={styles.recentChipText} numberOfLines={1}>
+                    <Text style={styles.recentChipText} numberOfLines={2}>
                       {item.name} · {item.lastAmountLabel}
                     </Text>
                   </TouchableOpacity>
@@ -825,7 +825,7 @@ const createStyles = (colors: ThemeColors) =>
       gap: 6,
     },
     recentChip: {
-      maxWidth: '100%',
+      maxWidth: '80%',
       paddingHorizontal: 9,
       paddingVertical: 5,
       borderRadius: 6,
