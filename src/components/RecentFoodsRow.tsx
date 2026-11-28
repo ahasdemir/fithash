@@ -128,7 +128,7 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
                   item.isCustom ? `, ${CUSTOM_FOOD_UI_COPY.badgeLabel}` : ''
                 }. Tek dokunuşla onay ekranında aç.`}
               >
-                <Text style={styles.chipName} numberOfLines={1}>
+                <Text style={styles.chipName} numberOfLines={2}>
                   {item.name}
                 </Text>
                 <Text style={styles.chipSep}>·</Text>
@@ -211,6 +211,8 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 7,
       gap: 5,
       flexShrink: 1,
+      flexWrap: 'wrap',
+      maxWidth: 220,
     },
     chipName: {
       fontSize: 12,

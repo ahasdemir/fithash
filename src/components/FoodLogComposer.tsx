@@ -407,7 +407,7 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: 1.5,
     },
     mealPillQuiet: {
-      opacity: 0.72,
+      opacity: 0.88,
     },
     mealPillText: {
       fontSize: 12,
@@ -419,7 +419,7 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '700',
     },
     mealPillTextQuiet: {
-      color: colors.textMuted,
+      color: colors.textSecondary,
     },
     inputRow: {
       flexDirection: 'row',
