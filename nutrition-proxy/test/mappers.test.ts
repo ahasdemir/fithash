@@ -58,6 +58,8 @@ describe('mappers (FatSecret XML-to-JSON response normalization)', () => {
       protein: 72.6,
       carbs: 54.4,
       fat: 12.3,
+      fiber: 0,
+      sodium: 0,
     });
   });
 
@@ -87,11 +89,11 @@ describe('mappers (FatSecret XML-to-JSON response normalization)', () => {
 
     assert.equal(single.entries.length, 1);
     assert.equal(single.entries[0].food_entry_id, '555');
-    assert.deepEqual(single.totals, { kcal: 216, protein: 18.8, carbs: 1.1, fat: 14.3 });
+    assert.deepEqual(single.totals, { kcal: 216, protein: 18.8, carbs: 1.1, fat: 14.3, fiber: 0, sodium: 0 });
 
     const empty = mapDiaryResponse({ food_entries: null }, '2026-11-28', 20785);
     assert.deepEqual(empty.entries, []);
-    assert.deepEqual(empty.totals, { kcal: 0, protein: 0, carbs: 0, fat: 0 });
+    assert.deepEqual(empty.totals, { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sodium: 0 });
   });
 
   it('maps search payloads (single object, array, branded vs generic, limit)', () => {

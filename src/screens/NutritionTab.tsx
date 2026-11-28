@@ -11,23 +11,35 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Polyline, Line, Circle } from 'react-native-svg';
 import { ThemeColors, useTheme } from '../theme';
 import {
+  DEFAULT_DAILY_KCAL_TARGET,
   DiaryDay,
   DiaryEntry,
   FatSecretClient,
   FoodSearchResult,
   MEAL_ORDER,
   MealType,
+  NutritionWindowResult,
+  RollingKcalPoint,
+  ThresholdStatus,
   computeMacroTotals,
+  computeNutritionAnalytics,
   fatSecretClient,
+  fetchNutritionWindow,
   getTodayDateString,
+  readCachedNutritionWindow,
 } from '../services/fatsecret';
 
 export interface NutritionTabProps {
   client?: FatSecretClient;
   /** Optional YYYY-MM-DD local date override (defaults to today in Europe/Istanbul). */
   date?: string;
+  /** Optional daily calorie target override for 14-day analytics (defaults to 1600 kcal). */
+  dailyKcalTarget?: number;
+  /** Optional latest user bodyweight in kg for the 1.2 g/kg protein flag (omitted if unavailable). */
+  bodyWeightKg?: number;
 }
 
 interface MealDisplayMeta {
@@ -44,6 +56,8 @@ const MEAL_META: Record<MealType, MealDisplayMeta> = {
 };
 
 const SEARCH_DEBOUNCE_MS = 350;
+const SPARKLINE_WIDTH = 116;
+const SPARKLINE_HEIGHT = 28;
 
 function formatGram(value: number): string {
   const rounded = Math.round(value * 10) / 10;
@@ -70,9 +84,148 @@ function getMacroPercentages(protein: number, carbs: number, fat: number) {
   };
 }
 
+function getThresholdStyleColors(status: ThresholdStatus, colors: ThemeColors) {
+  if (status === 'green') {
+    return { fg: colors.pastel.green, bg: colors.pastel.greenBg };
+  }
+  if (status === 'amber') {
+    return { fg: colors.pastel.amber, bg: colors.pastel.amberBg };
+  }
+  if (status === 'red') {
+    return { fg: colors.pastel.rose, bg: colors.pastel.roseBg };
+  }
+  return { fg: colors.textMuted, bg: colors.surfaceSubtle };
+}
+
+function getKcalDeltaColor(
+  delta: number | null,
+  target: number,
+  colors: ThemeColors
+): string {
+  if (delta === null || target <= 0) return colors.textMuted;
+  const absRatio = Math.abs(delta) / target;
+  if (absRatio <= 0.1) return colors.pastel.green;
+  if (absRatio <= 0.2) return colors.pastel.amber;
+  return colors.pastel.rose;
+}
+
+interface KcalSparklineProps {
+  points: readonly RollingKcalPoint[];
+  target: number;
+  colors: ThemeColors;
+}
+
+const KcalSparkline: React.FC<KcalSparklineProps> = ({ points, target, colors }) => {
+  const padX = 4;
+  const padY = 4;
+  const innerW = SPARKLINE_WIDTH - padX * 2;
+  const innerH = SPARKLINE_HEIGHT - padY * 2;
+
+  const validValues = points
+    .map(p => p.rollingAvgKcal)
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+
+  if (validValues.length === 0) {
+    return (
+      <Svg width={SPARKLINE_WIDTH} height={SPARKLINE_HEIGHT}>
+        <Line
+          x1={padX}
+          y1={SPARKLINE_HEIGHT / 2}
+          x2={SPARKLINE_WIDTH - padX}
+          y2={SPARKLINE_HEIGHT / 2}
+          stroke={colors.borderDark}
+          strokeWidth={1}
+          strokeDasharray="3,3"
+        />
+      </Svg>
+    );
+  }
+
+  let minVal = Math.min(...validValues, target);
+  let maxVal = Math.max(...validValues, target);
+  if (maxVal - minVal < 200) {
+    const mid = (minVal + maxVal) / 2;
+    minVal = mid - 100;
+    maxVal = mid + 100;
+  }
+  const span = maxVal - minVal;
+  const denom = Math.max(1, points.length - 1);
+
+  const toX = (idx: number) => padX + (idx / denom) * innerW;
+  const toY = (val: number) => padY + (1 - (val - minVal) / span) * innerH;
+
+  const targetY = toY(target);
+
+  const segments: Array<Array<{ x: number; y: number }>> = [];
+  let currentSegment: Array<{ x: number; y: number }> = [];
+  let lastPoint: { x: number; y: number } | null = null;
+
+  points.forEach((pt, idx) => {
+    if (pt.rollingAvgKcal === null || !Number.isFinite(pt.rollingAvgKcal)) {
+      if (currentSegment.length > 0) {
+        segments.push(currentSegment);
+        currentSegment = [];
+      }
+      return;
+    }
+    const coord = { x: toX(idx), y: toY(pt.rollingAvgKcal) };
+    currentSegment.push(coord);
+    lastPoint = coord;
+  });
+
+  if (currentSegment.length > 0) {
+    segments.push(currentSegment);
+  }
+
+  return (
+    <Svg width={SPARKLINE_WIDTH} height={SPARKLINE_HEIGHT}>
+      <Line
+        x1={padX}
+        y1={targetY}
+        x2={SPARKLINE_WIDTH - padX}
+        y2={targetY}
+        stroke={colors.borderDark}
+        strokeWidth={1}
+        strokeDasharray="3,3"
+      />
+      {segments.map((seg, segIdx) =>
+        seg.length >= 2 ? (
+          <Polyline
+            key={`seg_${segIdx}`}
+            points={seg.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+            fill="none"
+            stroke={colors.pastel.cyan}
+            strokeWidth={1.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <Circle
+            key={`pt_${segIdx}`}
+            cx={seg[0].x}
+            cy={seg[0].y}
+            r={2}
+            fill={colors.pastel.cyan}
+          />
+        )
+      )}
+      {lastPoint ? (
+        <Circle
+          cx={(lastPoint as { x: number; y: number }).x}
+          cy={(lastPoint as { x: number; y: number }).y}
+          r={2.5}
+          fill={colors.pastel.cyan}
+        />
+      ) : null}
+    </Svg>
+  );
+};
+
 export const NutritionTab: React.FC<NutritionTabProps> = ({
   client = fatSecretClient,
   date,
+  dailyKcalTarget = DEFAULT_DAILY_KCAL_TARGET,
+  bodyWeightKg,
 }) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -86,6 +239,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [diaryError, setDiaryError] = useState<string | null>(null);
   const diaryReqIdRef = useRef(0);
+
+  // 14-day collapsible analytics state (closed by default)
+  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState<boolean>(false);
+  const [analyticsWindow, setAnalyticsWindow] = useState<NutritionWindowResult | null>(null);
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState<boolean>(false);
+  const analyticsReqIdRef = useRef(0);
+  const diaryRef = useRef<DiaryDay | null>(null);
+  diaryRef.current = diary;
 
   // Read-only search state
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -129,6 +290,69 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   useEffect(() => {
     loadDiary('initial');
   }, [loadDiary]);
+
+  // Warm-load fresh cached 14-day analytics without network traffic while collapsed
+  useEffect(() => {
+    let active = true;
+    analyticsReqIdRef.current += 1;
+    setAnalyticsWindow(null);
+    setIsLoadingAnalytics(false);
+
+    readCachedNutritionWindow(targetDate).then(cached => {
+      if (active && cached) {
+        setAnalyticsWindow(cached);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [targetDate, client]);
+
+  const loadAnalytics = useCallback(
+    async (forceRefresh = false) => {
+      const reqId = ++analyticsReqIdRef.current;
+      setIsLoadingAnalytics(true);
+      try {
+        const currentDiary = diaryRef.current;
+        const prefetchedDays =
+          !forceRefresh && currentDiary && currentDiary.date === targetDate
+            ? { [targetDate]: currentDiary }
+            : undefined;
+
+        const result = await fetchNutritionWindow(client, {
+          endDate: targetDate,
+          forceRefresh,
+          prefetchedDays,
+        });
+        if (reqId !== analyticsReqIdRef.current) return;
+        setAnalyticsWindow(result);
+      } finally {
+        if (reqId === analyticsReqIdRef.current) {
+          setIsLoadingAnalytics(false);
+        }
+      }
+    },
+    [client, targetDate]
+  );
+
+  const handleToggleAnalytics = useCallback(() => {
+    setIsAnalyticsOpen(prev => {
+      const next = !prev;
+      if (next && (!analyticsWindow || analyticsWindow.endDate !== targetDate) && !isLoadingAnalytics) {
+        loadAnalytics(false);
+      }
+      return next;
+    });
+  }, [analyticsWindow, isLoadingAnalytics, loadAnalytics, targetDate]);
+
+  const analytics = useMemo(() => {
+    if (!analyticsWindow) return null;
+    return computeNutritionAnalytics(analyticsWindow, {
+      dailyKcalTarget,
+      bodyWeightKg,
+    });
+  }, [analyticsWindow, dailyKcalTarget, bodyWeightKg]);
 
   const runSearch = useCallback(
     async (rawQuery: string) => {
@@ -199,7 +423,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
   const handleRefresh = useCallback(() => {
     loadDiary('refresh');
-  }, [loadDiary]);
+    if (isAnalyticsOpen || analyticsWindow !== null) {
+      loadAnalytics(true);
+    }
+  }, [loadDiary, loadAnalytics, isAnalyticsOpen, analyticsWindow]);
 
   const totals = diary?.totals ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
   const macroPct = useMemo(
@@ -211,6 +438,282 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     if (!diary) return [];
     return MEAL_ORDER.filter(meal => (diary.meals[meal]?.length ?? 0) > 0);
   }, [diary]);
+
+  const renderAnalyticsCard = () => {
+    const fibreTone = getThresholdStyleColors(analytics?.fibre7d.status ?? 'none', colors);
+    const sodiumTone = getThresholdStyleColors(analytics?.sodium7d.status ?? 'none', colors);
+    const deltaColor = getKcalDeltaColor(
+      analytics?.kcalDeltaFromTarget ?? null,
+      analytics?.dailyKcalTarget ?? dailyKcalTarget,
+      colors
+    );
+    const deltaLabel =
+      analytics?.kcalDeltaFromTarget === null || analytics?.kcalDeltaFromTarget === undefined
+        ? null
+        : analytics.kcalDeltaFromTarget === 0
+          ? 'Hedefte'
+          : `${analytics.kcalDeltaFromTarget > 0 ? '+' : ''}${analytics.kcalDeltaFromTarget}`;
+
+    return (
+      <View style={styles.analyticsCard}>
+        <View style={styles.analyticsHeader}>
+          <TouchableOpacity
+            style={styles.analyticsHeaderToggle}
+            onPress={handleToggleAnalytics}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: isAnalyticsOpen }}
+            accessibilityLabel="14 Günlük Analiz"
+          >
+            <View style={styles.analyticsHeaderLeft}>
+              <Ionicons name="stats-chart-outline" size={14} color={colors.pastel.cyan} />
+              <Text style={styles.analyticsHeaderTitle}>14 Günlük Analiz</Text>
+            </View>
+
+            <View style={styles.analyticsHeaderRight}>
+              {!isAnalyticsOpen ? (
+                <Text style={styles.analyticsCollapsedHint} numberOfLines={1}>
+                  {analytics?.currentAvgKcal !== null && analytics?.currentAvgKcal !== undefined
+                    ? `7g ort. ${formatKcal(analytics.currentAvgKcal)} kcal`
+                    : 'Özet'}
+                </Text>
+              ) : analytics && analytics.missingDays > 0 && analytics.loadedDays > 0 ? (
+                <View style={styles.missingDaysPill}>
+                  <Text style={styles.missingDaysPillText}>
+                    {analytics.missingDays} gün eksik
+                  </Text>
+                </View>
+              ) : null}
+              <Ionicons
+                name={isAnalyticsOpen ? 'chevron-up' : 'chevron-down'}
+                size={15}
+                color={colors.textMuted}
+              />
+            </View>
+          </TouchableOpacity>
+
+          {isAnalyticsOpen ? (
+            isLoadingAnalytics ? (
+              <ActivityIndicator size="small" color={colors.pastel.cyan} />
+            ) : (
+              <TouchableOpacity
+                onPress={() => loadAnalytics(true)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityLabel="Analizi yenile"
+              >
+                <Ionicons name="refresh-outline" size={14} color={colors.textMuted} />
+              </TouchableOpacity>
+            )
+          ) : null}
+        </View>
+
+        {isAnalyticsOpen ? (
+          <View style={styles.analyticsBody}>
+            {isLoadingAnalytics && !analytics ? (
+              <View style={styles.analyticsLoadingRow}>
+                <ActivityIndicator size="small" color={colors.pastel.cyan} />
+                <Text style={styles.analyticsMutedText}>14 günlük geçmiş yükleniyor...</Text>
+              </View>
+            ) : analytics && analytics.loadedDays === 0 && analytics.missingDays > 0 ? (
+              <View style={styles.analyticsErrorRow}>
+                <View style={styles.errorRow}>
+                  <Ionicons name="cloud-offline-outline" size={15} color={colors.pastel.rose} />
+                  <Text style={styles.analyticsErrorText}>
+                    Veriler alınamadı ({analytics.missingDays} gün eksik)
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.retryBtnSmall}
+                  onPress={() => loadAnalytics(true)}
+                >
+                  <Text style={styles.retryBtnSmallText}>Tekrar Dene</Text>
+                </TouchableOpacity>
+              </View>
+            ) : analytics ? (
+              <>
+                {/* 1. 14-day trend: 7-day rolling kcal sparkline + avg vs target */}
+                <View style={styles.trendRow}>
+                  <View style={styles.trendLeft}>
+                    <Text style={styles.analyticsMicroLabel}>
+                      7G ORT. KALORİ
+                      {analytics.missingDays > 0
+                        ? ` · ${analytics.loadedDays}/${analytics.totalDays} gün`
+                        : ''}
+                    </Text>
+                    <View style={styles.trendValueRow}>
+                      <Text style={styles.trendKcalValue}>
+                        {analytics.currentAvgKcal !== null
+                          ? formatKcal(analytics.currentAvgKcal)
+                          : '—'}
+                      </Text>
+                      <Text style={styles.trendTargetText}>
+                        / {formatKcal(analytics.dailyKcalTarget)} kcal
+                      </Text>
+                      {deltaLabel ? (
+                        <Text style={[styles.trendDeltaText, { color: deltaColor }]}>
+                          {deltaLabel}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <KcalSparkline
+                    points={analytics.trend}
+                    target={analytics.dailyKcalTarget}
+                    colors={colors}
+                  />
+                </View>
+
+                {/* 2. 7-day average macro split bar + optional <1.2 g/kg protein flag */}
+                <View style={styles.analyticsMacroBlock}>
+                  <View style={styles.analyticsMacroBarTrack}>
+                    {analytics.macros7d.hasData ? (
+                      <>
+                        {analytics.macros7d.proteinPct > 0 ? (
+                          <View
+                            style={[
+                              styles.macroBarSegment,
+                              {
+                                flex: analytics.macros7d.proteinPct,
+                                backgroundColor: colors.pastel.blue,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                        {analytics.macros7d.carbsPct > 0 ? (
+                          <View
+                            style={[
+                              styles.macroBarSegment,
+                              {
+                                flex: analytics.macros7d.carbsPct,
+                                backgroundColor: colors.pastel.amber,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                        {analytics.macros7d.fatPct > 0 ? (
+                          <View
+                            style={[
+                              styles.macroBarSegment,
+                              {
+                                flex: analytics.macros7d.fatPct,
+                                backgroundColor: colors.pastel.rose,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.analyticsMacroLegendRow}>
+                    {analytics.macros7d.hasData ? (
+                      <View style={styles.analyticsMacroLegendItems}>
+                        <Text style={styles.analyticsMacroLegendText}>
+                          <Text style={{ color: colors.pastel.blue, fontWeight: '700' }}>
+                            P %{Math.round(analytics.macros7d.proteinPct)}
+                          </Text>
+                          {' '}({formatGram(analytics.macros7d.avgProteinG)}g)
+                        </Text>
+                        <Text style={styles.analyticsMacroLegendText}>
+                          <Text style={{ color: colors.pastel.amber, fontWeight: '700' }}>
+                            K %{Math.round(analytics.macros7d.carbsPct)}
+                          </Text>
+                          {' '}({formatGram(analytics.macros7d.avgCarbsG)}g)
+                        </Text>
+                        <Text style={styles.analyticsMacroLegendText}>
+                          <Text style={{ color: colors.pastel.rose, fontWeight: '700' }}>
+                            Y %{Math.round(analytics.macros7d.fatPct)}
+                          </Text>
+                          {' '}({formatGram(analytics.macros7d.avgFatG)}g)
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.analyticsMutedText}>7 günlük makro verisi yok</Text>
+                    )}
+
+                    {analytics.macros7d.isProteinLow &&
+                    analytics.macros7d.proteinPerKg !== null ? (
+                      <View style={styles.proteinFlagChip}>
+                        <Text style={styles.proteinFlagText}>
+                          P düşük ({analytics.macros7d.proteinPerKg.toFixed(1)} g/kg)
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+
+                {/* 3. Two threshold chips: fibre (30g) & sodium (2300mg) */}
+                <View style={styles.thresholdRow}>
+                  <View
+                    style={[styles.thresholdChip, { backgroundColor: fibreTone.bg }]}
+                  >
+                    <View style={styles.thresholdLeft}>
+                      <View
+                        style={[styles.thresholdDot, { backgroundColor: fibreTone.fg }]}
+                      />
+                      <Text style={[styles.thresholdLabel, { color: fibreTone.fg }]}>
+                        Lif
+                      </Text>
+                    </View>
+                    <Text style={[styles.thresholdValue, { color: fibreTone.fg }]}>
+                      {analytics.fibre7d.avg !== null
+                        ? `${formatGram(analytics.fibre7d.avg)} / ${analytics.fibre7d.target} g`
+                        : `— / ${analytics.fibre7d.target} g`}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[styles.thresholdChip, { backgroundColor: sodiumTone.bg }]}
+                  >
+                    <View style={styles.thresholdLeft}>
+                      <View
+                        style={[styles.thresholdDot, { backgroundColor: sodiumTone.fg }]}
+                      />
+                      <Text style={[styles.thresholdLabel, { color: sodiumTone.fg }]}>
+                        Sodyum
+                      </Text>
+                    </View>
+                    <Text style={[styles.thresholdValue, { color: sodiumTone.fg }]}>
+                      {analytics.sodium7d.avg !== null
+                        ? `${Math.round(analytics.sodium7d.avg)} / ${analytics.sodium7d.target} mg`
+                        : `— / ${analytics.sodium7d.target} mg`}
+                    </Text>
+                  </View>
+                </View>
+
+                {/* 4. En sık yenenler: top 5 foods by distinct days eaten */}
+                <View style={styles.topFoodsBlock}>
+                  <View style={styles.topFoodsHeader}>
+                    <Text style={styles.analyticsMicroLabel}>EN SIK YENENLER</Text>
+                    <Text style={styles.topFoodsHint}>Son 14 gün</Text>
+                  </View>
+
+                  {analytics.topFoods.length === 0 ? (
+                    <Text style={styles.analyticsMutedText}>
+                      Son 14 günde besin kaydı yok.
+                    </Text>
+                  ) : (
+                    <View style={styles.topFoodsList}>
+                      {analytics.topFoods.map((food, idx) => (
+                        <View key={food.key} style={styles.topFoodRow}>
+                          <Text style={styles.topFoodRank}>{idx + 1}.</Text>
+                          <Text style={styles.topFoodName} numberOfLines={1}>
+                            {food.name}
+                          </Text>
+                          <Text style={styles.topFoodDays}>{food.daysEaten} gün</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              </>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
 
   const renderMealSection = (meal: MealType) => {
     const entries: DiaryEntry[] = diary?.meals[meal] ?? [];
@@ -386,6 +889,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           </View>
         </View>
       </View>
+
+      {/* Collapsible 14-Day Nutrition Analytics Card (closed by default) */}
+      {renderAnalyticsCard()}
 
       {/* Read-Only Food Search Section */}
       <View style={styles.sectionBlock}>
@@ -722,6 +1228,248 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
       fontVariant: ['tabular-nums'],
     },
+    // --- Collapsible 14-Day Analytics Card (compact, ~30% viewport cap when open) ---
+    analyticsCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    analyticsHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 20,
+      gap: 8,
+    },
+    analyticsHeaderToggle: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    analyticsHeaderLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    analyticsHeaderTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      letterSpacing: -0.2,
+    },
+    analyticsHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      flexShrink: 1,
+    },
+    analyticsCollapsedHint: {
+      fontSize: 11,
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    missingDaysPill: {
+      backgroundColor: colors.pastel.amberBg,
+      borderRadius: 5,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+    },
+    missingDaysPillText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: colors.pastel.amber,
+      fontVariant: ['tabular-nums'],
+    },
+    analyticsBody: {
+      marginTop: 6,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      gap: 6,
+    },
+    analyticsLoadingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 10,
+    },
+    analyticsErrorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      paddingVertical: 4,
+    },
+    analyticsErrorText: {
+      fontSize: 11,
+      color: colors.pastel.rose,
+      flex: 1,
+    },
+    analyticsMutedText: {
+      fontSize: 11,
+      color: colors.textMuted,
+    },
+    analyticsMicroLabel: {
+      fontSize: 9,
+      fontWeight: '700',
+      color: colors.textMuted,
+      letterSpacing: 0.6,
+    },
+    trendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    trendLeft: {
+      flex: 1,
+      gap: 1,
+    },
+    trendValueRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 4,
+      flexWrap: 'wrap',
+    },
+    trendKcalValue: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+      letterSpacing: -0.4,
+    },
+    trendTargetText: {
+      fontSize: 11,
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    trendDeltaText: {
+      fontSize: 11,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+      marginLeft: 2,
+    },
+    analyticsMacroBlock: {
+      gap: 4,
+    },
+    analyticsMacroBarTrack: {
+      flexDirection: 'row',
+      height: 5,
+      borderRadius: 3,
+      overflow: 'hidden',
+      backgroundColor: colors.surfaceSubtle,
+      gap: 2,
+    },
+    analyticsMacroLegendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    analyticsMacroLegendItems: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexWrap: 'wrap',
+      flex: 1,
+    },
+    analyticsMacroLegendText: {
+      fontSize: 10,
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    proteinFlagChip: {
+      backgroundColor: colors.pastel.roseBg,
+      borderRadius: 4,
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+    },
+    proteinFlagText: {
+      fontSize: 9,
+      fontWeight: '700',
+      color: colors.pastel.rose,
+      fontVariant: ['tabular-nums'],
+    },
+    thresholdRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    thresholdChip: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      borderRadius: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      gap: 6,
+    },
+    thresholdLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    thresholdDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    thresholdLabel: {
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    thresholdValue: {
+      fontSize: 10,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    topFoodsBlock: {
+      gap: 2,
+    },
+    topFoodsHeader: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+    },
+    topFoodsHint: {
+      fontSize: 9,
+      color: colors.textMuted,
+    },
+    topFoodsList: {
+      gap: 1,
+    },
+    topFoodRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    topFoodRank: {
+      width: 14,
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    topFoodName: {
+      flex: 1,
+      fontSize: 11,
+      lineHeight: 14,
+      fontWeight: '500',
+      color: colors.textPrimary,
+    },
+    topFoodDays: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    // --- Existing Sections ---
     sectionBlock: {
       gap: 8,
     },

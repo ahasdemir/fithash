@@ -263,6 +263,8 @@ export function mapDiaryEntry(raw: RawDiaryEntry): DiaryEntry {
   const servingDescription = String(
     raw.servingDescription ?? raw.food_entry_description ?? ''
   ).trim();
+  const fiber = toOptionalNumber(raw.fiber ?? raw.fibre);
+  const sodium = toOptionalNumber(raw.sodium);
 
   return {
     entryId,
@@ -277,6 +279,8 @@ export function mapDiaryEntry(raw: RawDiaryEntry): DiaryEntry {
     protein: toFiniteNumber(raw.protein),
     carbs: toFiniteNumber(raw.carbs ?? raw.carbohydrate),
     fat: toFiniteNumber(raw.fat),
+    ...(fiber !== undefined ? { fiber } : {}),
+    ...(sodium !== undefined ? { sodium } : {}),
     dateInt: toOptionalNumber(raw.dateInt ?? raw.date_int),
   };
 }

@@ -52,6 +52,10 @@ export interface DiaryEntry {
   protein: number;
   carbs: number;
   fat: number;
+  /** Optional dietary fibre in grams when provided by FatSecret/proxy. */
+  fiber?: number;
+  /** Optional sodium in milligrams when provided by FatSecret/proxy. */
+  sodium?: number;
   /** FatSecret local epoch day (days since 1970-01-01 in Europe/Istanbul). */
   dateInt?: number;
 }
@@ -107,6 +111,9 @@ export interface RawDiaryEntry {
   carbs?: NumericLike;
   carbohydrate?: NumericLike;
   fat?: NumericLike;
+  fiber?: NumericLike;
+  fibre?: NumericLike;
+  sodium?: NumericLike;
   dateInt?: NumericLike;
   date_int?: NumericLike;
 }

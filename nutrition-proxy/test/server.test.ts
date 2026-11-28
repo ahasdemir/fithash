@@ -114,7 +114,7 @@ describe('HTTP proxy server endpoints & error handling', () => {
         assert.equal(body.date, '2026-11-28');
         assert.equal(body.epochDay, 20785);
         assert.equal(body.entries.length, 1);
-        assert.deepEqual(body.totals, { kcal: 330, protein: 62, carbs: 0, fat: 7.1 });
+        assert.deepEqual(body.totals, { kcal: 330, protein: 62, carbs: 0, fat: 7.1, fiber: 0, sodium: 0 });
 
         assert.equal(calls.length, 1);
         const upstreamUrl = new URL(calls[0].url);

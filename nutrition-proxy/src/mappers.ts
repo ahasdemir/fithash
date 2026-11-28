@@ -90,6 +90,8 @@ export function mapDiaryEntry(raw: RawFatSecretDiaryEntry, fallbackEpochDay: num
     protein: toFiniteNumber(raw.protein, 0),
     carbs: toFiniteNumber(raw.carbohydrate, 0),
     fat: toFiniteNumber(raw.fat, 0),
+    fiber: toOptionalNumber(raw.fiber) ?? undefined,
+    sodium: toOptionalNumber(raw.sodium) ?? undefined,
     date_int: toOptionalNumber(raw.date_int) ?? fallbackEpochDay,
   };
 }
@@ -99,12 +101,16 @@ export function computeDiaryTotals(entries: readonly DiaryEntry[]): DiaryTotals 
   let protein = 0;
   let carbs = 0;
   let fat = 0;
+  let fiber = 0;
+  let sodium = 0;
 
   for (const entry of entries) {
     kcal += entry.calories;
     protein += entry.protein;
     carbs += entry.carbs;
     fat += entry.fat;
+    fiber += entry.fiber ?? 0;
+    sodium += entry.sodium ?? 0;
   }
 
   return {
@@ -112,6 +118,8 @@ export function computeDiaryTotals(entries: readonly DiaryEntry[]): DiaryTotals 
     protein: round1(protein),
     carbs: round1(carbs),
     fat: round1(fat),
+    fiber: round1(fiber),
+    sodium: round1(sodium),
   };
 }
 

@@ -25,6 +25,10 @@ export interface DiaryTotals {
   protein: number;
   carbs: number;
   fat: number;
+  /** Sum of fibre in grams; 0 when FatSecret omits the field for every entry. */
+  fiber: number;
+  /** Sum of sodium in milligrams; 0 when FatSecret omits the field. */
+  sodium: number;
 }
 
 export interface DiaryEntry {
@@ -39,6 +43,10 @@ export interface DiaryEntry {
   protein: number;
   carbs: number;
   fat: number;
+  /** Fibre in grams, when the upstream entry reports it. */
+  fiber?: number;
+  /** Sodium in milligrams, when the upstream entry reports it. */
+  sodium?: number;
   date_int: number;
 }
 
@@ -128,6 +136,8 @@ export interface RawFatSecretDiaryEntry {
   protein?: NumericLike;
   carbohydrate?: NumericLike;
   fat?: NumericLike;
+  fiber?: NumericLike;
+  sodium?: NumericLike;
   date_int?: NumericLike;
 }
 
