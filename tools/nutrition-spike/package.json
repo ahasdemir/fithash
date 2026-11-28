@@ -1,0 +1,14 @@
+{
+  "name": "nutrition-spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone CLI measurement tool for Turkish meal description -> FatSecret food matching",
+  "bin": {
+    "nutrition-spike": "./cli.mjs"
+  },
+  "scripts": {
+    "start": "node ./cli.mjs",
+    "test": "node --test ./tests/*.test.mjs"
+  }
+}

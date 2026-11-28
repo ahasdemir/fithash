@@ -12,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, ThemeMode, ThemeProvider, setThemeMode, useTheme } from './src/theme';
 import { Header } from './src/components/Header';
 import { WorkoutTab } from './src/screens/WorkoutTab';
+import { NutritionTab } from './src/screens/NutritionTab';
 import { AnalyticsTab } from './src/screens/AnalyticsTab';
 import { HistoryTab } from './src/screens/HistoryTab';
 import { LibraryTab } from './src/screens/LibraryTab';
@@ -63,7 +64,9 @@ function AppContent() {
   const { mode, colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const [currentTab, setCurrentTab] = useState<'workout' | 'analytics' | 'history' | 'library'>('workout');
+  const [currentTab, setCurrentTab] = useState<
+    'workout' | 'nutrition' | 'analytics' | 'history' | 'library'
+  >('workout');
   const [workouts, setWorkouts] = useState<WorkoutSession[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [prs, setPrs] = useState<Record<string, PersonalRecord>>({});
@@ -404,6 +407,8 @@ function AppContent() {
             />
           )}
 
+          {currentTab === 'nutrition' && <NutritionTab />}
+
           {currentTab === 'analytics' && (
             <AnalyticsTab
               workouts={workouts}
@@ -435,7 +440,7 @@ function AppContent() {
           style={[styles.bottomFade, { pointerEvents: 'none' }]}
         />
 
-        {/* Structured 4-Column Segmented Bottom Navigation Bar */}
+        {/* Structured 5-Column Segmented Bottom Navigation Bar */}
         <View style={styles.bottomNavContainer}>
           <View style={styles.segmentedBar}>
             <TouchableOpacity
@@ -453,6 +458,24 @@ function AppContent() {
                 numberOfLines={1}
               >
                 Antrenman
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.navTab, currentTab === 'nutrition' && styles.activeNavTab]}
+              onPress={() => setCurrentTab('nutrition')}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={currentTab === 'nutrition' ? 'nutrition' : 'nutrition-outline'}
+                size={16}
+                color={currentTab === 'nutrition' ? colors.primaryText : colors.textSecondary}
+              />
+              <Text
+                style={[styles.navText, currentTab === 'nutrition' && styles.activeNavText]}
+                numberOfLines={1}
+              >
+                Beslenme
               </Text>
             </TouchableOpacity>
 
@@ -619,12 +642,12 @@ const createStyles = (colors: ThemeColors) =>
     },
     navTab: {
       flex: 1,
-      flexDirection: 'row',
+      flexDirection: 'column',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 5,
-      height: 38,
-      paddingHorizontal: 6,
+      gap: 2,
+      height: 44,
+      paddingHorizontal: 3,
       borderRadius: 6,
     },
     activeNavTab: {
@@ -633,13 +656,13 @@ const createStyles = (colors: ThemeColors) =>
     navText: {
       color: colors.textSecondary,
       fontWeight: '600',
-      fontSize: 11,
+      fontSize: 10,
       letterSpacing: -0.2,
     },
     activeNavText: {
       color: colors.primaryText,
       fontWeight: '700',
-      fontSize: 11,
+      fontSize: 10,
       letterSpacing: -0.2,
     },
   });
