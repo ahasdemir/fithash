@@ -15,7 +15,10 @@ export interface RecentFoodsRowProps {
    * filled and focused (bypassing the text composer). Takes precedence over `onSelectFood`.
    */
   onQuickRelog?: (item: RecentFrequentFood) => void;
-  /** Backwards-compatible selection handler when `onQuickRelog` is not supplied. */
+  /**
+   * Backwards-compatible composer-prefill handler. When `onQuickRelog` is also supplied
+   * this stays reachable as the secondary action on long-press.
+   */
   onSelectFood?: (item: RecentFrequentFood) => void;
   /** Pins or unpins a food as a favorite (up to 5 pinned, persisted in AsyncStorage). */
   onToggleFavorite?: (item: RecentFrequentFood) => void;
@@ -122,11 +125,24 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
               <TouchableOpacity
                 style={styles.chipMain}
                 onPress={() => handlePressChip(item)}
+                onLongPress={
+                  onQuickRelog && onSelectFood ? () => onSelectFood(item) : undefined
+                }
+                delayLongPress={350}
                 activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel={`${item.chipLabel}${isFav ? ', favori' : ''}${
                   item.isCustom ? `, ${CUSTOM_FOOD_UI_COPY.badgeLabel}` : ''
-                }. Tek dokunuşla onay ekranında aç.`}
+                }. ${
+                  onQuickRelog
+                    ? 'Tek dokunuşla onay ekranında aç.'
+                    : 'Besini yazı alanına ekle.'
+                }`}
+                accessibilityHint={
+                  onQuickRelog && onSelectFood
+                    ? 'Uzun basınca miktarı yazı alanına ekler.'
+                    : undefined
+                }
               >
                 <Text style={styles.chipName} numberOfLines={2}>
                   {item.name}

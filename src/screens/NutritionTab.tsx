@@ -75,6 +75,7 @@ import {
   removeOfflineQueueRecord,
   resolveMealInput,
   resolveNutritionTargets,
+  resolveQuickRelogFromRecentFood,
   shiftLocalDate,
   subscribeFatSecretCredentials,
   TURKISH_SHORT_MONTHS,
@@ -424,6 +425,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     rawText: '',
   });
   const resolveReqIdRef = useRef(0);
+  const quickRelogReqIdRef = useRef(0);
   const scrollViewRef = useRef<ScrollView | null>(null);
   const composerInputRef = useRef<TextInput | null>(null);
 
@@ -1256,13 +1258,57 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   );
 
   const handleSelectRecentFood = useCallback((item: RecentFrequentFood) => {
-    // Prefills the composer only — still goes through the confirm sheet, never a silent write.
+    // Secondary (long-press) path — prefill the composer only; the confirm sheet
+    // still runs after the user taps "Çözümle", never a silent write.
     setComposerText(prev => buildComposerTextWithRecentFood(prev, item));
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
     setTimeout(() => {
       composerInputRef.current?.focus();
     }, 120);
   }, []);
+
+  /**
+   * One-tap re-log: resolve the stored foodId/servingId (cache first, network second)
+   * and open the confirm sheet directly with the prior amount filled and focused.
+   * A deleted/unresolvable food falls back to the composer prefill with Turkish copy.
+   * Never writes to the diary — the user must still confirm.
+   */
+  const handleQuickRelogRecentFood = useCallback(
+    async (item: RecentFrequentFood) => {
+      const reqId = ++quickRelogReqIdRef.current;
+      // Cancel any in-flight text parse so its late result cannot overwrite this session.
+      resolveReqIdRef.current += 1;
+
+      const resolution = await resolveQuickRelogFromRecentFood(item, selectedMeal, {
+        peekCachedFood: foodId => store.peekCachedFood(foodId),
+        getFood: foodId => store.getFood(foodId),
+      });
+      if (reqId !== quickRelogReqIdRef.current) return;
+
+      // Keep the meal the food was last logged to (never re-parse text for it).
+      handleSelectMeal(resolution.meal);
+
+      if (resolution.kind === 'composer_fallback') {
+        setComposerText(prev => buildComposerTextWithRecentFood(prev, item));
+        scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+        setTimeout(() => {
+          composerInputRef.current?.focus();
+        }, 120);
+        showToast(resolution.message);
+        return;
+      }
+
+      setConfirmSession({
+        visible: true,
+        sessionKey: generateIdempotencyKey(),
+        phase: resolution.session.phase,
+        items: resolution.session.items,
+        error: null,
+        rawText: resolution.session.rawText,
+      });
+    },
+    [selectedMeal, store, handleSelectMeal, showToast]
+  );
 
   const handleConfirmDismiss = useCallback(
     (remainingFailedText: string | null) => {
@@ -2105,7 +2151,11 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             </View>
 
             {/* Recent & Frequent Foods Row (Zero network calls — cached 14-day window) */}
-            <RecentFoodsRow items={recentFoods} onSelectFood={handleSelectRecentFood} />
+            <RecentFoodsRow
+              items={recentFoods}
+              onQuickRelog={handleQuickRelogRecentFood}
+              onSelectFood={handleSelectRecentFood}
+            />
 
             {/* Free-Text Meal Composer + Always-Visible Meal Selector + Conditional "Dünün aynısı" */}
             <FoodLogComposer

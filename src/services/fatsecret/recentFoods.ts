@@ -29,6 +29,7 @@ import {
   DiaryEntry,
   FavoriteFoodRecord,
   FoodDetail,
+  MEAL_ORDER,
   MealType,
   RecentFrequentFood,
 } from './types';
@@ -78,6 +79,10 @@ function normalizeFavoriteRecord(raw: unknown): FavoriteFoodRecord | null {
       typeof obj.lastAmountLabel === 'string' && obj.lastAmountLabel.trim()
         ? obj.lastAmountLabel.trim()
         : '100 g',
+    lastMeal:
+      typeof obj.lastMeal === 'string' && (MEAL_ORDER as readonly string[]).includes(obj.lastMeal)
+        ? (obj.lastMeal as MealType)
+        : undefined,
     lastUnits: numOrUndef(obj.lastUnits),
     lastAmount: numOrUndef(obj.lastAmount),
     lastAmountUnit:
@@ -145,6 +150,7 @@ export function toFavoriteFoodRecord(
     name: food.name,
     brandName: food.brandName,
     lastAmountLabel: food.lastAmountLabel,
+    lastMeal: food.lastMeal,
     lastUnits: food.lastUnits,
     lastAmount: 'lastAmount' in food ? food.lastAmount : undefined,
     lastAmountUnit: 'lastAmountUnit' in food ? food.lastAmountUnit : undefined,
@@ -331,6 +337,7 @@ export function computeRecentFrequentFoods(
     name: string;
     brandName?: string;
     lastAmountLabel: string;
+    lastMeal?: MealType;
     lastUnits?: number;
     lastAmount?: number;
     lastAmountUnit?: 'g' | 'ml' | 'count';
@@ -380,6 +387,7 @@ export function computeRecentFrequentFoods(
         existing.lastEpochDay = dayEpoch;
         existing.lastOrder = orderCounter;
         existing.lastAmountLabel = lastAmountLabel;
+        existing.lastMeal = entry.meal;
         existing.lastUnits = entry.numberOfUnits;
         existing.lastAmount = amountModel.amount;
         existing.lastAmountUnit = amountModel.unit;
@@ -398,6 +406,7 @@ export function computeRecentFrequentFoods(
           name: displayName,
           brandName: customMatch?.brandName ?? entry.brandName,
           lastAmountLabel,
+          lastMeal: entry.meal,
           lastUnits: entry.numberOfUnits,
           lastAmount: amountModel.amount,
           lastAmountUnit: amountModel.unit,
@@ -442,6 +451,7 @@ export function computeRecentFrequentFoods(
         name: fav.name,
         brandName: fav.brandName,
         lastAmountLabel: fav.lastAmountLabel,
+        lastMeal: fav.lastMeal,
         lastUnits: fav.lastUnits,
         lastAmount: fav.lastAmount,
         lastAmountUnit: fav.lastAmountUnit,
@@ -486,6 +496,7 @@ export function computeRecentFrequentFoods(
     lastAmountLabel: item.lastAmountLabel,
     chipLabel: `${item.name} · ${item.lastAmountLabel}`,
     composerPrefillText: `${item.lastAmountLabel} ${item.name}`,
+    ...(item.lastMeal ? { lastMeal: item.lastMeal } : {}),
     frequency: item.frequency,
     lastDate: item.lastDate,
     lastEpochDay: item.lastEpochDay,
@@ -687,6 +698,84 @@ export function buildQuickRelogConfirmSession(
     rawText: item.composerPrefillText,
     items: [buildConfirmItemFromRecentFood(item, meal, options)],
     autoFocusFirstAmount: true,
+  };
+}
+
+export interface QuickRelogFoodSource {
+  /** Non-network permanent-cache read (preferred). */
+  peekCachedFood?: (foodId: string) => Promise<FoodDetail | null>;
+  /** Network-capable read; may throw when the food was deleted or the device is offline. */
+  getFood?: (foodId: string) => Promise<FoodDetail>;
+}
+
+export type QuickRelogResolution =
+  | {
+      kind: 'confirm';
+      meal: MealType;
+      session: QuickRelogConfirmSession;
+    }
+  | {
+      kind: 'composer_fallback';
+      meal: MealType;
+      /** Turkish notice shown to the user after the composer prefill fallback. */
+      message: string;
+      composerPrefillText: string;
+    };
+
+/** Turkish copy for a chip whose stored food can no longer be resolved. */
+export function formatQuickRelogUnavailableMessage(foodName: string): string {
+  return `${foodName} FatSecret'te bulunamadı; miktarı yazı alanına eklendi.`;
+}
+
+/**
+ * Resolves a tapped recent/favorite chip into a ready confirm-sheet session using the
+ * stored `foodId`/`servingId`/amount — never by re-parsing free text.
+ *
+ * Reads the permanent food cache first, then the network. When the food cannot be
+ * resolved (deleted from FatSecret, or offline with no cache) it returns an explicit
+ * `composer_fallback` outcome so the caller can prefill the text composer with a
+ * Turkish message instead of opening an empty sheet or crashing.
+ *
+ * This function performs reads only: it NEVER logs food and NEVER mutates the diary.
+ */
+export async function resolveQuickRelogFromRecentFood(
+  item: RecentFrequentFood,
+  fallbackMeal: MealType,
+  source: QuickRelogFoodSource
+): Promise<QuickRelogResolution> {
+  const meal = item.lastMeal ?? fallbackMeal;
+  const foodId = (item.foodId ?? '').trim();
+
+  const fallback = (): QuickRelogResolution => ({
+    kind: 'composer_fallback',
+    meal,
+    message: formatQuickRelogUnavailableMessage(item.name),
+    composerPrefillText: item.composerPrefillText,
+  });
+
+  if (!foodId) return fallback();
+
+  let foodDetail: FoodDetail | null = null;
+  if (source.peekCachedFood) {
+    try {
+      foodDetail = await source.peekCachedFood(foodId);
+    } catch {
+      foodDetail = null;
+    }
+  }
+  if ((!foodDetail || foodDetail.servings.length === 0) && source.getFood) {
+    try {
+      foodDetail = await source.getFood(foodId);
+    } catch {
+      foodDetail = null;
+    }
+  }
+  if (!foodDetail || foodDetail.servings.length === 0) return fallback();
+
+  return {
+    kind: 'confirm',
+    meal,
+    session: buildQuickRelogConfirmSession(item, meal, { foodDetail }),
   };
 }
 

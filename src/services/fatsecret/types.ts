@@ -347,6 +347,8 @@ export interface FavoriteFoodRecord {
   name: string;
   brandName?: string;
   lastAmountLabel: string;
+  /** Meal the food was last logged to, so one-tap re-log keeps the stored meal. */
+  lastMeal?: MealType;
   /** Numeric last amount expressed in `lastAmountUnit` (grams, ml, or count). */
   lastAmount?: number;
   /** Unit family of `lastAmount` so replay never mistakes units for grams. */
@@ -374,6 +376,8 @@ export interface RecentFrequentFood {
   brandName?: string;
   /** Formatted last amount used, e.g. "150 g", "200 ml", "2 adet". */
   lastAmountLabel: string;
+  /** Meal this food was last logged to (used by one-tap re-log). */
+  lastMeal?: MealType;
   /** Chip display label, e.g. "Tavuk Göğsü · 150 g". */
   chipLabel: string;
   /** Composer prefill string, e.g. "150 g Tavuk Göğsü". */
