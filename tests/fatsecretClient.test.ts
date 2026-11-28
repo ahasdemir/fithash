@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createFatSecretClient,
   FatSecretClientError,
@@ -7,6 +8,10 @@ import {
   parseFoodDescription,
   resolveSearchQuery,
 } from '../src/services/fatsecret/client';
+import {
+  clearNutritionConnection,
+  saveNutritionConnection,
+} from '../src/services/settings/nutritionConnection';
 
 describe('FatSecret response mapping', () => {
   it('maps normalized proxy diary responses and groups entries by meal with macro totals', () => {
@@ -284,11 +289,104 @@ describe('createFatSecretClient HTTP behavior', () => {
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 
-  it('surfaces structured FatSecretClientError on HTTP and network failures', async () => {
-    const httpErrorFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: { message: 'Upstream unavailable' } }), {
-        status: 502,
+  it('supports GET /food/:id, POST /log with Idempotency-Key + Bearer auth, and DELETE /diary/:entryId', async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            food_id: '33691',
+            name: 'Chicken Breast',
+            brand: null,
+            food_type: 'Generic',
+            servings: [
+              {
+                serving_id: '3092',
+                description: '100 g',
+                measurement_description: 'g',
+                metric_serving_amount: 100,
+                metric_serving_unit: 'g',
+                number_of_units: 100,
+                kcal: 165,
+                macros: { protein: 31, carbs: 0, fat: 3.6 },
+                is_gram_based: true,
+                supports_grams: true,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            food_entry_id: '987654',
+            food_id: '33691',
+            serving_id: '3092',
+            number_of_units: 150,
+            meal: 'Lunch',
+            date: '2026-11-28',
+            epoch_day: 20785,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ deleted: true, entry_id: '987654' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+
+    const client = createFatSecretClient({
+      baseUrl: 'https://proxy.fithash.example',
+      apiKey: 'secret-token-123',
+      fetchFn: mockFetch,
+    });
+
+    const detail = await client.getFood('33691');
+    expect(detail.foodId).toBe('33691');
+    expect(detail.servings[0]).toMatchObject({
+      servingId: '3092',
+      calories: 165,
+      protein: 31,
+      isGramBased: true,
+    });
+
+    const logged = await client.logFood({
+      date: '2026-11-28',
+      meal: 'Lunch',
+      foodId: '33691',
+      servingId: '3092',
+      grams: 150,
+      entryName: 'HERMES TEST - sil',
+      idempotencyKey: '11111111-1111-4111-8111-111111111111',
+    });
+    expect(logged.entryId).toBe('987654');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      'https://proxy.fithash.example/log',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: 'Bearer secret-token-123',
+          'Idempotency-Key': '11111111-1111-4111-8111-111111111111',
+        }),
       })
+    );
+
+    const del = await client.deleteFoodEntry('987654');
+    expect(del).toEqual({ deleted: true, entryId: '987654' });
+  });
+
+  it('surfaces structured FatSecretClientError with serverCode on HTTP and network failures', async () => {
+    const httpErrorFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: { code: 'UPSTREAM_AUTH_ERROR', message: 'Upstream unavailable' },
+        }),
+        { status: 401 }
+      )
     );
 
     const client1 = createFatSecretClient({
@@ -299,7 +397,9 @@ describe('createFatSecretClient HTTP behavior', () => {
     await expect(client1.getDiary('2026-11-28')).rejects.toMatchObject({
       name: 'FatSecretClientError',
       code: 'HTTP_ERROR',
-      status: 502,
+      status: 401,
+      serverCode: 'UPSTREAM_AUTH_ERROR',
+      isRetryable: false,
       message: 'Upstream unavailable',
     });
 
@@ -310,8 +410,115 @@ describe('createFatSecretClient HTTP behavior', () => {
     const client2 = createFatSecretClient({
       baseUrl: 'https://proxy.fithash.example',
       fetchFn: networkErrorFetch,
+      retryDelaysMs: [],
     });
 
     await expect(client2.searchFoods('egg')).rejects.toBeInstanceOf(FatSecretClientError);
+  });
+});
+
+describe('createFatSecretClient runtime connection resolution', () => {
+  const originalEnvUrl = process.env.EXPO_PUBLIC_FATSECRET_PROXY_URL;
+  const originalEnvKey = process.env.EXPO_PUBLIC_FATSECRET_PROXY_API_KEY;
+
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    delete process.env.EXPO_PUBLIC_FATSECRET_PROXY_URL;
+    delete process.env.EXPO_PUBLIC_FATSECRET_PROXY_API_KEY;
+  });
+
+  afterEach(async () => {
+    await AsyncStorage.clear();
+    if (originalEnvUrl === undefined) {
+      delete process.env.EXPO_PUBLIC_FATSECRET_PROXY_URL;
+    } else {
+      process.env.EXPO_PUBLIC_FATSECRET_PROXY_URL = originalEnvUrl;
+    }
+    if (originalEnvKey === undefined) {
+      delete process.env.EXPO_PUBLIC_FATSECRET_PROXY_API_KEY;
+    } else {
+      process.env.EXPO_PUBLIC_FATSECRET_PROXY_API_KEY = originalEnvKey;
+    }
+  });
+
+  it('resolves runtime > env > null at request time on the same client instance without reload', async () => {
+    const okDiary = () =>
+      new Response(
+        JSON.stringify({ date: '2026-11-28', epochDay: 20785, entries: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+
+    const mockFetch = vi.fn<typeof fetch>().mockImplementation(async () => okDiary());
+
+    // Instantiate ONCE before any settings or env vars exist.
+    const client = createFatSecretClient({ fetchFn: mockFetch });
+
+    // 1. Neither runtime nor env -> CONFIG_ERROR without calling fetch
+    await expect(client.getDiary('2026-11-28')).rejects.toMatchObject({
+      name: 'FatSecretClientError',
+      code: 'CONFIG_ERROR',
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // 2. Env fallback set -> same client immediately picks it up
+    process.env.EXPO_PUBLIC_FATSECRET_PROXY_URL = 'https://env-proxy.example/';
+    process.env.EXPO_PUBLIC_FATSECRET_PROXY_API_KEY = 'env-secret';
+
+    await client.getDiary('2026-11-28');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      1,
+      'https://env-proxy.example/diary?date=2026-11-28',
+      expect.objectContaining({
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer env-secret',
+        },
+      })
+    );
+
+    // 3. Runtime override saved -> same client immediately switches URL + key
+    await saveNutritionConnection({
+      proxyUrl: 'http://192.168.0.3:8790/',
+      apiKey: 'runtime-secret',
+    });
+
+    await client.getDiary('2026-11-28');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      2,
+      'http://192.168.0.3:8790/diary?date=2026-11-28',
+      expect.objectContaining({
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer runtime-secret',
+        },
+      })
+    );
+
+    // 4. Runtime override with empty key -> Authorization header is omitted completely
+    await saveNutritionConnection({
+      proxyUrl: 'http://127.0.0.1:8790',
+      apiKey: '',
+    });
+
+    await client.getDiary('2026-11-28');
+    const thirdCallInit = mockFetch.mock.calls[2][1];
+    expect(mockFetch.mock.calls[2][0]).toBe('http://127.0.0.1:8790/diary?date=2026-11-28');
+    expect(thirdCallInit?.headers).toEqual({ Accept: 'application/json' });
+    expect('Authorization' in ((thirdCallInit?.headers as Record<string, string>) ?? {})).toBe(false);
+
+    // 5. Clearing runtime override -> falls back to env on the very next request
+    await clearNutritionConnection();
+
+    await client.getDiary('2026-11-28');
+    expect(mockFetch).toHaveBeenNthCalledWith(
+      4,
+      'https://env-proxy.example/diary?date=2026-11-28',
+      expect.objectContaining({
+        headers: {
+          Accept: 'application/json',
+          Authorization: 'Bearer env-secret',
+        },
+      })
+    );
   });
 });

@@ -8,29 +8,81 @@ import {
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
+  AppState,
+  AppStateStatus,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Polyline, Line, Circle } from 'react-native-svg';
 import { ThemeColors, useTheme } from '../theme';
 import {
+  ConfirmItem,
+  ConfirmSheetPhase,
   DEFAULT_DAILY_KCAL_TARGET,
   DiaryDay,
   DiaryEntry,
+  EditFoodEntryResponse,
+  EntryRowMutationState,
   FatSecretClient,
-  FoodSearchResult,
+  FatSecretClientError,
   MEAL_ORDER,
   MealType,
-  NutritionWindowResult,
+  DaysWindowResult,
+  OfflineQueueRecord,
+  QueuedResolvedPayload,
+  RecentFrequentFood,
   RollingKcalPoint,
+  SessionSaveUndoRecord,
+  SingleDeleteUndoRecord,
   ThresholdStatus,
+  TurkishErrorCopy,
+  UNDO_DELETE_WINDOW_MS,
+  UNDO_SESSION_WINDOW_MS,
+  buildComposerTextWithRecentFood,
+  buildConfirmItemsFromDiaryEntries,
   computeMacroTotals,
   computeNutritionAnalytics,
+  createSessionSaveUndoRecord,
+  deleteDiaryEntry,
+  enqueueRawDraft,
+  enqueueResolvedBatch,
   fatSecretClient,
-  fetchNutritionWindow,
+  flushOfflineResolvedQueue,
+  formatDeleteConfirmation,
+  formatLocalTimeHM,
+  formatUnverifiedDaysSummary,
+  generateIdempotencyKey,
+  getDefaultMealForLocalTime,
+  getNutritionStoreForClient,
   getTodayDateString,
-  readCachedNutritionWindow,
+  getYesterdayDateString,
+  hasFatSecretCredentials,
+  isUndoRecordActive,
+  mapFatSecretErrorToTurkish,
+  parseMealInput,
+  readFoodPreferences,
+  readOfflineQueue,
+  readRecentFrequentFoodsFromCache,
+  removeOfflineQueueRecord,
+  resolveMealInput,
+  subscribeFatSecretCredentials,
+  undoConfirmSession,
+  undoDeletedEntry,
 } from '../services/fatsecret';
+import { getAppSettings } from '../services/settings';
+import {
+  loadUseProxyMode,
+  resolveNutritionConnection,
+  subscribeNutritionConnection,
+} from '../services/settings/nutritionConnection';
+import { FoodLogComposer } from '../components/FoodLogComposer';
+import { FoodLogConfirmModal } from '../components/FoodLogConfirmModal';
+import { FoodLogQueueBanner } from '../components/FoodLogQueueBanner';
+import { DetailedNutritionModal } from '../components/DetailedNutritionModal';
+import { DiaryEntryRow } from '../components/DiaryEntryRow';
+import { EditFoodEntryModal } from '../components/EditFoodEntryModal';
+import { RecentFoodsRow } from '../components/RecentFoodsRow';
+import { CustomAlertModal } from '../components/CustomAlertModal';
 
 export interface NutritionTabProps {
   client?: FatSecretClient;
@@ -40,6 +92,8 @@ export interface NutritionTabProps {
   dailyKcalTarget?: number;
   /** Optional latest user bodyweight in kg for the 1.2 g/kg protein flag (omitted if unavailable). */
   bodyWeightKg?: number;
+  /** Opens Settings scrolled directly to the "Beslenme Bağlantısı" section. */
+  onOpenNutritionSettings?: () => void;
 }
 
 interface MealDisplayMeta {
@@ -55,7 +109,6 @@ const MEAL_META: Record<MealType, MealDisplayMeta> = {
   Other: { label: 'Ara Öğün / Diğer', icon: 'cafe-outline', accentKey: 'lavender' },
 };
 
-const SEARCH_DEBOUNCE_MS = 350;
 const SPARKLINE_WIDTH = 116;
 const SPARKLINE_HEIGHT = 28;
 
@@ -221,109 +274,314 @@ const KcalSparkline: React.FC<KcalSparklineProps> = ({ points, target, colors })
   );
 };
 
+interface ConfirmSessionState {
+  visible: boolean;
+  sessionKey: string;
+  phase: ConfirmSheetPhase;
+  items: ConfirmItem[];
+  error: TurkishErrorCopy | null;
+  rawText: string;
+  draftRecordId?: string;
+}
+
+interface UndoSnackbarState {
+  id: string;
+  phase: 'active' | 'undoing' | 'error';
+  message: string;
+  detail?: string;
+  actionLabel: 'Geri al' | 'Tümünü geri al';
+  record: SingleDeleteUndoRecord | SessionSaveUndoRecord;
+  expiresAt: number;
+  durationMs: number;
+}
+
 export const NutritionTab: React.FC<NutritionTabProps> = ({
   client = fatSecretClient,
   date,
   dailyKcalTarget = DEFAULT_DAILY_KCAL_TARGET,
   bodyWeightKg,
+  onOpenNutritionSettings,
 }) => {
-  const { colors } = useTheme();
+  const { mode, colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors, mode), [colors, mode]);
 
-  const targetDate = useMemo(() => date ?? getTodayDateString(), [date]);
+  // F-11: Live local date state so crossing midnight updates cleanly on foreground/refresh
+  const [todayDate, setTodayDate] = useState<string>(() => getTodayDateString());
+  const targetDate = date ?? todayDate;
+  const isToday = targetDate === todayDate;
 
-  // Diary state
+  const store = useMemo(() => getNutritionStoreForClient(client), [client]);
+  const cachedClient = useMemo(() => store.asCachedClient(), [store]);
+
+  // Runtime connection resolution state (empty state when no connection resolves)
+  const usesRuntimeConnection = client === fatSecretClient;
+  const [connectionState, setConnectionState] = useState<
+    'checking' | 'configured' | 'unconfigured'
+  >(usesRuntimeConnection ? 'checking' : 'configured');
+  const [connectionVersion, setConnectionVersion] = useState(0);
+  const activeConnectionSigRef = useRef<string | null>(null);
+
+  // Optional stored bodyweight from app settings (never invented if absent)
+  const [storedBodyWeightKg, setStoredBodyWeightKg] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (bodyWeightKg !== undefined) return;
+    let active = true;
+    getAppSettings()
+      .then(settings => {
+        if (!active) return;
+        const w = settings.bodyWeightKg;
+        setStoredBodyWeightKg(
+          typeof w === 'number' && Number.isFinite(w) && w > 0 ? w : undefined
+        );
+      })
+      .catch(() => {
+        // Ignore settings read failure; never invent bodyweight.
+      });
+    return () => {
+      active = false;
+    };
+  }, [bodyWeightKg]);
+  const resolvedBodyWeightKg =
+    typeof bodyWeightKg === 'number' && Number.isFinite(bodyWeightKg) && bodyWeightKg > 0
+      ? bodyWeightKg
+      : storedBodyWeightKg;
+
+  // Diary state (backed by nutritionStore with stale offline fallback)
   const [diary, setDiary] = useState<DiaryDay | null>(null);
+  const [yesterdayDiary, setYesterdayDiary] = useState<DiaryDay | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [isShowingCachedDiary, setIsShowingCachedDiary] = useState<boolean>(false);
   const [isLoadingDiary, setIsLoadingDiary] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [diaryError, setDiaryError] = useState<string | null>(null);
   const diaryReqIdRef = useRef(0);
-
-  // 14-day collapsible analytics state (closed by default)
-  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState<boolean>(false);
-  const [analyticsWindow, setAnalyticsWindow] = useState<NutritionWindowResult | null>(null);
-  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState<boolean>(false);
-  const analyticsReqIdRef = useRef(0);
   const diaryRef = useRef<DiaryDay | null>(null);
   diaryRef.current = diary;
 
-  // Read-only search state
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [searchResults, setSearchResults] = useState<FoodSearchResult[]>([]);
-  const [isSearching, setIsSearching] = useState<boolean>(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [hasSearched, setHasSearched] = useState<boolean>(false);
-  const searchReqIdRef = useRef(0);
+  // Composer & confirm-sheet state
+  const [selectedMeal, setSelectedMeal] = useState<MealType>(() =>
+    getDefaultMealForLocalTime()
+  );
+  const mealManuallySelectedRef = useRef(false);
+  const [composerText, setComposerText] = useState<string>('');
+  const [confirmSession, setConfirmSession] = useState<ConfirmSessionState>({
+    visible: false,
+    sessionKey: '',
+    phase: 'REVIEWING',
+    items: [],
+    error: null,
+    rawText: '',
+  });
+  const resolveReqIdRef = useRef(0);
+  const scrollViewRef = useRef<ScrollView | null>(null);
+  const composerInputRef = useRef<TextInput | null>(null);
 
-  const loadDiary = useCallback(
-    async (mode: 'initial' | 'refresh') => {
-      const reqId = ++diaryReqIdRef.current;
-      if (mode === 'initial') {
-        setIsLoadingDiary(true);
-      } else {
-        setIsRefreshing(true);
-      }
-      setDiaryError(null);
+  // Offline queue & quiet confirmation toast state
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueueRecord[]>([]);
+  const [isFlushingQueue, setIsFlushingQueue] = useState<boolean>(false);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-      try {
-        const result = await client.getDiary(targetDate);
-        if (reqId !== diaryReqIdRef.current) return;
-        setDiary(result);
-      } catch (err: unknown) {
-        if (reqId !== diaryReqIdRef.current) return;
-        const raw = err instanceof Error && err.message ? err.message : '';
-        const message = /failed to fetch|network request failed|load failed|fetch failed/i.test(raw)
-          ? 'Sunucuya ulaşılamadı. Proxy çalışıyor mu?'
-          : raw || 'Günlük beslenme verileri alınamadı.';
-        setDiaryError(message);
-      } finally {
-        if (reqId === diaryReqIdRef.current) {
-          setIsLoadingDiary(false);
-          setIsRefreshing(false);
-        }
+  // Round 3: per-row delete state, delete confirmation, edit modal, cached recents & undo snackbar
+  const [rowMutationStates, setRowMutationStates] = useState<Record<string, EntryRowMutationState>>({});
+  const [pendingDeleteEntry, setPendingDeleteEntry] = useState<DiaryEntry | null>(null);
+  const [editingEntry, setEditingEntry] = useState<DiaryEntry | null>(null);
+  const [recentFoods, setRecentFoods] = useState<RecentFrequentFood[]>([]);
+  const [undoSnackbar, setUndoSnackbar] = useState<UndoSnackbarState | null>(null);
+  const [undoRemainingMs, setUndoRemainingMs] = useState<number>(0);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoSnackbarRef = useRef<UndoSnackbarState | null>(null);
+  undoSnackbarRef.current = undoSnackbar;
+
+  // 14-day collapsible analytics state (closed by default) & detailed modal
+  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState<boolean>(false);
+  const [analyticsWindow, setAnalyticsWindow] = useState<DaysWindowResult | null>(null);
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState<boolean>(false);
+  const [showDetailedAnalytics, setShowDetailedAnalytics] = useState<boolean>(false);
+  const analyticsReqIdRef = useRef(0);
+  const isAnalyticsOpenRef = useRef(false);
+  isAnalyticsOpenRef.current = isAnalyticsOpen;
+  const analyticsWindowRef = useRef<DaysWindowResult | null>(null);
+  analyticsWindowRef.current = analyticsWindow;
+
+  const showToast = useCallback((message: string) => {
+    setStatusToast(message);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setStatusToast(null);
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  const dismissUndoSnackbar = useCallback(() => {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoSnackbar(null);
+    setUndoRemainingMs(0);
+  }, []);
+
+  const showUndoSnackbar = useCallback(
+    (params: {
+      message: string;
+      actionLabel: 'Geri al' | 'Tümünü geri al';
+      record: SingleDeleteUndoRecord | SessionSaveUndoRecord;
+      durationMs: number;
+    }) => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
       }
+      const now = Date.now();
+      const expiresAt = params.record.expiresAt;
+      const effectiveDuration = Math.max(1000, params.durationMs);
+      const remaining = Math.max(0, expiresAt - now);
+      const id = params.record.kind + '_' + now;
+      setUndoRemainingMs(remaining > 0 ? remaining : effectiveDuration);
+      setUndoSnackbar({
+        id,
+        phase: 'active',
+        message: params.message,
+        actionLabel: params.actionLabel,
+        record: params.record,
+        expiresAt,
+        durationMs: effectiveDuration,
+      });
+      undoTimerRef.current = setTimeout(() => {
+        setUndoSnackbar(prev => (prev?.id === id && prev.phase === 'active' ? null : prev));
+        undoTimerRef.current = null;
+      }, Math.max(0, remaining) + 60);
     },
-    [client, targetDate]
+    []
+  );
+
+  const showUndoErrorInToast = useCallback(
+    (activeId: string, detail?: string) => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+        undoTimerRef.current = null;
+      }
+      setUndoRemainingMs(0);
+      setUndoSnackbar(prev =>
+        prev && prev.id === activeId
+          ? {
+              ...prev,
+              phase: 'error',
+              message: 'Geri alınamadı',
+              detail,
+            }
+          : prev
+      );
+      undoTimerRef.current = setTimeout(() => {
+        setUndoSnackbar(prev => (prev?.id === activeId ? null : prev));
+        undoTimerRef.current = null;
+      }, 4500);
+    },
+    []
   );
 
   useEffect(() => {
-    loadDiary('initial');
-  }, [loadDiary]);
-
-  // Warm-load fresh cached 14-day analytics without network traffic while collapsed
-  useEffect(() => {
-    let active = true;
-    analyticsReqIdRef.current += 1;
-    setAnalyticsWindow(null);
-    setIsLoadingAnalytics(false);
-
-    readCachedNutritionWindow(targetDate).then(cached => {
-      if (active && cached) {
-        setAnalyticsWindow(cached);
+    if (!undoSnackbar || undoSnackbar.phase !== 'active') {
+      return;
+    }
+    const activeId = undoSnackbar.id;
+    const expiresAt = undoSnackbar.expiresAt;
+    const tick = () => {
+      const left = Math.max(0, expiresAt - Date.now());
+      setUndoRemainingMs(left);
+      if (left <= 0) {
+        setUndoSnackbar(prev => (prev?.id === activeId && prev.phase === 'active' ? null : prev));
       }
-    });
-
-    return () => {
-      active = false;
     };
-  }, [targetDate, client]);
+    tick();
+    const interval = setInterval(tick, 100);
+    return () => clearInterval(interval);
+  }, [undoSnackbar]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const checkRuntimeConnection = useCallback(async () => {
+    if (!usesRuntimeConnection) {
+      setConnectionState('configured');
+      return;
+    }
+
+    const [hasCreds, useProxy, resolvedProxy] = await Promise.all([
+      hasFatSecretCredentials(),
+      loadUseProxyMode(),
+      resolveNutritionConnection(),
+    ]);
+
+    let nextSig: string | null = null;
+    if (useProxy && resolvedProxy) {
+      nextSig = `proxy|${resolvedProxy.source}|${resolvedProxy.proxyUrl}|${resolvedProxy.updatedAt}`;
+    } else if (hasCreds) {
+      nextSig = 'direct|fatsecret';
+    }
+
+    if (!nextSig) {
+      activeConnectionSigRef.current = null;
+      setConnectionState('unconfigured');
+      setIsLoadingDiary(false);
+      setIsRefreshing(false);
+      setDiaryError(null);
+      return;
+    }
+
+    const prevSig = activeConnectionSigRef.current;
+    activeConnectionSigRef.current = nextSig;
+    setConnectionState('configured');
+
+    if (prevSig !== null && prevSig !== nextSig) {
+      store.clearMemoryCache();
+      setConnectionVersion(v => v + 1);
+    } else if (prevSig === null) {
+      setConnectionVersion(v => v + 1);
+    }
+  }, [usesRuntimeConnection, store]);
+
+  useEffect(() => {
+    checkRuntimeConnection();
+    if (!usesRuntimeConnection) return;
+    const unsubCreds = subscribeFatSecretCredentials(() => {
+      checkRuntimeConnection();
+    });
+    const unsubProxy = subscribeNutritionConnection(() => {
+      checkRuntimeConnection();
+    });
+    return () => {
+      unsubCreds();
+      unsubProxy();
+    };
+  }, [usesRuntimeConnection, checkRuntimeConnection]);
+
+  const handleSelectMeal = useCallback((meal: MealType) => {
+    mealManuallySelectedRef.current = true;
+    setSelectedMeal(meal);
+  }, []);
 
   const loadAnalytics = useCallback(
-    async (forceRefresh = false) => {
+    async (forceRefresh = false, includePastDays = false) => {
       const reqId = ++analyticsReqIdRef.current;
       setIsLoadingAnalytics(true);
       try {
-        const currentDiary = diaryRef.current;
-        const prefetchedDays =
-          !forceRefresh && currentDiary && currentDiary.date === targetDate
-            ? { [targetDate]: currentDiary }
-            : undefined;
-
-        const result = await fetchNutritionWindow(client, {
-          endDate: targetDate,
+        const result = await store.getDaysWindow(targetDate, {
+          days: 14,
           forceRefresh,
-          prefetchedDays,
+          includePastDays,
         });
         if (reqId !== analyticsReqIdRef.current) return;
         setAnalyticsWindow(result);
@@ -333,100 +591,603 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         }
       }
     },
-    [client, targetDate]
+    [store, targetDate]
   );
+
+  const loadDiary = useCallback(
+    async (mode: 'initial' | 'refresh') => {
+      const reqId = ++diaryReqIdRef.current;
+
+      if (mode === 'initial') {
+        const cached = await store.peekCachedDay(targetDate);
+        if (reqId !== diaryReqIdRef.current) return;
+        if (cached) {
+          setDiary(cached.day);
+          if (cached.lastSyncedAt > 0) {
+            setLastSyncedAt(cached.lastSyncedAt);
+          }
+          setIsLoadingDiary(false);
+        } else {
+          setIsLoadingDiary(true);
+        }
+      } else {
+        setIsRefreshing(true);
+      }
+
+      setDiaryError(null);
+
+      // Silently prefetch yesterday's diary through store
+      const yesterdayDate = getYesterdayDateString(targetDate);
+      store
+        .getDay(yesterdayDate)
+        .then(yRes => {
+          if (reqId === diaryReqIdRef.current) {
+            setYesterdayDiary(yRes.day);
+          }
+        })
+        .catch(() => {
+          // Suppress errors for yesterday prefetch per UI spec §5.2
+        });
+
+      try {
+        const result = await store.getDay(targetDate, {
+          forceRefresh: mode === 'refresh',
+        });
+        if (reqId !== diaryReqIdRef.current) return;
+        setDiary(result.day);
+        if (result.lastSyncedAt > 0) {
+          setLastSyncedAt(result.lastSyncedAt);
+        }
+        setIsShowingCachedDiary(result.stale);
+        setDiaryError(null);
+      } catch (err: unknown) {
+        if (reqId !== diaryReqIdRef.current) return;
+        if (err instanceof FatSecretClientError && err.code === 'CONFIG_ERROR') {
+          setConnectionState('unconfigured');
+          setDiaryError(null);
+          return;
+        }
+        const copy = mapFatSecretErrorToTurkish(err);
+        const existingForDate =
+          diaryRef.current &&
+          diaryRef.current.date === targetDate &&
+          diaryRef.current.verificationStatus !== 'unverified'
+            ? diaryRef.current
+            : null;
+        if (existingForDate) {
+          // Serve stale cache quietly with "çevrimdışı veri" chip rather than error screen
+          setIsShowingCachedDiary(true);
+          setDiaryError(null);
+        } else {
+          setDiaryError(`${copy.title}. ${copy.body}`);
+        }
+      } finally {
+        if (reqId === diaryReqIdRef.current) {
+          setIsLoadingDiary(false);
+          setIsRefreshing(false);
+        }
+      }
+    },
+    [store, targetDate]
+  );
+
+  const flushQueue = useCallback(async () => {
+    if (isFlushingQueue || connectionState !== 'configured') return;
+    setIsFlushingQueue(true);
+    try {
+      const result = await flushOfflineResolvedQueue(client);
+      setOfflineQueue(result.remainingRecords);
+      if (result.flushedEntries > 0) {
+        showToast(`Bekleyen ${result.flushedEntries} kayıt FatSecret'a gönderildi`);
+        if (result.affectedDates.includes(targetDate)) {
+          loadDiary('refresh');
+        }
+        if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
+          loadAnalytics(false, false);
+        }
+      }
+    } finally {
+      setIsFlushingQueue(false);
+    }
+  }, [isFlushingQueue, connectionState, client, targetDate, loadDiary, loadAnalytics, showToast]);
+
+  useEffect(() => {
+    if (connectionState !== 'configured') return;
+    loadDiary(connectionVersion > 1 ? 'refresh' : 'initial');
+    readOfflineQueue().then(records => {
+      setOfflineQueue(records);
+      if (records.some(r => r.kind === 'resolved_batch')) {
+        flushQueue();
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetDate, client, connectionState, connectionVersion]);
+
+  // AppState foreground listener: handle midnight date rollover (F-11), refresh diary & analytics, flush offline queue
+  useEffect(() => {
+    const onAppStateChange = (nextState: AppStateStatus) => {
+      if (nextState !== 'active') return;
+      const freshToday = getTodayDateString();
+      if (freshToday !== todayDate) {
+        setTodayDate(freshToday);
+      }
+      if (!mealManuallySelectedRef.current) {
+        setSelectedMeal(getDefaultMealForLocalTime());
+      }
+      if (connectionState !== 'configured') return;
+      loadDiary('initial');
+      if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
+        loadAnalytics(false, false);
+      }
+      readOfflineQueue().then(records => {
+        setOfflineQueue(records);
+        if (records.some(r => r.kind === 'resolved_batch')) {
+          flushQueue();
+        }
+      });
+    };
+
+    const sub = AppState.addEventListener('change', onAppStateChange);
+    return () => sub.remove();
+  }, [todayDate, connectionState, loadDiary, loadAnalytics, flushQueue]);
+
+  const refreshRecentFoodsFromCache = useCallback(async () => {
+    try {
+      const items = await readRecentFrequentFoodsFromCache(store, targetDate, {
+        days: 14,
+        limit: 8,
+        todayDate,
+      });
+      setRecentFoods(items);
+    } catch {
+      // Never block UI on cache read failure
+    }
+  }, [store, targetDate, todayDate]);
+
+  // Warm-load cached 14-day analytics & recent/frequent chips from nutritionStore with ZERO network calls
+  useEffect(() => {
+    let active = true;
+    analyticsReqIdRef.current += 1;
+    setAnalyticsWindow(null);
+    setIsLoadingAnalytics(false);
+
+    if (connectionState !== 'configured') {
+      setRecentFoods([]);
+      return () => {
+        active = false;
+      };
+    }
+
+    store.readCachedWindow(targetDate, { days: 14 }).then(cached => {
+      if (active && cached) {
+        setAnalyticsWindow(cached);
+      }
+    });
+
+    readRecentFrequentFoodsFromCache(store, targetDate, {
+      days: 14,
+      limit: 8,
+      todayDate,
+    })
+      .then(items => {
+        if (active) {
+          setRecentFoods(items);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [targetDate, todayDate, store, connectionState]);
+
+  // Keep cached recent/frequent chips in sync whenever diary or analyticsWindow updates (still 0 network calls)
+  useEffect(() => {
+    if (connectionState !== 'configured') return;
+    refreshRecentFoodsFromCache();
+  }, [connectionState, diary, analyticsWindow, refreshRecentFoodsFromCache]);
 
   const handleToggleAnalytics = useCallback(() => {
     setIsAnalyticsOpen(prev => {
       const next = !prev;
-      if (next && (!analyticsWindow || analyticsWindow.endDate !== targetDate) && !isLoadingAnalytics) {
-        loadAnalytics(false);
+      // Always refresh the analytics window on card expand so stale/invalidated days are fetched.
+      if (next && !isLoadingAnalytics) {
+        loadAnalytics(false, false);
       }
       return next;
     });
-  }, [analyticsWindow, isLoadingAnalytics, loadAnalytics, targetDate]);
+  }, [isLoadingAnalytics, loadAnalytics]);
 
   const analytics = useMemo(() => {
     if (!analyticsWindow) return null;
     return computeNutritionAnalytics(analyticsWindow, {
       dailyKcalTarget,
-      bodyWeightKg,
+      bodyWeightKg: resolvedBodyWeightKg,
+      todayDate,
     });
-  }, [analyticsWindow, dailyKcalTarget, bodyWeightKg]);
+  }, [analyticsWindow, dailyKcalTarget, resolvedBodyWeightKg, todayDate]);
 
-  const runSearch = useCallback(
-    async (rawQuery: string) => {
-      const trimmed = rawQuery.trim();
-      const reqId = ++searchReqIdRef.current;
+  // --- Resolve & Confirm-Sheet Handlers ---
 
-      if (!trimmed) {
-        setSearchResults([]);
-        setSearchError(null);
-        setIsSearching(false);
-        setHasSearched(false);
-        return;
-      }
+  const startResolveFlow = useCallback(
+    async (rawInput: string, draftRecordId?: string) => {
+      const trimmed = rawInput.trim();
+      if (trimmed.length < 2) return;
 
-      setIsSearching(true);
-      setSearchError(null);
+      const parsed = parseMealInput(trimmed);
+      if (parsed.length === 0) return;
+
+      const reqId = ++resolveReqIdRef.current;
+      const sessionKey = generateIdempotencyKey();
+
+      setConfirmSession({
+        visible: true,
+        sessionKey,
+        phase: 'PARSING_AND_RESOLVING',
+        items: [],
+        error: null,
+        rawText: trimmed,
+        draftRecordId,
+      });
 
       try {
-        const items = await client.searchFoods(trimmed);
-        if (reqId !== searchReqIdRef.current) return;
-        setSearchResults(items);
-        setHasSearched(true);
-      } catch (err: unknown) {
-        if (reqId !== searchReqIdRef.current) return;
-        const message =
-          err instanceof Error && err.message
-            ? err.message
-            : 'Besin araması sırasında bir hata oluştu.';
-        setSearchError(message);
-        setSearchResults([]);
-        setHasSearched(true);
-      } finally {
-        if (reqId === searchReqIdRef.current) {
-          setIsSearching(false);
+        const prefsMap = await readFoodPreferences();
+        const items = await resolveMealInput(trimmed, cachedClient, {
+          prefsMap,
+        });
+        if (reqId !== resolveReqIdRef.current) return;
+
+        if (draftRecordId) {
+          const nextQueue = await removeOfflineQueueRecord(draftRecordId);
+          setOfflineQueue(nextQueue);
         }
+
+        setConfirmSession({
+          visible: true,
+          sessionKey,
+          phase: 'REVIEWING',
+          items,
+          error: null,
+          rawText: trimmed,
+        });
+      } catch (err) {
+        if (reqId !== resolveReqIdRef.current) return;
+        setConfirmSession({
+          visible: true,
+          sessionKey,
+          phase: 'PROXY_ERROR',
+          items: [],
+          error: mapFatSecretErrorToTurkish(err),
+          rawText: trimmed,
+          draftRecordId,
+        });
       }
     },
-    [client]
+    [cachedClient]
   );
 
-  useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) {
-      searchReqIdRef.current += 1;
-      setSearchResults([]);
-      setSearchError(null);
-      setIsSearching(false);
-      setHasSearched(false);
+  const handleCopyYesterday = useCallback(() => {
+    const entries = yesterdayDiary?.meals[selectedMeal] ?? [];
+    if (entries.length === 0) return;
+
+    const sessionKey = generateIdempotencyKey();
+    const items = buildConfirmItemsFromDiaryEntries(entries, selectedMeal);
+    setConfirmSession({
+      visible: true,
+      sessionKey,
+      phase: 'REVIEWING',
+      items,
+      error: null,
+      rawText: '',
+    });
+  }, [yesterdayDiary, selectedMeal]);
+
+  const handleDiaryUpdated = useCallback(
+    (freshDiary: DiaryDay) => {
+      setDiary(freshDiary);
+      setLastSyncedAt(Date.now());
+      setIsShowingCachedDiary(false);
+      setDiaryError(null);
+      if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
+        loadAnalytics(false, false);
+      }
+    },
+    [loadAnalytics]
+  );
+
+  const syncAfterMutation = useCallback(
+    async (freshDay: DiaryDay | null) => {
+      if (freshDay) {
+        setDiary(freshDay);
+        setLastSyncedAt(Date.now());
+        setIsShowingCachedDiary(false);
+        setDiaryError(null);
+      }
+      const cachedWin = await store.readCachedWindow(targetDate, { days: 14 });
+      if (cachedWin) {
+        setAnalyticsWindow(cachedWin);
+      } else {
+        setAnalyticsWindow(null);
+      }
+      await refreshRecentFoodsFromCache();
+      if (isAnalyticsOpenRef.current) {
+        loadAnalytics(false, false);
+      }
+    },
+    [store, targetDate, refreshRecentFoodsFromCache, loadAnalytics]
+  );
+
+  const handleConfirmComplete = useCallback(
+    (summary: {
+      writtenCount: number;
+      skippedCount: number;
+      writtenEntryIds: string[];
+      diary: DiaryDay | null;
+    }) => {
+      setConfirmSession(prev => ({ ...prev, visible: false }));
+      setComposerText('');
+
+      if (summary.diary) {
+        setDiary(summary.diary);
+        setLastSyncedAt(Date.now());
+        setIsShowingCachedDiary(false);
+        setDiaryError(null);
+      }
+
+      if (summary.writtenEntryIds.length > 0) {
+        const sessionUndoRecord = createSessionSaveUndoRecord(
+          summary.writtenEntryIds,
+          targetDate
+        );
+        const msg =
+          summary.skippedCount > 0
+            ? `${summary.writtenCount} öğe kaydedildi · ${summary.skippedCount} atlandı`
+            : `${summary.writtenCount} öğe kaydedildi`;
+        showUndoSnackbar({
+          message: msg,
+          actionLabel: summary.writtenEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+          record: sessionUndoRecord,
+          durationMs: UNDO_SESSION_WINDOW_MS,
+        });
+      } else if (summary.writtenCount > 0 && summary.skippedCount > 0) {
+        showToast(`${summary.writtenCount} öğe kaydedildi · ${summary.skippedCount} atlandı`);
+      } else if (summary.writtenCount > 0) {
+        showToast(`${summary.writtenCount} öğe kaydedildi`);
+      } else if (summary.skippedCount > 0) {
+        showToast('Seçili öğeler zaten kayıtlıydı');
+      }
+
+      if (summary.writtenCount > 0) {
+        refreshRecentFoodsFromCache();
+        loadAnalytics(false, false);
+      }
+    },
+    [targetDate, showUndoSnackbar, showToast, refreshRecentFoodsFromCache, loadAnalytics]
+  );
+
+  // --- Round 3 Handlers: Delete + Undo, Edit, Recent Chips ---
+
+  const handleRequestDeleteEntry = useCallback((entry: DiaryEntry) => {
+    setPendingDeleteEntry(entry);
+  }, []);
+
+  const handleConfirmDeleteEntry = useCallback(async () => {
+    const target = pendingDeleteEntry;
+    if (!target) return;
+    setPendingDeleteEntry(null);
+
+    const entryId = target.entryId;
+    const result = await deleteDiaryEntry({
+      entry: target,
+      date: targetDate,
+      client,
+      store,
+      onRowStateChange: (status, errorMessage) => {
+        setRowMutationStates(prev => ({
+          ...prev,
+          [entryId]: { status, errorMessage },
+        }));
+      },
+    });
+
+    if (result.status === 'hata') {
+      showToast(result.errorCopy?.title ?? 'Kayıt silinemedi');
       return;
     }
 
-    const timer = setTimeout(() => {
-      runSearch(trimmed);
-    }, SEARCH_DEBOUNCE_MS);
-
-    return () => clearTimeout(timer);
-  }, [searchQuery, runSearch]);
-
-  const resolvedAliasQuery = useMemo(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) return null;
-    const resolved = client.resolveQuery(trimmed);
-    if (resolved.toLowerCase() === trimmed.toLowerCase()) {
-      return null;
+    if (result.day) {
+      setRowMutationStates(prev => {
+        const next = { ...prev };
+        delete next[entryId];
+        return next;
+      });
+      await syncAfterMutation(result.day);
+    } else if (result.refreshErrorCopy) {
+      showToast(`Silindi · ${result.refreshErrorCopy.title}`);
+      await syncAfterMutation(null);
     }
-    return resolved;
-  }, [client, searchQuery]);
+
+    if (result.undoRecord) {
+      showUndoSnackbar({
+        message: `${target.name} silindi`,
+        actionLabel: 'Geri al',
+        record: result.undoRecord,
+        durationMs: UNDO_DELETE_WINDOW_MS,
+      });
+    }
+  }, [pendingDeleteEntry, targetDate, client, store, showToast, syncAfterMutation, showUndoSnackbar]);
+
+  const handleUndoSnackbarPress = useCallback(async () => {
+    const active = undoSnackbarRef.current;
+    if (!active || active.phase !== 'active') return;
+
+    // Strict window check: if tapped after expiry, do nothing and do NOT fake it.
+    if (!isUndoRecordActive(active.record)) {
+      dismissUndoSnackbar();
+      return;
+    }
+
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoSnackbar(prev => (prev && prev.id === active.id ? { ...prev, phase: 'undoing' } : prev));
+
+    try {
+      if (active.record.kind === 'single_delete') {
+        const res = await undoDeletedEntry(active.record, client, { store });
+        if (res.status === 'expired') {
+          dismissUndoSnackbar();
+          return;
+        }
+        if (res.status === 'restored') {
+          dismissUndoSnackbar();
+          await syncAfterMutation(res.day);
+          showToast('Kayıt geri alındı');
+        } else {
+          const detail =
+            res.errorCopy.title && res.errorCopy.title !== 'Kayıt geri alınamadı'
+              ? res.errorCopy.title
+              : undefined;
+          showUndoErrorInToast(active.id, detail);
+        }
+        return;
+      }
+
+      // Confirm session undo ("Tümünü geri al") — deletes strictly session entry IDs
+      const res = await undoConfirmSession(active.record, client, { store });
+      if (res.status === 'expired') {
+        dismissUndoSnackbar();
+        return;
+      }
+      if (res.status === 'undone') {
+        dismissUndoSnackbar();
+        await syncAfterMutation(res.day);
+        showToast(`${res.deletedEntryIds.length} kayıt geri alındı`);
+      } else if (res.status === 'partial') {
+        dismissUndoSnackbar();
+        await syncAfterMutation(res.day);
+        showToast(
+          `${res.deletedEntryIds.length} kayıt geri alındı · ${res.failedEntryIds.length} silinemedi`
+        );
+      } else {
+        showUndoErrorInToast(active.id);
+      }
+    } catch {
+      showUndoErrorInToast(active.id);
+    }
+  }, [client, store, dismissUndoSnackbar, showUndoErrorInToast, syncAfterMutation, showToast]);
+
+  const handleEditEntrySaved = useCallback(
+    async (result: {
+      edit: EditFoodEntryResponse;
+      day: DiaryDay;
+      amountLabel: string;
+      entryName: string;
+    }) => {
+      setEditingEntry(null);
+      await syncAfterMutation(result.day);
+      showToast(`${result.entryName} güncellendi (${result.amountLabel})`);
+    },
+    [syncAfterMutation, showToast]
+  );
+
+  const handleSelectRecentFood = useCallback((item: RecentFrequentFood) => {
+    // Prefills the composer only — still goes through the confirm sheet, never a silent write.
+    setComposerText(prev => buildComposerTextWithRecentFood(prev, item));
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+    setTimeout(() => {
+      composerInputRef.current?.focus();
+    }, 120);
+  }, []);
+
+  const handleConfirmDismiss = useCallback(
+    (remainingFailedText: string | null) => {
+      resolveReqIdRef.current += 1;
+      setConfirmSession(prev => ({ ...prev, visible: false }));
+      if (remainingFailedText !== null) {
+        setComposerText(remainingFailedText);
+        loadDiary('refresh');
+        if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
+          loadAnalytics(false, false);
+        }
+      }
+    },
+    [loadDiary, loadAnalytics]
+  );
+
+  const handleQueueResolved = useCallback(
+    async (payloads: QueuedResolvedPayload[], meal: MealType) => {
+      const next = await enqueueResolvedBatch(targetDate, meal, payloads);
+      setOfflineQueue(next);
+      setConfirmSession(prev => ({ ...prev, visible: false }));
+      setComposerText('');
+      showToast(`İnternet yok — ${payloads.length} öğe sıraya alındı`);
+    },
+    [targetDate, showToast]
+  );
+
+  const handleSaveRawDraft = useCallback(
+    async (rawText: string, meal: MealType) => {
+      const next = await enqueueRawDraft(targetDate, meal, rawText);
+      setOfflineQueue(next);
+      setConfirmSession(prev => ({ ...prev, visible: false }));
+      setComposerText('');
+      showToast('İnternet yok — taslak olarak saklandı');
+    },
+    [targetDate, showToast]
+  );
+
+  const handleOpenDraft = useCallback(
+    (draft: Extract<OfflineQueueRecord, { kind: 'raw_draft' }>) => {
+      handleSelectMeal(draft.meal);
+      setComposerText(draft.rawText);
+      startResolveFlow(draft.rawText, draft.id);
+    },
+    [handleSelectMeal, startResolveFlow]
+  );
+
+  const handleDeleteQueueRecord = useCallback(async (recordId: string) => {
+    const next = await removeOfflineQueueRecord(recordId);
+    setOfflineQueue(next);
+  }, []);
+
+  const handleQuickAddForMeal = useCallback(
+    (meal: MealType) => {
+      handleSelectMeal(meal);
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+      setTimeout(() => {
+        composerInputRef.current?.focus();
+      }, 180);
+    },
+    [handleSelectMeal]
+  );
 
   const handleRefresh = useCallback(() => {
-    loadDiary('refresh');
-    if (isAnalyticsOpen || analyticsWindow !== null) {
-      loadAnalytics(true);
+    const freshToday = getTodayDateString();
+    if (freshToday !== todayDate) {
+      setTodayDate(freshToday);
     }
-  }, [loadDiary, loadAnalytics, isAnalyticsOpen, analyticsWindow]);
+    if (connectionState !== 'configured') {
+      checkRuntimeConnection();
+      return;
+    }
+    loadDiary('refresh');
+    flushQueue();
+    if (isAnalyticsOpen || analyticsWindow !== null) {
+      // Explicit pull-to-refresh must refetch past days as well.
+      loadAnalytics(true, true);
+    }
+  }, [
+    todayDate,
+    connectionState,
+    checkRuntimeConnection,
+    loadDiary,
+    flushQueue,
+    loadAnalytics,
+    isAnalyticsOpen,
+    analyticsWindow,
+  ]);
 
   const totals = diary?.totals ?? { calories: 0, protein: 0, carbs: 0, fat: 0 };
   const macroPct = useMemo(
@@ -438,6 +1199,12 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     if (!diary) return [];
     return MEAL_ORDER.filter(meal => (diary.meals[meal]?.length ?? 0) > 0);
   }, [diary]);
+
+  const isDiaryUnverified =
+    (Boolean(diaryError) && !diary) || diary?.verificationStatus === 'unverified';
+
+  const yesterdaySelectedMealEntries = yesterdayDiary?.meals[selectedMeal] ?? [];
+  const todaySelectedMealCount = diary?.meals[selectedMeal]?.length ?? 0;
 
   const renderAnalyticsCard = () => {
     const fibreTone = getThresholdStyleColors(analytics?.fibre7d.status ?? 'none', colors);
@@ -453,6 +1220,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         : analytics.kcalDeltaFromTarget === 0
           ? 'Hedefte'
           : `${analytics.kcalDeltaFromTarget > 0 ? '+' : ''}${analytics.kcalDeltaFromTarget}`;
+    const unverifiedSummary =
+      analytics && analytics.missingDays > 0
+        ? formatUnverifiedDaysSummary(analytics.totalDays, analytics.missingDays)
+        : null;
 
     return (
       <View style={styles.analyticsCard}>
@@ -466,7 +1237,13 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             accessibilityLabel="14 Günlük Analiz"
           >
             <View style={styles.analyticsHeaderLeft}>
-              <Ionicons name="stats-chart-outline" size={14} color={colors.pastel.cyan} />
+              <Ionicons
+                name="stats-chart-outline"
+                size={14}
+                color={colors.pastel.cyan}
+                accessible={false}
+                importantForAccessibility="no"
+              />
               <Text style={styles.analyticsHeaderTitle}>14 Günlük Analiz</Text>
             </View>
 
@@ -477,10 +1254,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     ? `7g ort. ${formatKcal(analytics.currentAvgKcal)} kcal`
                     : 'Özet'}
                 </Text>
-              ) : analytics && analytics.missingDays > 0 && analytics.loadedDays > 0 ? (
+              ) : unverifiedSummary && analytics && analytics.loadedDays > 0 ? (
                 <View style={styles.missingDaysPill}>
-                  <Text style={styles.missingDaysPillText}>
-                    {analytics.missingDays} gün eksik
+                  <Text style={styles.missingDaysPillText} numberOfLines={1}>
+                    {unverifiedSummary}
                   </Text>
                 </View>
               ) : null}
@@ -488,6 +1265,8 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 name={isAnalyticsOpen ? 'chevron-up' : 'chevron-down'}
                 size={15}
                 color={colors.textMuted}
+                accessible={false}
+                importantForAccessibility="no"
               />
             </View>
           </TouchableOpacity>
@@ -497,7 +1276,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               <ActivityIndicator size="small" color={colors.pastel.cyan} />
             ) : (
               <TouchableOpacity
-                onPress={() => loadAnalytics(true)}
+                onPress={() => loadAnalytics(true, true)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityLabel="Analizi yenile"
               >
@@ -519,25 +1298,40 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 <View style={styles.errorRow}>
                   <Ionicons name="cloud-offline-outline" size={15} color={colors.pastel.rose} />
                   <Text style={styles.analyticsErrorText}>
-                    Veriler alınamadı ({analytics.missingDays} gün eksik)
+                    {unverifiedSummary ?? 'Bu gün doğrulanamadı'}
                   </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.retryBtnSmall}
-                  onPress={() => loadAnalytics(true)}
+                  onPress={() => loadAnalytics(true, true)}
                 >
                   <Text style={styles.retryBtnSmallText}>Tekrar Dene</Text>
                 </TouchableOpacity>
               </View>
             ) : analytics ? (
               <>
+                {unverifiedSummary ? (
+                  <View style={styles.unverifiedNoticeRow}>
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={13}
+                      color={colors.pastel.amber}
+                      accessible={false}
+                      importantForAccessibility="no"
+                    />
+                    <Text style={styles.unverifiedNoticeText}>
+                      {unverifiedSummary} · doğrulanamayan günler ortalamaya katılmadı
+                    </Text>
+                  </View>
+                ) : null}
+
                 {/* 1. 14-day trend: 7-day rolling kcal sparkline + avg vs target */}
                 <View style={styles.trendRow}>
                   <View style={styles.trendLeft}>
                     <Text style={styles.analyticsMicroLabel}>
                       7G ORT. KALORİ
                       {analytics.missingDays > 0
-                        ? ` · ${analytics.loadedDays}/${analytics.totalDays} gün`
+                        ? ` · ${analytics.loadedDays}/${analytics.totalDays} gün doğrulandı`
                         : ''}
                     </Text>
                     <View style={styles.trendValueRow}>
@@ -707,6 +1501,31 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     </View>
                   )}
                 </View>
+
+                {/* Detailed full-screen analysis button */}
+                <TouchableOpacity
+                  style={styles.detailedAnalyticsBtn}
+                  onPress={() => setShowDetailedAnalytics(true)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel="Detaylı analiz ekranını aç"
+                >
+                  <Ionicons
+                    name="analytics-outline"
+                    size={14}
+                    color={colors.pastel.cyan}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <Text style={styles.detailedAnalyticsBtnText}>Detaylı analiz</Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={14}
+                    color={colors.textMuted}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                </TouchableOpacity>
               </>
             ) : null}
           </View>
@@ -727,9 +1546,15 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         <View style={styles.mealHeader}>
           <View style={styles.mealHeaderLeft}>
             <View style={[styles.mealIconBadge, { backgroundColor: accentBg }]}>
-              <Ionicons name={meta.icon} size={14} color={accentColor} />
+              <Ionicons
+                name={meta.icon}
+                size={14}
+                color={accentColor}
+                accessible={false}
+                importantForAccessibility="no"
+              />
             </View>
-            <View>
+            <View style={{ flex: 1 }}>
               <Text style={styles.mealTitle}>{meta.label}</Text>
               <Text style={styles.mealSubtitle}>
                 {entries.length} kayıt · P {formatGram(mealTotals.protein)}g · K{' '}
@@ -738,8 +1563,20 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             </View>
           </View>
 
-          <View style={styles.mealKcalPill}>
-            <Text style={styles.mealKcalText}>{formatKcal(mealTotals.calories)} kcal</Text>
+          <View style={styles.mealHeaderRight}>
+            <TouchableOpacity
+              style={styles.mealAddBtn}
+              onPress={() => handleQuickAddForMeal(meal)}
+              activeOpacity={0.75}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel={`${meta.label} öğününe besin ekle`}
+            >
+              <Text style={styles.mealAddBtnText}>+ Ekle</Text>
+            </TouchableOpacity>
+            <View style={styles.mealKcalPill}>
+              <Text style={styles.mealKcalText}>{formatKcal(mealTotals.calories)} kcal</Text>
+            </View>
           </View>
         </View>
 
@@ -747,38 +1584,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           {entries.map((entry, idx) => {
             const isLast = idx === entries.length - 1;
             return (
-              <View
+              <DiaryEntryRow
                 key={entry.entryId || `${meal}_${entry.foodId}_${idx}`}
-                style={[styles.entryRow, isLast && styles.entryRowLast]}
-              >
-                <View style={styles.entryLeft}>
-                  <View style={styles.entryTitleRow}>
-                    <Text style={styles.entryName} numberOfLines={1}>
-                      {entry.name}
-                    </Text>
-                    {entry.brandName ? (
-                      <View style={styles.brandChip}>
-                        <Text style={styles.brandChipText} numberOfLines={1}>
-                          {entry.brandName}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                  {entry.servingDescription ? (
-                    <Text style={styles.entryServing} numberOfLines={1}>
-                      {entry.servingDescription}
-                    </Text>
-                  ) : null}
-                </View>
-
-                <View style={styles.entryRight}>
-                  <Text style={styles.entryKcal}>{formatKcal(entry.calories)} kcal</Text>
-                  <Text style={styles.entryMacros}>
-                    P {formatGram(entry.protein)} · K {formatGram(entry.carbs)} · Y{' '}
-                    {formatGram(entry.fat)}
-                  </Text>
-                </View>
-              </View>
+                entry={entry}
+                isLast={isLast}
+                mutationState={rowMutationStates[entry.entryId]}
+                onPressEdit={setEditingEntry}
+                onRequestDelete={handleRequestDeleteEntry}
+              />
             );
           })}
         </View>
@@ -787,316 +1600,477 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[
-        styles.contentContainer,
-        { paddingBottom: 108 + insets.bottom },
-      ]}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={
-        <RefreshControl
-          refreshing={isRefreshing}
-          onRefresh={handleRefresh}
-          tintColor={colors.primary}
-          colors={[colors.primary]}
-          progressBackgroundColor={colors.surfaceElevated}
-        />
-      }
-    >
-      {/* Top Header */}
-      <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.title}>Beslenme</Text>
-          <Text style={styles.subtitle}>Bugün · {targetDate}</Text>
-        </View>
-
-        <View style={styles.readOnlyBadge}>
-          <Ionicons name="eye-outline" size={12} color={colors.textSecondary} />
-          <Text style={styles.readOnlyBadgeText}>FatSecret · Salt Okunur</Text>
-        </View>
-      </View>
-
-      {/* Daily Macro Summary Card */}
-      <View style={styles.summaryCard}>
-        <View style={styles.summaryTopRow}>
-          <View>
-            <Text style={styles.summaryLabel}>GÜNLÜK TOPLAM</Text>
-            <View style={styles.calorieRow}>
-              <Text style={styles.calorieValue}>{formatKcal(totals.calories)}</Text>
-              <Text style={styles.calorieUnit}>kcal</Text>
-            </View>
-          </View>
-
-          <View style={styles.entryCountBadge}>
-            <Text style={styles.entryCountValue}>{diary?.entries.length ?? 0}</Text>
-            <Text style={styles.entryCountLabel}>kayıt</Text>
-          </View>
-        </View>
-
-        {/* Macro Proportion Bar */}
-        <View style={styles.macroBarTrack}>
-          {macroPct.hasData ? (
-            <>
-              <View
-                style={[
-                  styles.macroBarSegment,
-                  {
-                    width: `${macroPct.proteinPct}%`,
-                    backgroundColor: colors.pastel.blue,
-                  },
-                ]}
-              />
-              <View
-                style={[
-                  styles.macroBarSegment,
-                  {
-                    width: `${macroPct.carbsPct}%`,
-                    backgroundColor: colors.pastel.amber,
-                  },
-                ]}
-              />
-              <View
-                style={[
-                  styles.macroBarSegment,
-                  {
-                    width: `${macroPct.fatPct}%`,
-                    backgroundColor: colors.pastel.rose,
-                  },
-                ]}
-              />
-            </>
-          ) : null}
-        </View>
-
-        {/* 3-Column Macro Grid */}
-        <View style={styles.macroGrid}>
-          <View style={[styles.macroBox, { backgroundColor: colors.pastel.blueBg }]}>
-            <Text style={[styles.macroBoxLabel, { color: colors.pastel.blue }]}>Protein</Text>
-            <Text style={styles.macroBoxValue}>{formatGram(totals.protein)} g</Text>
-          </View>
-
-          <View style={[styles.macroBox, { backgroundColor: colors.pastel.amberBg }]}>
-            <Text style={[styles.macroBoxLabel, { color: colors.pastel.amber }]}>
-              Karbonhidrat
-            </Text>
-            <Text style={styles.macroBoxValue}>{formatGram(totals.carbs)} g</Text>
-          </View>
-
-          <View style={[styles.macroBox, { backgroundColor: colors.pastel.roseBg }]}>
-            <Text style={[styles.macroBoxLabel, { color: colors.pastel.rose }]}>Yağ</Text>
-            <Text style={styles.macroBoxValue}>{formatGram(totals.fat)} g</Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Collapsible 14-Day Nutrition Analytics Card (closed by default) */}
-      {renderAnalyticsCard()}
-
-      {/* Read-Only Food Search Section */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Besin Ara</Text>
-          <Text style={styles.sectionHint}>Önizleme · Kayıt kapalı</Text>
-        </View>
-
-        <View style={styles.searchBar}>
-          <Ionicons name="search" size={16} color={colors.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Besin ara (örn. tavuk göğsü, yulaf, yoğurt)..."
-            placeholderTextColor={colors.textMuted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            returnKeyType="search"
-            onSubmitEditing={() => runSearch(searchQuery)}
-            autoCorrect={false}
+    <View style={styles.root}>
+      <ScrollView
+        ref={scrollViewRef}
+        style={styles.container}
+        contentContainerStyle={[
+          styles.contentContainer,
+          { paddingBottom: 108 + insets.bottom },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+            progressBackgroundColor={colors.surfaceElevated}
           />
-          {searchQuery.length > 0 ? (
-            <TouchableOpacity
-              onPress={() => setSearchQuery('')}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Aramayı temizle"
-            >
-              <Ionicons name="close-circle" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
+        }
+      >
+        {/* Top Header */}
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>Beslenme</Text>
+            <Text style={styles.subtitle}>
+              {isToday ? `Bugün · ${targetDate}` : targetDate}
+              {connectionState === 'configured' && lastSyncedAt
+                ? ` · son güncelleme ${formatLocalTimeHM(new Date(lastSyncedAt))}`
+                : ''}
+            </Text>
+          </View>
+
+          {connectionState === 'configured' && isShowingCachedDiary ? (
+            <View style={styles.cachedBadge}>
+              <Ionicons
+                name="cloud-offline-outline"
+                size={12}
+                color={colors.pastel.amber}
+                accessible={false}
+                importantForAccessibility="no"
+              />
+              <Text style={styles.cachedBadgeText}>çevrimdışı veri</Text>
+            </View>
           ) : null}
         </View>
 
-        {resolvedAliasQuery ? (
-          <View style={styles.aliasHintRow}>
-            <Ionicons name="language-outline" size={13} color={colors.pastel.cyan} />
-            <Text style={styles.aliasHintText}>
-              FatSecret araması: &quot;{resolvedAliasQuery}&quot;
-            </Text>
-          </View>
-        ) : null}
-
-        {isSearching ? (
-          <View style={styles.searchStateCard}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.searchStateText}>Besinler aranıyor...</Text>
-          </View>
-        ) : searchError ? (
-          <View style={styles.errorCardCompact}>
-            <View style={styles.errorRow}>
-              <Ionicons name="alert-circle-outline" size={16} color={colors.pastel.rose} />
-              <Text style={styles.errorCompactText}>{searchError}</Text>
+        {connectionState === 'unconfigured' ? (
+          <View style={styles.emptyConnectionCard}>
+            <View style={styles.emptyConnectionIconWrap}>
+              <Ionicons name="link-outline" size={24} color={colors.pastel.amber} />
             </View>
-            <TouchableOpacity
-              style={styles.retryBtnSmall}
-              onPress={() => runSearch(searchQuery)}
-            >
-              <Text style={styles.retryBtnSmallText}>Tekrar Dene</Text>
-            </TouchableOpacity>
-          </View>
-        ) : hasSearched && searchResults.length === 0 ? (
-          <View style={styles.searchStateCard}>
-            <Ionicons name="search-outline" size={16} color={colors.textMuted} />
-            <Text style={styles.searchStateText}>
-              &quot;{searchQuery.trim()}&quot; için aday besin bulunamadı.
+            <Text style={styles.emptyConnectionTitle}>FatSecret hesabı bağlı değil</Text>
+            <Text style={styles.emptyConnectionSub}>
+              Günlük beslenme verilerini görüntülemek ve öğün kaydetmek için Ayarlar&apos;dan
+              FatSecret hesabınızı bağlayın.
             </Text>
-          </View>
-        ) : searchResults.length > 0 ? (
-          <View style={styles.searchResultsList}>
-            {searchResults.map((food, idx) => (
-              <View
-                key={food.foodId || `food_${idx}`}
-                style={styles.searchResultCard}
+            {onOpenNutritionSettings ? (
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={onOpenNutritionSettings}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="FatSecret Hesabı ayarlarını aç"
               >
-                <View style={styles.searchResultTop}>
-                  <View style={styles.searchResultTitleCol}>
-                    <Text style={styles.searchResultName} numberOfLines={2}>
-                      {food.name}
-                    </Text>
-                    <View style={styles.searchResultMetaRow}>
-                      {food.brandName ? (
-                        <View style={styles.brandChip}>
-                          <Text style={styles.brandChipText}>{food.brandName}</Text>
-                        </View>
-                      ) : null}
-                      {food.servingDescription ? (
-                        <Text style={styles.searchResultServing}>
-                          {food.servingDescription}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  {food.calories !== undefined ? (
-                    <View style={styles.searchKcalBadge}>
-                      <Text style={styles.searchKcalVal}>
-                        {formatKcal(food.calories)} kcal
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                {food.protein !== undefined ||
-                food.carbs !== undefined ||
-                food.fat !== undefined ? (
-                  <View style={styles.searchMacroChips}>
-                    {food.protein !== undefined ? (
-                      <View
-                        style={[
-                          styles.macroChip,
-                          { backgroundColor: colors.pastel.blueBg },
-                        ]}
-                      >
-                        <Text
-                          style={[styles.macroChipText, { color: colors.pastel.blue }]}
-                        >
-                          P {formatGram(food.protein)}g
-                        </Text>
-                      </View>
-                    ) : null}
-                    {food.carbs !== undefined ? (
-                      <View
-                        style={[
-                          styles.macroChip,
-                          { backgroundColor: colors.pastel.amberBg },
-                        ]}
-                      >
-                        <Text
-                          style={[styles.macroChipText, { color: colors.pastel.amber }]}
-                        >
-                          K {formatGram(food.carbs)}g
-                        </Text>
-                      </View>
-                    ) : null}
-                    {food.fat !== undefined ? (
-                      <View
-                        style={[
-                          styles.macroChip,
-                          { backgroundColor: colors.pastel.roseBg },
-                        ]}
-                      >
-                        <Text
-                          style={[styles.macroChipText, { color: colors.pastel.rose }]}
-                        >
-                          Y {formatGram(food.fat)}g
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                ) : food.description ? (
-                  <Text style={styles.searchRawDescription} numberOfLines={2}>
-                    {food.description}
-                  </Text>
-                ) : null}
-              </View>
-            ))}
+                <Ionicons name="settings-outline" size={14} color={colors.primaryText} />
+                <Text style={styles.retryBtnText}>FatSecret&apos;a Bağlan</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
-        ) : null}
-      </View>
-
-      {/* Today's Diary Grouped by Meal */}
-      <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>Bugünün Öğünleri</Text>
-          <Text style={styles.sectionHint}>Yenilemek için aşağı çek</Text>
-        </View>
-
-        {isLoadingDiary ? (
+        ) : connectionState === 'checking' ? (
           <View style={styles.stateCard}>
             <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.stateTitle}>Günlük veriler yükleniyor...</Text>
-            <Text style={styles.stateSub}>FatSecret proxy bağlantısı kuruluyor.</Text>
-          </View>
-        ) : diaryError ? (
-          <View style={styles.errorCard}>
-            <View style={styles.errorIconWrap}>
-              <Ionicons name="cloud-offline-outline" size={22} color={colors.pastel.rose} />
-            </View>
-            <Text style={styles.errorTitle}>Günlük yüklenemedi</Text>
-            <Text style={styles.errorMessage}>{diaryError}</Text>
-            <TouchableOpacity
-              style={styles.retryBtn}
-              onPress={() => loadDiary('initial')}
-              activeOpacity={0.85}
-            >
-              <Ionicons name="refresh" size={14} color={colors.primaryText} />
-              <Text style={styles.retryBtnText}>Tekrar Dene</Text>
-            </TouchableOpacity>
-          </View>
-        ) : nonEmptyMeals.length === 0 ? (
-          <View style={styles.stateCard}>
-            <Ionicons name="restaurant-outline" size={24} color={colors.textMuted} />
-            <Text style={styles.stateTitle}>Bugün henüz besin kaydı yok</Text>
-            <Text style={styles.stateSub}>
-              FatSecret günlüğündeki kayıtlar burada öğünlere göre listelenir.
-            </Text>
+            <Text style={styles.stateTitle}>Bağlantı kontrol ediliyor...</Text>
           </View>
         ) : (
-          <View style={styles.mealsList}>{nonEmptyMeals.map(renderMealSection)}</View>
+          <>
+            {/* Quiet status toast */}
+            {statusToast ? (
+              <View style={styles.toastBanner} accessibilityLiveRegion="polite">
+                <Ionicons
+                  name="checkmark-circle"
+                  size={15}
+                  color={colors.pastel.green}
+                  accessible={false}
+                  importantForAccessibility="no"
+                />
+                <Text style={styles.toastText}>{statusToast}</Text>
+              </View>
+            ) : null}
+
+            {/* Daily Macro Summary Card */}
+            <View style={styles.summaryCard}>
+              <View style={styles.summaryTopRow}>
+                <View>
+                  <Text style={styles.summaryLabel}>GÜNLÜK TOPLAM</Text>
+                  <View style={styles.calorieRow}>
+                    <Text style={styles.calorieValue}>
+                      {isDiaryUnverified ? '—' : formatKcal(totals.calories)}
+                    </Text>
+                    <Text style={styles.calorieUnit}>kcal</Text>
+                  </View>
+                </View>
+
+                <View style={styles.entryCountBadge}>
+                  <Text style={styles.entryCountValue}>
+                    {isDiaryUnverified ? '—' : diary?.entries.length ?? 0}
+                  </Text>
+                  <Text style={styles.entryCountLabel}>
+                    {isDiaryUnverified ? 'doğrulanamadı' : 'kayıt'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Macro Proportion Bar (F-14: flex proportions instead of % width + gap) */}
+              <View style={styles.macroBarTrack}>
+                {macroPct.hasData && !isDiaryUnverified ? (
+                  <>
+                    {macroPct.proteinPct > 0 ? (
+                      <View
+                        style={[
+                          styles.macroBarSegment,
+                          {
+                            flex: macroPct.proteinPct,
+                            backgroundColor: colors.pastel.blue,
+                          },
+                        ]}
+                      />
+                    ) : null}
+                    {macroPct.carbsPct > 0 ? (
+                      <View
+                        style={[
+                          styles.macroBarSegment,
+                          {
+                            flex: macroPct.carbsPct,
+                            backgroundColor: colors.pastel.amber,
+                          },
+                        ]}
+                      />
+                    ) : null}
+                    {macroPct.fatPct > 0 ? (
+                      <View
+                        style={[
+                          styles.macroBarSegment,
+                          {
+                            flex: macroPct.fatPct,
+                            backgroundColor: colors.pastel.rose,
+                          },
+                        ]}
+                      />
+                    ) : null}
+                  </>
+                ) : null}
+              </View>
+
+              {/* 3-Column Macro Grid */}
+              <View style={styles.macroGrid}>
+                <View style={[styles.macroBox, { backgroundColor: colors.pastel.blueBg }]}>
+                  <Text style={[styles.macroBoxLabel, { color: colors.pastel.blue }]}>Protein</Text>
+                  <Text style={styles.macroBoxValue}>
+                    {isDiaryUnverified ? '—' : `${formatGram(totals.protein)} g`}
+                  </Text>
+                </View>
+
+                <View style={[styles.macroBox, { backgroundColor: colors.pastel.amberBg }]}>
+                  <Text style={[styles.macroBoxLabel, { color: colors.pastel.amber }]}>
+                    Karbonhidrat
+                  </Text>
+                  <Text style={styles.macroBoxValue}>
+                    {isDiaryUnverified ? '—' : `${formatGram(totals.carbs)} g`}
+                  </Text>
+                </View>
+
+                <View style={[styles.macroBox, { backgroundColor: colors.pastel.roseBg }]}>
+                  <Text style={[styles.macroBoxLabel, { color: colors.pastel.rose }]}>Yağ</Text>
+                  <Text style={styles.macroBoxValue}>
+                    {isDiaryUnverified ? '—' : `${formatGram(totals.fat)} g`}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Recent & Frequent Foods Row (Zero network calls — cached 14-day window) */}
+            <RecentFoodsRow items={recentFoods} onSelectFood={handleSelectRecentFood} />
+
+            {/* Free-Text Meal Composer + Always-Visible Meal Selector + Conditional "Dünün aynısı" */}
+            <FoodLogComposer
+              selectedMeal={selectedMeal}
+              onSelectMeal={handleSelectMeal}
+              text={composerText}
+              onChangeText={setComposerText}
+              onSubmit={() => startResolveFlow(composerText)}
+              isResolving={
+                confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING'
+              }
+              yesterdayMealEntries={yesterdaySelectedMealEntries}
+              todayMealEntryCount={todaySelectedMealCount}
+              onCopyYesterday={handleCopyYesterday}
+              inputRef={composerInputRef}
+            />
+
+            {/* Collapsible 14-Day Nutrition Analytics Card (closed by default) */}
+            {renderAnalyticsCard()}
+
+            {/* Offline Queue / Draft Banner */}
+            <FoodLogQueueBanner
+              records={offlineQueue}
+              isFlushing={isFlushingQueue}
+              onRetryFlush={flushQueue}
+              onOpenDraft={handleOpenDraft}
+              onDeleteRecord={handleDeleteQueueRecord}
+            />
+
+            {/* Today's Diary Grouped by Meal */}
+            <View style={styles.sectionBlock}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>Bugünün Öğünleri</Text>
+                <Text style={styles.sectionHint}>Düzenle: dokun · Sil: çöp simgesi / kaydır</Text>
+              </View>
+
+              {/* Subtle offline notice when proxy is unreachable but cached diary is intact */}
+              {isShowingCachedDiary && diaryError ? (
+                <View style={styles.errorCardCompact}>
+                  <View style={styles.errorRow}>
+                    <Ionicons
+                      name="cloud-offline-outline"
+                      size={15}
+                      color={colors.pastel.amber}
+                      accessible={false}
+                      importantForAccessibility="no"
+                    />
+                    <Text style={styles.cachedNoticeText}>
+                      {diaryError} · Önbellekteki günlük gösteriliyor.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.retryBtnSmall}
+                    onPress={() => loadDiary('refresh')}
+                  >
+                    <Text style={styles.retryBtnSmallText}>Yenile</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
+
+              {isLoadingDiary && !diary ? (
+                <View style={styles.stateCard}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.stateTitle}>Günlük veriler yükleniyor...</Text>
+                  <Text style={styles.stateSub}>FatSecret verileri alınıyor.</Text>
+                </View>
+              ) : isDiaryUnverified ? (
+                <View style={styles.errorCard}>
+                  <View style={styles.errorIconWrap}>
+                    <Ionicons name="cloud-offline-outline" size={22} color={colors.pastel.rose} />
+                  </View>
+                  <Text style={styles.errorTitle}>Bu gün doğrulanamadı</Text>
+                  <Text style={styles.errorMessage}>
+                    {diaryError ??
+                      'FatSecret yanıtı doğrulanamadı. Boş gün olarak kaydedilmedi; lütfen tekrar deneyin.'}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.retryBtn}
+                    onPress={() => loadDiary('refresh')}
+                    activeOpacity={0.85}
+                  >
+                    <Ionicons name="refresh" size={14} color={colors.primaryText} />
+                    <Text style={styles.retryBtnText}>Tekrar Dene</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : nonEmptyMeals.length === 0 ? (
+                <View style={styles.stateCard}>
+                  <Ionicons name="restaurant-outline" size={24} color={colors.textMuted} />
+                  <Text style={styles.stateTitle}>Bugün henüz besin kaydı yok</Text>
+                  <Text style={styles.stateSub}>
+                    Yukarıya yediklerini yaz veya dünün öğününü tek dokunuşla kopyala.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.mealsList}>{nonEmptyMeals.map(renderMealSection)}</View>
+              )}
+            </View>
+          </>
         )}
-      </View>
-    </ScrollView>
+      </ScrollView>
+
+      {/* Confirm-and-Log Bottom Sheet */}
+      <FoodLogConfirmModal
+        visible={confirmSession.visible}
+        sessionKey={confirmSession.sessionKey}
+        date={targetDate}
+        isToday={isToday}
+        meal={selectedMeal}
+        onChangeMeal={handleSelectMeal}
+        rawText={confirmSession.rawText}
+        initialPhase={confirmSession.phase}
+        initialItems={confirmSession.items}
+        initialError={confirmSession.error}
+        client={client}
+        onRetryResolve={() =>
+          startResolveFlow(confirmSession.rawText, confirmSession.draftRecordId)
+        }
+        onDiaryUpdated={handleDiaryUpdated}
+        onComplete={handleConfirmComplete}
+        onDismiss={handleConfirmDismiss}
+        onQueueResolved={handleQueueResolved}
+        onSaveRawDraft={handleSaveRawDraft}
+      />
+
+      {/* Full-Screen Detailed Nutrition Analysis Modal */}
+      <DetailedNutritionModal
+        visible={showDetailedAnalytics}
+        onClose={() => setShowDetailedAnalytics(false)}
+        store={store}
+        endDate={targetDate}
+        dailyKcalTarget={dailyKcalTarget}
+        bodyWeightKg={resolvedBodyWeightKg}
+      />
+
+      {/* Edit Entry Amount & Meal Bottom Sheet */}
+      <EditFoodEntryModal
+        visible={editingEntry !== null}
+        entry={editingEntry}
+        date={targetDate}
+        client={client}
+        onClose={() => setEditingEntry(null)}
+        onSaved={handleEditEntrySaved}
+      />
+
+      {/* Delete Confirmation Modal */}
+      {(() => {
+        const confirmCopy = pendingDeleteEntry
+          ? formatDeleteConfirmation(pendingDeleteEntry)
+          : null;
+        return (
+          <CustomAlertModal
+            visible={confirmCopy !== null}
+            type="danger"
+            title={confirmCopy?.title ?? 'Kaydı sil?'}
+            message={confirmCopy?.message}
+            confirmText="Sil"
+            cancelText="Vazgeç"
+            onConfirm={handleConfirmDeleteEntry}
+            onCancel={() => setPendingDeleteEntry(null)}
+          />
+        );
+      })()}
+
+      {/* Floating Undo Toast fixed above bottom tab bar (8s countdown + server-failure feedback) */}
+      {undoSnackbar ? (
+        <View
+          style={[styles.undoSnackbarWrap, { bottom: 84 }]}
+          pointerEvents="box-none"
+          testID="nutrition-undo-toast"
+        >
+          {undoSnackbar.phase === 'error' ? (
+            <View
+              style={[styles.undoSnackbar, styles.undoSnackbarError]}
+              accessibilityLiveRegion="assertive"
+              accessibilityRole="alert"
+            >
+              <View style={styles.undoSnackbarBody}>
+                <Ionicons
+                  name="alert-circle"
+                  size={18}
+                  color={mode === 'dark' ? colors.pastel.rose : '#FFFFFF'}
+                  accessible={false}
+                  importantForAccessibility="no"
+                />
+                <View style={styles.undoSnackbarTextCol}>
+                  <Text style={styles.undoSnackbarErrorTitle} numberOfLines={1}>
+                    {undoSnackbar.message}
+                  </Text>
+                  {undoSnackbar.detail ? (
+                    <Text style={styles.undoSnackbarErrorDetail} numberOfLines={2}>
+                      {undoSnackbar.detail}
+                    </Text>
+                  ) : null}
+                </View>
+                <TouchableOpacity
+                  style={styles.undoSnackbarCloseBtn}
+                  onPress={dismissUndoSnackbar}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel="Bildirimi kapat"
+                  testID="nutrition-undo-toast-dismiss"
+                >
+                  <Ionicons
+                    name="close"
+                    size={16}
+                    color={mode === 'dark' ? colors.pastel.rose : '#FFFFFF'}
+                  />
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View
+              style={[styles.undoSnackbar, styles.undoSnackbarActive]}
+              accessibilityLiveRegion="polite"
+            >
+              <View style={styles.undoSnackbarBody}>
+                <Ionicons
+                  name={
+                    undoSnackbar.record.kind === 'single_delete'
+                      ? 'trash-outline'
+                      : 'checkmark-circle-outline'
+                  }
+                  size={16}
+                  color={colors.primaryText}
+                  accessible={false}
+                  importantForAccessibility="no"
+                />
+                <Text style={styles.undoSnackbarText} numberOfLines={2}>
+                  {undoSnackbar.message}
+                </Text>
+                {undoSnackbar.phase === 'active' ? (
+                  <View
+                    style={styles.undoCountdownBadge}
+                    testID="nutrition-undo-countdown"
+                  >
+                    <Text style={styles.undoCountdownText}>
+                      {`${Math.max(1, Math.ceil(undoRemainingMs / 1000))}s`}
+                    </Text>
+                  </View>
+                ) : null}
+                <TouchableOpacity
+                  style={[
+                    styles.undoSnackbarActionBtn,
+                    undoSnackbar.phase === 'undoing' && styles.undoSnackbarActionBtnDisabled,
+                  ]}
+                  onPress={handleUndoSnackbarPress}
+                  disabled={undoSnackbar.phase === 'undoing'}
+                  activeOpacity={0.78}
+                  accessibilityRole="button"
+                  accessibilityLabel={undoSnackbar.actionLabel}
+                  testID="nutrition-undo-action"
+                >
+                  {undoSnackbar.phase === 'undoing' ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Text style={styles.undoSnackbarActionText}>{undoSnackbar.actionLabel}</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+              {undoSnackbar.phase === 'active' ? (
+                <View style={styles.undoProgressTrack}>
+                  <View
+                    style={[
+                      styles.undoProgressFill,
+                      {
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, (undoRemainingMs / Math.max(1, undoSnackbar.durationMs)) * 100)
+                        )}%`,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : null}
+            </View>
+          )}
+        </View>
+      ) : null}
+    </View>
   );
 };
 
-const createStyles = (colors: ThemeColors) =>
+const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
   StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
     container: {
       flex: 1,
       backgroundColor: colors.background,
@@ -1123,21 +2097,69 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
       marginTop: 1,
     },
-    readOnlyBadge: {
+    cachedBadge: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 5,
-      backgroundColor: colors.surfaceSubtle,
+      backgroundColor: colors.pastel.amberBg,
       borderWidth: 1,
-      borderColor: colors.border,
+      borderColor: colors.pastel.amber,
       borderRadius: 6,
       paddingHorizontal: 8,
       paddingVertical: 5,
     },
-    readOnlyBadgeText: {
+    cachedBadgeText: {
       fontSize: 11,
-      fontWeight: '600',
+      fontWeight: '700',
+      color: colors.pastel.amber,
+    },
+    emptyConnectionCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      paddingVertical: 28,
+      paddingHorizontal: 18,
+      alignItems: 'center',
+      gap: 10,
+      marginTop: 8,
+    },
+    emptyConnectionIconWrap: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.pastel.amberBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    emptyConnectionTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    emptyConnectionSub: {
+      fontSize: 12,
       color: colors.textSecondary,
+      textAlign: 'center',
+      lineHeight: 18,
+    },
+    toastBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      backgroundColor: colors.pastel.greenBg,
+      borderWidth: 1,
+      borderColor: colors.pastel.green,
+      borderRadius: 8,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+    },
+    toastText: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.pastel.green,
     },
     summaryCard: {
       backgroundColor: colors.surface,
@@ -1228,7 +2250,7 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
       fontVariant: ['tabular-nums'],
     },
-    // --- Collapsible 14-Day Analytics Card (compact, ~30% viewport cap when open) ---
+    // --- Collapsible 14-Day Analytics Card ---
     analyticsCard: {
       backgroundColor: colors.surface,
       borderWidth: 1,
@@ -1278,12 +2300,28 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 5,
       paddingHorizontal: 6,
       paddingVertical: 2,
+      maxWidth: 185,
     },
     missingDaysPillText: {
       fontSize: 10,
       fontWeight: '700',
       color: colors.pastel.amber,
       fontVariant: ['tabular-nums'],
+    },
+    unverifiedNoticeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.pastel.amberBg,
+      borderRadius: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 5,
+    },
+    unverifiedNoticeText: {
+      flex: 1,
+      fontSize: 10.5,
+      fontWeight: '600',
+      color: colors.pastel.amber,
     },
     analyticsBody: {
       marginTop: 6,
@@ -1469,7 +2507,25 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textSecondary,
       fontVariant: ['tabular-nums'],
     },
-    // --- Existing Sections ---
+    detailedAnalyticsBtn: {
+      marginTop: 4,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 7,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
+    },
+    detailedAnalyticsBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    // --- Diary Sections ---
     sectionBlock: {
       gap: 8,
     },
@@ -1487,120 +2543,6 @@ const createStyles = (colors: ThemeColors) =>
     sectionHint: {
       fontSize: 11,
       color: colors.textMuted,
-    },
-    searchBar: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 7,
-      paddingHorizontal: 12,
-      height: 40,
-      gap: 8,
-    },
-    searchInput: {
-      flex: 1,
-      color: colors.textPrimary,
-      fontSize: 13,
-    },
-    aliasHintRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      paddingHorizontal: 4,
-    },
-    aliasHintText: {
-      fontSize: 11,
-      color: colors.pastel.cyan,
-      fontWeight: '600',
-    },
-    searchStateCard: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 9,
-      paddingVertical: 14,
-      paddingHorizontal: 12,
-    },
-    searchStateText: {
-      fontSize: 12,
-      color: colors.textSecondary,
-    },
-    searchResultsList: {
-      gap: 7,
-    },
-    searchResultCard: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 9,
-      paddingHorizontal: 13,
-      paddingVertical: 10,
-      gap: 7,
-    },
-    searchResultTop: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      justifyContent: 'space-between',
-      gap: 10,
-    },
-    searchResultTitleCol: {
-      flex: 1,
-      gap: 3,
-    },
-    searchResultName: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: colors.textPrimary,
-    },
-    searchResultMetaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    searchResultServing: {
-      fontSize: 11,
-      color: colors.textMuted,
-    },
-    searchKcalBadge: {
-      backgroundColor: colors.surfaceSubtle,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-    },
-    searchKcalVal: {
-      fontSize: 12,
-      fontWeight: '700',
-      color: colors.textPrimary,
-      fontVariant: ['tabular-nums'],
-    },
-    searchMacroChips: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    macroChip: {
-      borderRadius: 5,
-      paddingHorizontal: 7,
-      paddingVertical: 3,
-    },
-    macroChipText: {
-      fontSize: 11,
-      fontWeight: '700',
-      fontVariant: ['tabular-nums'],
-    },
-    searchRawDescription: {
-      fontSize: 11,
-      color: colors.textSecondary,
-      lineHeight: 16,
     },
     mealsList: {
       gap: 10,
@@ -1628,6 +2570,24 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       gap: 9,
       flex: 1,
+    },
+    mealHeaderRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    mealAddBtn: {
+      borderRadius: 6,
+      borderWidth: 1,
+      borderColor: colors.borderDark,
+      backgroundColor: colors.surfaceSubtle,
+      paddingHorizontal: 7,
+      paddingVertical: 4,
+    },
+    mealAddBtnText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: colors.textPrimary,
     },
     mealIconBadge: {
       width: 28,
@@ -1662,7 +2622,7 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
     },
     mealEntriesList: {
-      paddingHorizontal: 12,
+      paddingHorizontal: 0,
     },
     entryRow: {
       flexDirection: 'row',
@@ -1806,9 +2766,9 @@ const createStyles = (colors: ThemeColors) =>
       gap: 7,
       flex: 1,
     },
-    errorCompactText: {
-      fontSize: 12,
-      color: colors.pastel.rose,
+    cachedNoticeText: {
+      fontSize: 11,
+      color: colors.textSecondary,
       flex: 1,
     },
     retryBtnSmall: {
@@ -1823,5 +2783,112 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 11,
       fontWeight: '700',
       color: colors.textPrimary,
+    },
+    undoSnackbarWrap: {
+      position: 'absolute',
+      left: 16,
+      right: 16,
+      alignItems: 'center',
+      zIndex: 50,
+    },
+    undoSnackbar: {
+      width: '100%',
+      maxWidth: 520,
+      borderRadius: 12,
+      overflow: 'hidden',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 8 },
+      shadowOpacity: 0.4,
+      shadowRadius: 16,
+      elevation: 12,
+    },
+    undoSnackbarActive: {
+      backgroundColor: colors.primary,
+      borderWidth: 1,
+      borderColor: colors.borderDark,
+    },
+    undoSnackbarError: {
+      backgroundColor: mode === 'dark' ? '#3B1116' : '#B91C1C',
+      borderWidth: 1.5,
+      borderColor: mode === 'dark' ? colors.pastel.rose : '#991B1B',
+    },
+    undoSnackbarBody: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingLeft: 14,
+      paddingRight: 10,
+      paddingVertical: 11,
+    },
+    undoSnackbarTextCol: {
+      flex: 1,
+      gap: 2,
+    },
+    undoSnackbarText: {
+      flex: 1,
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.primaryText,
+    },
+    undoSnackbarErrorTitle: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: '#FFFFFF',
+    },
+    undoSnackbarErrorDetail: {
+      fontSize: 11.5,
+      fontWeight: '500',
+      color: 'rgba(255, 255, 255, 0.85)',
+    },
+    undoSnackbarCloseBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    undoCountdownBadge: {
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: 6,
+      backgroundColor:
+        mode === 'dark' ? 'rgba(9, 9, 11, 0.14)' : 'rgba(255, 255, 255, 0.16)',
+      minWidth: 30,
+      alignItems: 'center',
+    },
+    undoCountdownText: {
+      fontSize: 11.5,
+      fontWeight: '800',
+      color: colors.primaryText,
+      fontVariant: ['tabular-nums'],
+    },
+    undoSnackbarActionBtn: {
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+      borderRadius: 8,
+      backgroundColor: colors.primaryText,
+      minWidth: 74,
+      minHeight: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    undoSnackbarActionBtnDisabled: {
+      opacity: 0.65,
+    },
+    undoSnackbarActionText: {
+      fontSize: 12.5,
+      fontWeight: '800',
+      color: colors.primary,
+    },
+    undoProgressTrack: {
+      height: 3,
+      width: '100%',
+      backgroundColor:
+        mode === 'dark' ? 'rgba(9, 9, 11, 0.14)' : 'rgba(255, 255, 255, 0.18)',
+    },
+    undoProgressFill: {
+      height: '100%',
+      backgroundColor: colors.primaryText,
+      opacity: 0.72,
     },
   });

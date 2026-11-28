@@ -1,0 +1,675 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ThemeColors, useTheme } from '../theme';
+import {
+  COMPOSER_MEAL_ORDER,
+  DiaryDay,
+  DiaryEntry,
+  EditFoodEntryResponse,
+  EntryEditModel,
+  FatSecretClient,
+  MealType,
+  computeEditedEntryPreview,
+  deriveEntryEditModel,
+  editDiaryEntry,
+  getNutritionStoreForClient,
+  isGramBasedServing,
+  mapFatSecretErrorToTurkish,
+} from '../services/fatsecret';
+import { SHORT_MEAL_LABELS } from './FoodLogComposer';
+
+export interface EditFoodEntryModalProps {
+  visible: boolean;
+  entry: DiaryEntry | null;
+  date: string;
+  client: FatSecretClient;
+  onClose: () => void;
+  onSaved: (result: {
+    edit: EditFoodEntryResponse;
+    day: DiaryDay;
+    amountLabel: string;
+    entryName: string;
+  }) => void;
+}
+
+function formatDecimal(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+}
+
+export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
+  visible,
+  entry,
+  date,
+  client,
+  onClose,
+  onSaved,
+}) => {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const store = useMemo(() => getNutritionStoreForClient(client), [client]);
+
+  const [model, setModel] = useState<EntryEditModel | null>(null);
+  const [amountText, setAmountText] = useState<string>('');
+  const [selectedMeal, setSelectedMeal] = useState<MealType>('Lunch');
+  const [isHydrating, setIsHydrating] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!visible || !entry) {
+      setModel(null);
+      setAmountText('');
+      setErrorText(null);
+      setIsHydrating(false);
+      setIsSaving(false);
+      return;
+    }
+
+    let active = true;
+    setSelectedMeal(entry.meal);
+    setErrorText(null);
+    setIsSaving(false);
+
+    // Immediately show an initial model derived from the diary entry so the input is prefilled with zero lag.
+    const immediateModel = deriveEntryEditModel(entry, null);
+    setModel(immediateModel);
+    setAmountText(formatDecimal(immediateModel.initialAmount));
+
+    // Hydrate authoritative serving metadata (from permanent store cache or network) for exact serving math.
+    if (entry.foodId) {
+      setIsHydrating(true);
+      store
+        .getFood(entry.foodId)
+        .then(foodDetail => {
+          if (!active) return;
+          const hydrated = deriveEntryEditModel(entry, foodDetail);
+          setModel(hydrated);
+          setAmountText(prev => {
+            const parsedPrev = Number(prev.replace(',', '.'));
+            // Only overwrite if user hasn't started editing away from the initial estimate.
+            if (
+              !prev ||
+              (Number.isFinite(parsedPrev) &&
+                Math.abs(parsedPrev - immediateModel.initialAmount) < 0.01)
+            ) {
+              return formatDecimal(hydrated.initialAmount);
+            }
+            return prev;
+          });
+        })
+        .catch(() => {
+          // Keep the synthetic serving fallback when offline; never crash or block editing.
+        })
+        .finally(() => {
+          if (active) setIsHydrating(false);
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [visible, entry, store]);
+
+  const parsedAmount = useMemo(() => {
+    const cleaned = amountText.trim().replace(',', '.');
+    if (!cleaned) return 0;
+    const num = Number(cleaned);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  }, [amountText]);
+
+  const preview = useMemo(() => {
+    if (!model) {
+      return {
+        macros: { calories: 0, protein: 0, carbs: 0, fat: 0 },
+        convertedUnits: null,
+        conversionError: null,
+      };
+    }
+    return computeEditedEntryPreview(model, parsedAmount);
+  }, [model, parsedAmount]);
+
+  const hasChanged = useMemo(() => {
+    if (!model || !entry) return false;
+    const mealChanged = selectedMeal !== entry.meal;
+    const amountChanged = Math.abs(parsedAmount - model.initialAmount) >= 0.05;
+    return mealChanged || amountChanged;
+  }, [model, entry, selectedMeal, parsedAmount]);
+
+  const canSave =
+    Boolean(entry && model) &&
+    parsedAmount > 0 &&
+    !preview.conversionError &&
+    hasChanged &&
+    !isSaving;
+
+  const conversionHint = useMemo(() => {
+    if (
+      !model ||
+      model.inputMode !== 'grams' ||
+      model.isMlOnly ||
+      isGramBasedServing(model.serving) ||
+      preview.convertedUnits === null
+    ) {
+      return null;
+    }
+    const unitDesc = model.serving.measurementDescription || 'porsiyon';
+    return `≈ ${formatDecimal(preview.convertedUnits)} ${unitDesc}`;
+  }, [model, preview.convertedUnits]);
+
+  const handleAmountChange = (raw: string) => {
+    const cleaned = raw.replace(/[^0-9.,]/g, '');
+    setAmountText(cleaned);
+    setErrorText(null);
+  };
+
+  const handleSave = async () => {
+    if (!entry || !model || !canSave) return;
+    Keyboard.dismiss();
+    setIsSaving(true);
+    setErrorText(null);
+
+    try {
+      const result = await editDiaryEntry({
+        entry,
+        model,
+        amount: parsedAmount,
+        meal: selectedMeal,
+        date,
+        client,
+        store,
+      });
+
+      onSaved({
+        edit: result.edit,
+        day: result.day,
+        amountLabel: `${formatDecimal(parsedAmount)} ${model.unitLabel}`,
+        entryName: entry.name,
+      });
+    } catch (err) {
+      const copy = mapFatSecretErrorToTurkish(err);
+      setErrorText(`${copy.title}. ${copy.body}`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  if (!visible || !entry || !model) {
+    return null;
+  }
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={() => {
+        if (!isSaving) onClose();
+      }}
+    >
+      <View style={styles.scrim}>
+        <TouchableOpacity
+          style={styles.scrimBackdrop}
+          activeOpacity={1}
+          disabled={isSaving}
+          onPress={onClose}
+        />
+
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.sheetOuter}
+        >
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(insets.bottom, 18) },
+            ]}
+          >
+            {/* Drag Handle */}
+            <View style={styles.handleWrap}>
+              <View style={styles.handle} />
+            </View>
+
+            {/* Header */}
+            <View style={styles.headerRow}>
+              <View style={styles.headerTitleCol}>
+                <Text style={styles.sheetTitle} numberOfLines={2}>
+                  {entry.name}
+                </Text>
+                <View style={styles.currentMetaRow}>
+                  {entry.brandName ? (
+                    <View style={styles.brandChip}>
+                      <Text style={styles.brandChipText} numberOfLines={1}>
+                        {entry.brandName}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <Text style={styles.currentAmountText}>
+                    Mevcut: {formatDecimal(model.initialAmount)} {model.unitLabel}
+                  </Text>
+                  {isHydrating ? (
+                    <ActivityIndicator size="small" color={colors.textMuted} />
+                  ) : null}
+                </View>
+              </View>
+
+              <TouchableOpacity
+                onPress={onClose}
+                disabled={isSaving}
+                style={[styles.closeBtn, isSaving && { opacity: 0.35 }]}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Düzenleme penceresini kapat"
+              >
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Amount Input Field */}
+            <View style={styles.section}>
+              <Text style={styles.fieldLabel}>
+                MİKTAR ({model.unitLabel.toUpperCase()})
+              </Text>
+              <View style={styles.amountInputRow}>
+                <TextInput
+                  style={styles.amountInput}
+                  value={amountText}
+                  onChangeText={handleAmountChange}
+                  keyboardType="decimal-pad"
+                  selectTextOnFocus
+                  editable={!isSaving}
+                  placeholder={formatDecimal(model.initialAmount)}
+                  placeholderTextColor={colors.textMuted}
+                  accessibilityLabel={`Miktar, ${model.unitLabel}`}
+                />
+                <View style={styles.unitBadge}>
+                  <Text style={styles.unitBadgeText}>{model.unitLabel}</Text>
+                </View>
+              </View>
+              {conversionHint ? (
+                <Text style={styles.conversionHint}>{conversionHint}</Text>
+              ) : null}
+              {preview.conversionError ? (
+                <Text style={styles.inlineError}>{preview.conversionError}</Text>
+              ) : null}
+            </View>
+
+            {/* Read-Only Recomputed Macros (No Free-Form Macro Editing) */}
+            <View style={styles.macroPreviewCard}>
+              <View style={styles.macroPreviewTop}>
+                <Text style={styles.macroPreviewLabel}>HESAPLANAN DEĞERLER</Text>
+                <Text style={styles.macroPreviewKcal}>
+                  {preview.macros.calories} kcal
+                </Text>
+              </View>
+              <View style={styles.macroPillsRow}>
+                <View style={[styles.macroPill, { backgroundColor: colors.pastel.blueBg }]}>
+                  <Text style={[styles.macroPillText, { color: colors.pastel.blue }]}>
+                    P {formatDecimal(preview.macros.protein) || '0'} g
+                  </Text>
+                </View>
+                <View style={[styles.macroPill, { backgroundColor: colors.pastel.amberBg }]}>
+                  <Text style={[styles.macroPillText, { color: colors.pastel.amber }]}>
+                    K {formatDecimal(preview.macros.carbs) || '0'} g
+                  </Text>
+                </View>
+                <View style={[styles.macroPill, { backgroundColor: colors.pastel.roseBg }]}>
+                  <Text style={[styles.macroPillText, { color: colors.pastel.rose }]}>
+                    Y {formatDecimal(preview.macros.fat) || '0'} g
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Meal Selector */}
+            <View style={styles.section}>
+              <Text style={styles.fieldLabel}>ÖĞÜN</Text>
+              <View style={styles.mealStrip} accessibilityRole="radiogroup">
+                {COMPOSER_MEAL_ORDER.map(m => {
+                  const isSelected = m === selectedMeal;
+                  return (
+                    <TouchableOpacity
+                      key={m}
+                      style={[
+                        styles.mealPill,
+                        isSelected && styles.mealPillSelected,
+                      ]}
+                      disabled={isSaving}
+                      onPress={() => {
+                        setSelectedMeal(m);
+                        setErrorText(null);
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                    >
+                      <Text
+                        style={[
+                          styles.mealPillText,
+                          isSelected && styles.mealPillTextSelected,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {SHORT_MEAL_LABELS[m]}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Error Banner */}
+            {errorText ? (
+              <View style={styles.errorBanner} accessibilityRole="alert">
+                <Ionicons name="alert-circle-outline" size={16} color={colors.pastel.rose} />
+                <Text style={styles.errorBannerText}>{errorText}</Text>
+              </View>
+            ) : null}
+
+            {/* Primary Save CTA */}
+            <View style={styles.actionsRow}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={onClose}
+                disabled={isSaving}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.cancelBtnText}>Vazgeç</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.saveBtn, !canSave && styles.saveBtnDisabled]}
+                onPress={handleSave}
+                disabled={!canSave}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Değişiklikleri kaydet"
+              >
+                {isSaving ? (
+                  <ActivityIndicator size="small" color={colors.primaryText} />
+                ) : null}
+                <Text style={styles.saveBtnText}>
+                  {isSaving ? 'Kaydediliyor…' : 'Kaydet'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </View>
+    </Modal>
+  );
+};
+
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    scrim: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.65)',
+      justifyContent: 'flex-end',
+    },
+    scrimBackdrop: {
+      flex: 1,
+    },
+    sheetOuter: {
+      width: '100%',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
+      borderTopWidth: 1,
+      borderLeftWidth: 1,
+      borderRightWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 16,
+      paddingTop: 8,
+      gap: 14,
+    },
+    handleWrap: {
+      alignItems: 'center',
+      paddingBottom: 4,
+    },
+    handle: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.borderDark,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    headerTitleCol: {
+      flex: 1,
+      gap: 4,
+    },
+    sheetTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    currentMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    brandChip: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 4,
+      paddingHorizontal: 5,
+      paddingVertical: 1,
+    },
+    brandChipText: {
+      fontSize: 10,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    currentAmountText: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 8,
+      backgroundColor: colors.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    section: {
+      gap: 6,
+    },
+    fieldLabel: {
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.8,
+      color: colors.textMuted,
+    },
+    amountInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.inputBg,
+      borderWidth: 1,
+      borderColor: colors.borderDark,
+      borderRadius: 8,
+      paddingHorizontal: 12,
+      height: 48,
+      gap: 10,
+    },
+    amountInput: {
+      flex: 1,
+      fontSize: 18,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+      paddingVertical: 0,
+    },
+    unitBadge: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+    },
+    unitBadgeText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    conversionHint: {
+      fontSize: 11,
+      color: colors.textMuted,
+      fontVariant: ['tabular-nums'],
+    },
+    inlineError: {
+      fontSize: 11,
+      color: colors.pastel.rose,
+      fontWeight: '600',
+    },
+    macroPreviewCard: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 8,
+      padding: 12,
+      gap: 8,
+    },
+    macroPreviewTop: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+    },
+    macroPreviewLabel: {
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.8,
+      color: colors.textMuted,
+    },
+    macroPreviewKcal: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    macroPillsRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    macroPill: {
+      flex: 1,
+      borderRadius: 6,
+      paddingVertical: 6,
+      alignItems: 'center',
+    },
+    macroPillText: {
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    mealStrip: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    mealPill: {
+      flex: 1,
+      height: 36,
+      borderRadius: 7,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 6,
+    },
+    mealPillSelected: {
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.primary,
+      borderWidth: 1.5,
+    },
+    mealPillText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    mealPillTextSelected: {
+      color: colors.textPrimary,
+      fontWeight: '700',
+    },
+    errorBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: colors.pastel.roseBg,
+      borderWidth: 1,
+      borderColor: colors.pastel.rose,
+      borderRadius: 8,
+      padding: 10,
+    },
+    errorBannerText: {
+      flex: 1,
+      fontSize: 12,
+      color: colors.pastel.rose,
+      lineHeight: 17,
+    },
+    actionsRow: {
+      flexDirection: 'row',
+      gap: 10,
+      marginTop: 2,
+    },
+    cancelBtn: {
+      flex: 1,
+      height: 46,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    cancelBtnText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    saveBtn: {
+      flex: 2,
+      height: 46,
+      borderRadius: 8,
+      backgroundColor: colors.primary,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 7,
+    },
+    saveBtnDisabled: {
+      opacity: 0.45,
+    },
+    saveBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.primaryText,
+    },
+  });

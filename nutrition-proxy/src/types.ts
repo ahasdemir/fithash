@@ -10,6 +10,9 @@ export interface ProxyConfig {
   apiUrl: string;
   timeZone: string;
   timeoutMs: number;
+  apiKey?: string;
+  corsAllowedOrigin?: string;
+  idempotencyStorePath?: string;
   credentials: FatSecretCredentials;
 }
 
@@ -87,6 +90,11 @@ export interface FoodServing {
   metric_serving_unit: string | null;
   kcal: number;
   macros: ServingMacros;
+  /** Authoritative proxy-computed unit conversion hints. */
+  is_gram_based?: boolean;
+  is_ml_based?: boolean;
+  grams_per_unit?: number | null;
+  supports_grams?: boolean;
 }
 
 export interface FoodDetailResponse {
@@ -105,6 +113,11 @@ export interface LogFoodResponse {
   meal: MealType;
   date: string;
   epochDay: number;
+}
+
+export interface DeleteFoodEntryResponse {
+  deleted: true;
+  food_entry_id: string;
 }
 
 export interface ErrorEnvelope {
@@ -192,6 +205,16 @@ export interface RawFatSecretFoodResponse extends FatSecretErrorPayload {
 
 export interface RawFatSecretFoodEntryCreateResponse extends FatSecretErrorPayload {
   food_entry_id?:
+    | string
+    | number
+    | {
+        value?: string | number;
+      }
+    | null;
+}
+
+export interface RawFatSecretFoodEntryDeleteResponse extends FatSecretErrorPayload {
+  success?:
     | string
     | number
     | {

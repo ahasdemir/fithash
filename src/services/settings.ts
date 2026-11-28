@@ -22,6 +22,8 @@ export interface AppSettings {
   healthConnectEnabled: boolean;
   workoutDays: number[]; // e.g. [1, 2, 3, 4]
   weeklyTargetHistory?: Record<string, number>; // 'YYYY-MM-DD' (Monday of week) -> target days (1-7)
+  /** Optional user bodyweight in kg; never defaulted if unset. */
+  bodyWeightKg?: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

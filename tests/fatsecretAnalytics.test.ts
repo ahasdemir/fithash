@@ -314,7 +314,7 @@ describe('fetchNutritionWindow (concurrency, AsyncStorage 30-min TTL, partial fa
     await AsyncStorage.clear();
   });
 
-  it('fetches 14 days with bounded concurrency <= 3 and caches in AsyncStorage for 30 minutes', async () => {
+  it('fetches 14 days with bounded concurrency <= 2 and caches in AsyncStorage for 30 minutes', async () => {
     let active = 0;
     let peakActive = 0;
     const requestedDates: string[] = [];
@@ -335,19 +335,21 @@ describe('fetchNutritionWindow (concurrency, AsyncStorage 30-min TTL, partial fa
     const first = await fetchNutritionWindow(client, {
       endDate: '2026-11-28',
       now: t0,
+      staggerMs: 0,
     });
 
     expect(first.fromCache).toBe(false);
     expect(first.days).toHaveLength(14);
     expect(first.failedDates).toEqual([]);
     expect(requestedDates).toHaveLength(14);
-    expect(peakActive).toBeLessThanOrEqual(3);
+    expect(peakActive).toBeLessThanOrEqual(2);
     expect(peakActive).toBeGreaterThanOrEqual(2);
 
     // 10 minutes later -> served from AsyncStorage cache (0 extra HTTP calls)
     const second = await fetchNutritionWindow(client, {
       endDate: '2026-11-28',
       now: t0 + 10 * 60 * 1000,
+      staggerMs: 0,
     });
     expect(second.fromCache).toBe(true);
     expect(second.days).toHaveLength(14);
@@ -364,6 +366,7 @@ describe('fetchNutritionWindow (concurrency, AsyncStorage 30-min TTL, partial fa
     const expired = await fetchNutritionWindow(client, {
       endDate: '2026-11-28',
       now: t0 + ANALYTICS_CACHE_TTL_MS,
+      staggerMs: 0,
     });
     expect(expired.fromCache).toBe(false);
     expect(client.getDiary).toHaveBeenCalledTimes(28);
@@ -385,6 +388,7 @@ describe('fetchNutritionWindow (concurrency, AsyncStorage 30-min TTL, partial fa
     const partial = await fetchNutritionWindow(partialClient, {
       endDate: '2026-11-28',
       now: t0,
+      staggerMs: 0,
     });
 
     expect(partial.days).toHaveLength(11);
@@ -397,13 +401,14 @@ describe('fetchNutritionWindow (concurrency, AsyncStorage 30-min TTL, partial fa
       }),
     };
     const outage = await fetchNutritionWindow(deadClient, {
-      endDate: '2026-11-29',
+      endDate: '2026-12-31',
       now: t0,
+      staggerMs: 0,
     });
     expect(outage.days).toHaveLength(0);
     expect(outage.failedDates).toHaveLength(14);
 
-    const cachedOutage = await readCachedNutritionWindow('2026-11-29', { now: t0 + 1000 });
+    const cachedOutage = await readCachedNutritionWindow('2026-12-31', { now: t0 + 1000 });
     expect(cachedOutage).toBeNull();
   });
 
@@ -419,6 +424,7 @@ describe('fetchNutritionWindow (concurrency, AsyncStorage 30-min TTL, partial fa
       endDate: '2026-11-28',
       prefetchedDays: { '2026-11-28': todayDay },
       now: 1_700_000_000_000,
+      staggerMs: 0,
     });
 
     expect(res.days).toHaveLength(14);

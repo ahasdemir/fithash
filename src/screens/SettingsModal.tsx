@@ -7,6 +7,9 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
+  ActivityIndicator,
+  Linking,
+  Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +22,25 @@ import {
   importFullDataJSON,
 } from '../services/settings';
 import {
+  clearNutritionConnection,
+  getEnvNutritionConnection,
+  loadNutritionConnection,
+  loadUseProxyMode,
+  saveNutritionConnection,
+  saveUseProxyMode,
+  testNutritionConnection,
+  validateNutritionConnectionInput,
+} from '../services/settings/nutritionConnection';
+import {
+  FatSecretOAuthError,
+  accessToken,
+  authorizeUrl,
+  clearFatSecretCredentials,
+  hasFatSecretCredentials,
+  requestToken,
+  saveFatSecretCredentials,
+} from '../services/fatsecret';
+import {
   requestHealthConnectPermissions,
   syncAllWorkoutsToHealthConnect,
   checkHealthConnectPermissions,
@@ -30,10 +52,13 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
 
+export type SettingsSection = 'nutrition';
+
 interface SettingsModalProps {
   visible: boolean;
   onClose: () => void;
   onDataReload: () => void;
+  initialSection?: SettingsSection;
 }
 
 const REST_TIME_OPTIONS = [30, 60, 90, 120, 180];
@@ -43,10 +68,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   visible,
   onClose,
   onDataReload,
+  initialSection,
 }) => {
   const insets = useSafeAreaInsets();
   const { mode, colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const scrollViewRef = useRef<ScrollView | null>(null);
+  const nutritionSectionYRef = useRef<number | null>(null);
+  const hasScrolledToInitialRef = useRef(false);
+  const highlightTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [highlightNutritionSection, setHighlightNutritionSection] = useState(false);
 
   const [customAlert, setCustomAlert] = useState<CustomAlertOptions | null>(null);
   const [defaultRestSeconds, setDefaultRestSeconds] = useState(90);
@@ -57,6 +89,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [saveSuccess, setSaveSuccess] = useState(false);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Direct On-Device FatSecret OAuth1 Account State
+  const [fatSecretConnected, setFatSecretConnected] = useState(false);
+  const [consumerKeyInput, setConsumerKeyInput] = useState('');
+  const [consumerSecretInput, setConsumerSecretInput] = useState('');
+  const [showConsumerSecret, setShowConsumerSecret] = useState(false);
+  const [pendingRequestToken, setPendingRequestToken] = useState<{
+    oauthToken: string;
+    oauthTokenSecret: string;
+    authUrl: string;
+  } | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [isConnectingFatSecret, setIsConnectingFatSecret] = useState(false);
+  const [fatSecretStatus, setFatSecretStatus] = useState<{
+    tone: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const fatSecretReqIdRef = useRef(0);
+
+  // Advanced Opt-In Proxy Settings State (default off)
+  const [useProxyMode, setUseProxyMode] = useState(false);
+  const [proxyUrlInput, setProxyUrlInput] = useState('');
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [hasRuntimeOverride, setHasRuntimeOverride] = useState(false);
+  const [envFallbackUrl, setEnvFallbackUrl] = useState<string | null>(null);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<{
+    tone: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const testReqIdRef = useRef(0);
+
   // Export / Import Modals State
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportType, setExportType] = useState<'JSON' | 'CSV'>('JSON');
@@ -64,26 +128,328 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
 
+  const scrollToNutritionSection = () => {
+    if (
+      !visible ||
+      initialSection !== 'nutrition' ||
+      hasScrolledToInitialRef.current ||
+      nutritionSectionYRef.current === null
+    ) {
+      return;
+    }
+    hasScrolledToInitialRef.current = true;
+    const targetY = Math.max(0, nutritionSectionYRef.current - 12);
+    setTimeout(() => {
+      scrollViewRef.current?.scrollTo({ y: targetY, animated: true });
+    }, 80);
+    setHighlightNutritionSection(true);
+    if (highlightTimeoutRef.current) clearTimeout(highlightTimeoutRef.current);
+    highlightTimeoutRef.current = setTimeout(() => {
+      setHighlightNutritionSection(false);
+    }, 1800);
+  };
+
   useEffect(() => {
     if (visible) {
       loadSettings();
+      scrollToNutritionSection();
+    } else {
+      hasScrolledToInitialRef.current = false;
+      setShowApiKey(false);
+      setShowConsumerSecret(false);
+      setHighlightNutritionSection(false);
+      testReqIdRef.current += 1;
+      setIsTestingConnection(false);
+      fatSecretReqIdRef.current += 1;
+      setIsConnectingFatSecret(false);
     }
-  }, [visible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, initialSection]);
 
   useEffect(() => {
     return () => {
       if (saveTimeoutRef.current) {
         clearTimeout(saveTimeoutRef.current);
       }
+      if (highlightTimeoutRef.current) {
+        clearTimeout(highlightTimeoutRef.current);
+      }
     };
   }, []);
 
   const loadSettings = async () => {
-    const s = await getAppSettings();
+    const [s, runtimeConn, hasCreds, proxyEnabled] = await Promise.all([
+      getAppSettings(),
+      loadNutritionConnection(),
+      hasFatSecretCredentials(),
+      loadUseProxyMode(),
+    ]);
     setDefaultRestSeconds(s.defaultRestSeconds ?? 90);
     setAutoStartRestTimer(s.autoStartRestTimer ?? true);
     setDefaultRir(s.defaultRir ?? 1);
     setHealthConnectEnabled(s.healthConnectEnabled ?? false);
+
+    setFatSecretConnected(hasCreds);
+    setUseProxyMode(proxyEnabled);
+    setShowConsumerSecret(false);
+    setFatSecretStatus(null);
+    if (hasCreds) {
+      setConsumerKeyInput('');
+      setConsumerSecretInput('');
+      setPendingRequestToken(null);
+      setPinInput('');
+    }
+
+    const envConn = getEnvNutritionConnection();
+    setHasRuntimeOverride(Boolean(runtimeConn));
+    setEnvFallbackUrl(envConn?.proxyUrl ?? null);
+    setProxyUrlInput(runtimeConn?.proxyUrl ?? '');
+    setApiKeyInput(runtimeConn?.apiKey ?? '');
+    setShowApiKey(false);
+    setConnectionStatus(null);
+  };
+
+  const handleStartFatSecretConnect = async () => {
+    const ck = consumerKeyInput.trim();
+    const cs = consumerSecretInput.trim();
+    if (!ck || !cs) {
+      setFatSecretStatus({
+        tone: 'error',
+        text: 'Consumer Key ve Consumer Secret alanlarını doldurun.',
+      });
+      return;
+    }
+
+    const reqId = ++fatSecretReqIdRef.current;
+    setIsConnectingFatSecret(true);
+    setFatSecretStatus(null);
+
+    try {
+      const tokenPair = await requestToken(ck, cs);
+      if (reqId !== fatSecretReqIdRef.current) return;
+
+      const url = authorizeUrl(tokenPair.oauthToken);
+      setPendingRequestToken({
+        oauthToken: tokenPair.oauthToken,
+        oauthTokenSecret: tokenPair.oauthTokenSecret,
+        authUrl: url,
+      });
+      setPinInput('');
+      setFatSecretStatus({
+        tone: 'info',
+        text: 'Tarayıcıda FatSecret iznini onaylayıp aldığınız PIN kodunu aşağıya girin.',
+      });
+
+      try {
+        await Linking.openURL(url);
+      } catch {
+        setFatSecretStatus({
+          tone: 'error',
+          text: 'Tarayıcı açılamadı. Tekrar deneyin.',
+        });
+      }
+    } catch (err: unknown) {
+      if (reqId !== fatSecretReqIdRef.current) return;
+      const msg =
+        err instanceof FatSecretOAuthError
+          ? err.message
+          : 'FatSecret bağlantısı başlatılamadı.';
+      setFatSecretStatus({ tone: 'error', text: msg });
+    } finally {
+      if (reqId === fatSecretReqIdRef.current) {
+        setIsConnectingFatSecret(false);
+      }
+    }
+  };
+
+  const handleSubmitFatSecretPin = async () => {
+    if (!pendingRequestToken) return;
+    const ck = consumerKeyInput.trim();
+    const cs = consumerSecretInput.trim();
+    const pin = pinInput.trim();
+    if (!pin) {
+      setFatSecretStatus({
+        tone: 'error',
+        text: 'FatSecret ekranındaki PIN kodunu girin.',
+      });
+      return;
+    }
+
+    const reqId = ++fatSecretReqIdRef.current;
+    setIsConnectingFatSecret(true);
+    setFatSecretStatus(null);
+
+    try {
+      const access = await accessToken(
+        ck,
+        cs,
+        pendingRequestToken.oauthToken,
+        pendingRequestToken.oauthTokenSecret,
+        pin
+      );
+      if (reqId !== fatSecretReqIdRef.current) return;
+
+      await saveFatSecretCredentials({
+        consumerKey: ck,
+        consumerSecret: cs,
+        oauthToken: access.oauthToken,
+        oauthTokenSecret: access.oauthTokenSecret,
+      });
+      if (reqId !== fatSecretReqIdRef.current) return;
+
+      setFatSecretConnected(true);
+      setConsumerKeyInput('');
+      setConsumerSecretInput('');
+      setShowConsumerSecret(false);
+      setPendingRequestToken(null);
+      setPinInput('');
+      setFatSecretStatus({
+        tone: 'success',
+        text: 'FatSecret hesabı başarıyla bağlandı.',
+      });
+      onDataReload();
+    } catch (err: unknown) {
+      if (reqId !== fatSecretReqIdRef.current) return;
+      const msg =
+        err instanceof FatSecretOAuthError
+          ? err.message
+          : 'PIN doğrulanamadı. Yeniden bağlanmayı deneyin.';
+      setFatSecretStatus({ tone: 'error', text: msg });
+    } finally {
+      if (reqId === fatSecretReqIdRef.current) {
+        setIsConnectingFatSecret(false);
+      }
+    }
+  };
+
+  const handleDisconnectFatSecret = async () => {
+    fatSecretReqIdRef.current += 1;
+    setIsConnectingFatSecret(false);
+    try {
+      await clearFatSecretCredentials();
+      setFatSecretConnected(false);
+      setConsumerKeyInput('');
+      setConsumerSecretInput('');
+      setShowConsumerSecret(false);
+      setPendingRequestToken(null);
+      setPinInput('');
+      setFatSecretStatus({
+        tone: 'info',
+        text: 'FatSecret bağlantısı kesildi ve güvenli depo temizlendi.',
+      });
+      onDataReload();
+    } catch {
+      setFatSecretStatus({
+        tone: 'error',
+        text: 'FatSecret bağlantısı kesilemedi.',
+      });
+    }
+  };
+
+  const handleToggleUseProxyMode = async (nextValue: boolean) => {
+    setUseProxyMode(nextValue);
+    try {
+      await saveUseProxyMode(nextValue);
+      onDataReload();
+    } catch {
+      setUseProxyMode(!nextValue);
+    }
+  };
+
+  const handleTestNutritionConnection = async () => {
+    const reqId = ++testReqIdRef.current;
+    setIsTestingConnection(true);
+    setConnectionStatus(null);
+
+    try {
+      const envConn = getEnvNutritionConnection();
+      const candidate =
+        proxyUrlInput.trim() === '' && !hasRuntimeOverride && envConn
+          ? { proxyUrl: envConn.proxyUrl, apiKey: envConn.apiKey }
+          : { proxyUrl: proxyUrlInput, apiKey: apiKeyInput };
+
+      const result = await testNutritionConnection(candidate);
+      if (reqId !== testReqIdRef.current) return;
+
+      if (result.ok) {
+        setConnectionStatus({
+          tone: 'success',
+          text: `Bağlı · ${result.latencyMs} ms`,
+        });
+      } else {
+        setConnectionStatus({
+          tone: 'error',
+          text: `Bağlanılamadı: ${result.reason}`,
+        });
+      }
+    } catch {
+      if (reqId !== testReqIdRef.current) return;
+      setConnectionStatus({
+        tone: 'error',
+        text: 'Bağlanılamadı: Beklenmeyen hata',
+      });
+    } finally {
+      if (reqId === testReqIdRef.current) {
+        setIsTestingConnection(false);
+      }
+    }
+  };
+
+  const handleSaveNutritionConnection = async () => {
+    const validated = validateNutritionConnectionInput({
+      proxyUrl: proxyUrlInput,
+      apiKey: apiKeyInput,
+    });
+    if (!validated.ok) {
+      setConnectionStatus({
+        tone: 'error',
+        text: validated.error,
+      });
+      return;
+    }
+
+    try {
+      const saved = await saveNutritionConnection(validated.value);
+      setProxyUrlInput(saved.proxyUrl);
+      setApiKeyInput(saved.apiKey);
+      setHasRuntimeOverride(true);
+      setConnectionStatus({
+        tone: 'success',
+        text: 'Bağlantı kaydedildi.',
+      });
+      onDataReload();
+    } catch {
+      setConnectionStatus({
+        tone: 'error',
+        text: 'Bağlantı kaydedilemedi.',
+      });
+    }
+  };
+
+  const handleClearNutritionConnection = async () => {
+    testReqIdRef.current += 1;
+    setIsTestingConnection(false);
+    try {
+      await clearNutritionConnection();
+      const envConn = getEnvNutritionConnection();
+      setProxyUrlInput('');
+      setApiKeyInput('');
+      setShowApiKey(false);
+      setHasRuntimeOverride(false);
+      setEnvFallbackUrl(envConn?.proxyUrl ?? null);
+      setConnectionStatus({
+        tone: 'info',
+        text: envConn
+          ? 'Özel ayar temizlendi; varsayılan bağlantı kullanılıyor.'
+          : 'Özel ayar temizlendi.',
+      });
+      onDataReload();
+    } catch {
+      setConnectionStatus({
+        tone: 'error',
+        text: 'Bağlantı ayarları temizlenemedi.',
+      });
+    }
   };
 
   const handleSelectThemeMode = async (nextMode: ThemeMode) => {
@@ -407,6 +773,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </View>
 
         <ScrollView
+          ref={scrollViewRef}
           style={styles.content}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
@@ -550,6 +917,430 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {saveSuccess ? 'Ayarlar Kaydedildi!' : 'Tüm Ayarları Kaydet'}
             </Text>
           </TouchableOpacity>
+
+          {/* SECTION: FATSECRET ACCOUNT (DIRECT ON-DEVICE OAUTH1) */}
+          <View
+            style={[
+              styles.bentoSection,
+              highlightNutritionSection && styles.bentoSectionHighlighted,
+            ]}
+            onLayout={e => {
+              nutritionSectionYRef.current = e.nativeEvent.layout.y;
+              scrollToNutritionSection();
+            }}
+          >
+            <View style={styles.sectionTitleRow}>
+              <View style={styles.iconCircle}>
+                <Ionicons name="nutrition-outline" size={16} color={colors.primaryText} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>FatSecret Hesabı</Text>
+                <Text style={styles.sectionSub}>
+                  Doğrudan cihazdan OAuth 1.0a ile bağlanır; kimlik bilgileri güvenli depoda
+                  saklanır.
+                </Text>
+              </View>
+            </View>
+
+            {fatSecretConnected ? (
+              <View style={{ gap: 10 }}>
+                <View
+                  style={[
+                    styles.connectionStatusBox,
+                    {
+                      backgroundColor: colors.pastel.greenBg,
+                      borderColor: colors.pastel.green,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={colors.pastel.green}
+                  />
+                  <Text
+                    style={[
+                      styles.connectionStatusText,
+                      { color: colors.pastel.green, fontWeight: '700' },
+                    ]}
+                  >
+                    Bağlı
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={styles.connectionClearBtn}
+                  onPress={handleDisconnectFatSecret}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Bağlantıyı kes"
+                >
+                  <Ionicons name="unlink-outline" size={16} color={colors.textPrimary} />
+                  <Text style={styles.connectionClearBtnText}>Bağlantıyı kes</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View>
+                <Text style={styles.label}>Consumer Key</Text>
+                <TextInput
+                  style={styles.textField}
+                  value={consumerKeyInput}
+                  onChangeText={text => {
+                    setConsumerKeyInput(text);
+                    if (fatSecretStatus) setFatSecretStatus(null);
+                  }}
+                  placeholder="FatSecret Consumer Key"
+                  placeholderTextColor={colors.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isConnectingFatSecret && !pendingRequestToken}
+                  accessibilityLabel="Consumer Key"
+                />
+
+                <Text style={styles.label}>Consumer Secret</Text>
+                <View style={styles.secretInputRow}>
+                  <TextInput
+                    style={styles.secretInputField}
+                    value={consumerSecretInput}
+                    onChangeText={text => {
+                      setConsumerSecretInput(text);
+                      if (fatSecretStatus) setFatSecretStatus(null);
+                    }}
+                    placeholder="FatSecret Consumer Secret"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showConsumerSecret}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    editable={!isConnectingFatSecret && !pendingRequestToken}
+                    accessibilityLabel="Consumer Secret"
+                  />
+                  <TouchableOpacity
+                    style={styles.secretToggleBtn}
+                    onPress={() => setShowConsumerSecret(prev => !prev)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showConsumerSecret
+                        ? 'Consumer Secret gizle'
+                        : 'Consumer Secret göster'
+                    }
+                  >
+                    <Ionicons
+                      name={showConsumerSecret ? 'eye-off-outline' : 'eye-outline'}
+                      size={18}
+                      color={colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                </View>
+
+                {!pendingRequestToken ? (
+                  <TouchableOpacity
+                    style={[styles.connectionSaveBtn, { marginTop: 12 }]}
+                    onPress={handleStartFatSecretConnect}
+                    disabled={isConnectingFatSecret}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Bağlan"
+                  >
+                    {isConnectingFatSecret ? (
+                      <ActivityIndicator size="small" color={colors.primaryText} />
+                    ) : (
+                      <Ionicons name="link-outline" size={16} color={colors.primaryText} />
+                    )}
+                    <Text style={styles.connectionSaveBtnText}>
+                      {isConnectingFatSecret ? 'İstek gönderiliyor...' : 'Bağlan'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={{ marginTop: 8 }}>
+                    <Text style={styles.label}>Doğrulama PIN Kodu</Text>
+                    <TextInput
+                      style={styles.textField}
+                      value={pinInput}
+                      onChangeText={text => {
+                        setPinInput(text);
+                        if (fatSecretStatus) setFatSecretStatus(null);
+                      }}
+                      placeholder="FatSecret ekranındaki PIN"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="default"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      editable={!isConnectingFatSecret}
+                      accessibilityLabel="Doğrulama PIN Kodu"
+                    />
+
+                    <View style={styles.connectionActionRow}>
+                      <TouchableOpacity
+                        style={styles.connectionSaveBtn}
+                        onPress={handleSubmitFatSecretPin}
+                        disabled={isConnectingFatSecret}
+                        activeOpacity={0.8}
+                      >
+                        {isConnectingFatSecret ? (
+                          <ActivityIndicator size="small" color={colors.primaryText} />
+                        ) : (
+                          <Ionicons
+                            name="checkmark-circle-outline"
+                            size={16}
+                            color={colors.primaryText}
+                          />
+                        )}
+                        <Text style={styles.connectionSaveBtnText}>
+                          {isConnectingFatSecret ? 'Doğrulanıyor...' : 'PIN ile Bağlan'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.connectionClearBtn}
+                        onPress={() => {
+                          setPendingRequestToken(null);
+                          setPinInput('');
+                          setFatSecretStatus(null);
+                        }}
+                        disabled={isConnectingFatSecret}
+                        activeOpacity={0.8}
+                      >
+                        <Ionicons name="close-outline" size={16} color={colors.textPrimary} />
+                        <Text style={styles.connectionClearBtnText}>İptal</Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.secondaryActionBtn, { marginTop: 8 }]}
+                      onPress={() => {
+                        Linking.openURL(pendingRequestToken.authUrl).catch(() => {});
+                      }}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="open-outline" size={15} color={colors.textPrimary} />
+                      <Text style={styles.secondaryActionBtnText}>
+                        Yetkilendirme sayfasını tekrar aç
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {fatSecretStatus ? (
+              <View
+                style={[
+                  styles.connectionStatusBox,
+                  { marginTop: 10 },
+                  fatSecretStatus.tone === 'success' && {
+                    backgroundColor: colors.pastel.greenBg,
+                    borderColor: colors.pastel.green,
+                  },
+                  fatSecretStatus.tone === 'error' && {
+                    backgroundColor: colors.pastel.roseBg,
+                    borderColor: colors.pastel.rose,
+                  },
+                  fatSecretStatus.tone === 'info' && {
+                    backgroundColor: colors.pastel.blueBg,
+                    borderColor: colors.pastel.blue,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    fatSecretStatus.tone === 'success'
+                      ? 'checkmark-circle-outline'
+                      : fatSecretStatus.tone === 'error'
+                        ? 'alert-circle-outline'
+                        : 'information-circle-outline'
+                  }
+                  size={15}
+                  color={
+                    fatSecretStatus.tone === 'success'
+                      ? colors.pastel.green
+                      : fatSecretStatus.tone === 'error'
+                        ? colors.pastel.rose
+                        : colors.pastel.blue
+                  }
+                />
+                <Text
+                  style={[
+                    styles.connectionStatusText,
+                    {
+                      color:
+                        fatSecretStatus.tone === 'success'
+                          ? colors.pastel.green
+                          : fatSecretStatus.tone === 'error'
+                            ? colors.pastel.rose
+                            : colors.pastel.blue,
+                    },
+                  ]}
+                >
+                  {fatSecretStatus.text}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* ADVANCED OPT-IN PROXY TOGGLE (DEFAULT OFF) */}
+            <View style={styles.advancedProxyDivider} />
+            <View style={styles.advancedToggleRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.advancedToggleTitle}>Gelişmiş - proxy kullan</Text>
+                <Text style={styles.advancedToggleSub}>
+                  Varsayılan olarak kapalıdır. Yalnızca özel bir proxy sunucusu kullanıyorsanız açın.
+                </Text>
+              </View>
+              <Switch
+                value={useProxyMode}
+                onValueChange={handleToggleUseProxyMode}
+                trackColor={{ false: colors.border, true: colors.primary }}
+                thumbColor={colors.surface}
+                accessibilityLabel="Gelişmiş - proxy kullan"
+              />
+            </View>
+
+            {useProxyMode ? (
+              <View style={{ marginTop: 10 }}>
+                {!hasRuntimeOverride && envFallbackUrl ? (
+                  <Text style={styles.connectionHintText}>
+                    Varsayılan derleme adresi aktif: {envFallbackUrl}
+                  </Text>
+                ) : null}
+
+                <Text style={styles.label}>Proxy adresi</Text>
+                <TextInput
+                  style={styles.textField}
+                  value={proxyUrlInput}
+                  onChangeText={text => {
+                    setProxyUrlInput(text);
+                    if (connectionStatus) setConnectionStatus(null);
+                  }}
+                  placeholder="http://192.168.0.3:8790"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="url"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  accessibilityLabel="Proxy adresi"
+                />
+
+                <Text style={styles.label}>API anahtarı</Text>
+                <View style={styles.secretInputRow}>
+                  <TextInput
+                    style={styles.secretInputField}
+                    value={apiKeyInput}
+                    onChangeText={text => {
+                      setApiKeyInput(text);
+                      if (connectionStatus) setConnectionStatus(null);
+                    }}
+                    placeholder="İsteğe bağlı (boş bırakılabilir)"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showApiKey}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    accessibilityLabel="API anahtarı"
+                  />
+                  <TouchableOpacity
+                    style={styles.secretToggleBtn}
+                    onPress={() => setShowApiKey(prev => !prev)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel={showApiKey ? 'API anahtarını gizle' : 'API anahtarını göster'}
+                  >
+                    <Ionicons
+                      name={showApiKey ? 'eye-off-outline' : 'eye-outline'}
+                      size={18}
+                      color={colors.textSecondary}
+                    />
+                  </TouchableOpacity>
+                </View>
+
+                {connectionStatus ? (
+                  <View
+                    style={[
+                      styles.connectionStatusBox,
+                      connectionStatus.tone === 'success' && {
+                        backgroundColor: colors.pastel.greenBg,
+                        borderColor: colors.pastel.green,
+                      },
+                      connectionStatus.tone === 'error' && {
+                        backgroundColor: colors.pastel.roseBg,
+                        borderColor: colors.pastel.rose,
+                      },
+                      connectionStatus.tone === 'info' && {
+                        backgroundColor: colors.pastel.blueBg,
+                        borderColor: colors.pastel.blue,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={
+                        connectionStatus.tone === 'success'
+                          ? 'checkmark-circle-outline'
+                          : connectionStatus.tone === 'error'
+                            ? 'alert-circle-outline'
+                            : 'information-circle-outline'
+                      }
+                      size={15}
+                      color={
+                        connectionStatus.tone === 'success'
+                          ? colors.pastel.green
+                          : connectionStatus.tone === 'error'
+                            ? colors.pastel.rose
+                            : colors.pastel.blue
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.connectionStatusText,
+                        {
+                          color:
+                            connectionStatus.tone === 'success'
+                              ? colors.pastel.green
+                              : connectionStatus.tone === 'error'
+                                ? colors.pastel.rose
+                                : colors.pastel.blue,
+                        },
+                      ]}
+                    >
+                      {connectionStatus.text}
+                    </Text>
+                  </View>
+                ) : null}
+
+                <TouchableOpacity
+                  style={styles.secondaryActionBtn}
+                  onPress={handleTestNutritionConnection}
+                  disabled={isTestingConnection}
+                  activeOpacity={0.8}
+                >
+                  {isTestingConnection ? (
+                    <ActivityIndicator size="small" color={colors.textPrimary} />
+                  ) : (
+                    <Ionicons name="pulse-outline" size={16} color={colors.textPrimary} />
+                  )}
+                  <Text style={styles.secondaryActionBtnText}>
+                    {isTestingConnection ? 'Test ediliyor...' : 'Bağlantıyı test et'}
+                  </Text>
+                </TouchableOpacity>
+
+                <View style={styles.connectionActionRow}>
+                  <TouchableOpacity
+                    style={styles.connectionSaveBtn}
+                    onPress={handleSaveNutritionConnection}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="save-outline" size={16} color={colors.primaryText} />
+                    <Text style={styles.connectionSaveBtnText}>Kaydet</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.connectionClearBtn}
+                    onPress={handleClearNutritionConnection}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="trash-outline" size={16} color={colors.textPrimary} />
+                    <Text style={styles.connectionClearBtnText}>Temizle</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : null}
+          </View>
 
           {/* SECTION: HEALTH CONNECT */}
           <View style={styles.bentoSection}>
@@ -832,6 +1623,9 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.border,
       gap: 12,
     },
+    bentoSectionHighlighted: {
+      borderColor: colors.primary,
+    },
     sectionTitleRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -860,6 +1654,108 @@ const createStyles = (colors: ThemeColors) =>
       fontWeight: '700',
       color: colors.textPrimary,
       marginTop: 4,
+    },
+    connectionHintText: {
+      fontSize: 11,
+      color: colors.textMuted,
+    },
+    textField: {
+      backgroundColor: colors.inputBg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: colors.textPrimary,
+      fontSize: 13,
+    },
+    secretInputRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.inputBg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 6,
+      paddingLeft: 12,
+      paddingRight: 8,
+    },
+    secretInputField: {
+      flex: 1,
+      paddingVertical: 10,
+      color: colors.textPrimary,
+      fontSize: 13,
+    },
+    secretToggleBtn: {
+      padding: 6,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    connectionStatusBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      borderWidth: 1,
+      borderRadius: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    connectionStatusText: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    secondaryActionBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 11,
+      borderRadius: 6,
+    },
+    secondaryActionBtnText: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    connectionActionRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    connectionSaveBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.primary,
+      paddingVertical: 11,
+      borderRadius: 6,
+    },
+    connectionSaveBtnText: {
+      color: colors.primaryText,
+      fontSize: 13,
+      fontWeight: '800',
+    },
+    connectionClearBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 11,
+      borderRadius: 6,
+    },
+    connectionClearBtnText: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
     },
     pillsRow: {
       flexDirection: 'row',
@@ -1103,5 +1999,27 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.primaryText,
       fontWeight: '800',
       fontSize: 14,
+    },
+    advancedProxyDivider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginTop: 16,
+      marginBottom: 12,
+    },
+    advancedToggleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+    },
+    advancedToggleTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    advancedToggleSub: {
+      fontSize: 11,
+      color: colors.textMuted,
+      marginTop: 2,
     },
   });

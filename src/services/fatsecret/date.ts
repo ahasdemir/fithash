@@ -10,6 +10,7 @@
  */
 
 import { FATSECRET_TIMEZONE } from '../../constants/fatsecret';
+import { MealType } from './types';
 
 const MS_PER_DAY = 86_400_000;
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -18,6 +19,11 @@ export interface CalendarDateParts {
   year: number;
   month: number; // 1-12
   day: number; // 1-31
+}
+
+export interface LocalTimeParts {
+  hour: number; // 0-23
+  minute: number; // 0-59
 }
 
 function pad2(n: number): string {
@@ -85,6 +91,37 @@ export function getLocalDateParts(
 }
 
 /**
+ * Extracts `{ hour, minute }` (24h clock) for a `Date` instant in the given IANA timezone
+ * (defaulting to `Europe/Istanbul`).
+ */
+export function getLocalTimeParts(
+  date: Date = new Date(),
+  timeZone: string = FATSECRET_TIMEZONE
+): LocalTimeParts {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new RangeError('Invalid Date instance.');
+  }
+
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  const parts = formatter.formatToParts(date);
+  const rawHour = Number(parts.find(p => p.type === 'hour')?.value);
+  const minute = Number(parts.find(p => p.type === 'minute')?.value);
+  const hour = rawHour === 24 ? 0 : rawHour;
+
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) {
+    throw new Error(`Failed to resolve time parts for timezone "${timeZone}".`);
+  }
+
+  return { hour, minute };
+}
+
+/**
  * Formats a `Date` or `YYYY-MM-DD` string into a canonical local `YYYY-MM-DD` string.
  */
 export function formatLocalDate(
@@ -107,6 +144,44 @@ export function getTodayDateString(
   timeZone: string = FATSECRET_TIMEZONE
 ): string {
   return formatLocalDate(now, timeZone);
+}
+
+/**
+ * Returns the previous calendar day (`YYYY-MM-DD`) relative to a `Date` or `YYYY-MM-DD` string
+ * in `Europe/Istanbul`.
+ */
+export function getYesterdayDateString(
+  todayOrNow: Date | string = new Date(),
+  timeZone: string = FATSECRET_TIMEZONE
+): string {
+  const epochDay = dateToEpochDay(todayOrNow, timeZone);
+  return epochDayToDate(epochDay - 1);
+}
+
+/**
+ * Default meal target based on `Europe/Istanbul` local time:
+ * - Before 15:00 -> `Lunch` (Öğle)
+ * - 15:00 and after -> `Dinner` (Akşam)
+ *
+ * Manual override pills are always visible in both the composer and confirm sheet.
+ */
+export function getDefaultMealForLocalTime(
+  now: Date = new Date(),
+  timeZone: string = FATSECRET_TIMEZONE
+): MealType {
+  const { hour } = getLocalTimeParts(now, timeZone);
+  return hour < 15 ? 'Lunch' : 'Dinner';
+}
+
+/**
+ * Formats `HH:MM` in `Europe/Istanbul` for subtle sync timestamps.
+ */
+export function formatLocalTimeHM(
+  date: Date = new Date(),
+  timeZone: string = FATSECRET_TIMEZONE
+): string {
+  const { hour, minute } = getLocalTimeParts(date, timeZone);
+  return `${pad2(hour)}:${pad2(minute)}`;
 }
 
 /**
@@ -145,4 +220,50 @@ export function epochDayToDate(epochDay: number): string {
   const day = utcCalendar.getUTCDate();
 
   return `${pad4(year)}-${pad2(month)}-${pad2(day)}`;
+}
+
+function getLocalWallClockAsUtcMs(instantMs: number, timeZone: string): number {
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+  const parts = formatter.formatToParts(new Date(instantMs));
+  const year = Number(parts.find(p => p.type === 'year')?.value);
+  const month = Number(parts.find(p => p.type === 'month')?.value);
+  const day = Number(parts.find(p => p.type === 'day')?.value);
+  const rawHour = Number(parts.find(p => p.type === 'hour')?.value);
+  const minute = Number(parts.find(p => p.type === 'minute')?.value);
+  const second = Number(parts.find(p => p.type === 'second')?.value);
+  const hour = rawHour === 24 ? 0 : rawHour;
+  return Date.UTC(year, month - 1, day, hour, minute, second);
+}
+
+/**
+ * Returns the exact UTC epoch millisecond timestamp representing the end of the given
+ * local calendar day in `timeZone` (i.e. `00:00:00.000` of the following local calendar day).
+ *
+ * Used by `nutritionStore` so a past day cached mid-day (before midnight in `timeZone`)
+ * is never treated as final after the calendar rolls over.
+ */
+export function getEndOfLocalDayMs(
+  input: Date | string,
+  timeZone: string = FATSECRET_TIMEZONE
+): number {
+  const nextDayStr = epochDayToDate(dateToEpochDay(input, timeZone) + 1);
+  const { year, month, day } = parseCalendarDateString(nextDayStr);
+  const targetWallUtcMs = Date.UTC(year, month - 1, day, 0, 0, 0);
+
+  let utcMs = targetWallUtcMs;
+  for (let i = 0; i < 2; i++) {
+    const localAtGuess = getLocalWallClockAsUtcMs(utcMs, timeZone);
+    const offsetMs = localAtGuess - utcMs;
+    utcMs = targetWallUtcMs - offsetMs;
+  }
+  return utcMs;
 }

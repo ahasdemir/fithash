@@ -1,10 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
   GRAMS_PER_OZ,
+  computeDensityPer100,
+  computeMacrosForAmount,
   gramToUnits,
   isGramBasedServing,
+  isMlBasedServing,
+  mlToUnits,
+  selectDefaultServing,
   ServingUnitInput,
 } from '../src/services/fatsecret/units';
+import { ServingOption } from '../src/services/fatsecret/types';
 
 describe('FatSecret gramToUnits conversion', () => {
   it('returns GRAMS directly for gram-based servings (empirical FatSecret API rule)', () => {
@@ -41,6 +47,57 @@ describe('FatSecret gramToUnits conversion', () => {
     };
     expect(isGramBasedServing(serving1g)).toBe(true);
     expect(gramToUnits(85, serving1g)).toBe(85);
+  });
+
+  it('handles F-03 / F-04 edge cases: "100 g" measurementDescription, "(cooked)", "3 oz", ml, and zero-underflow', () => {
+    // F-03 Gap 4.1: measurementDescription = "100 g" must be treated as gram-based (never 100x under-logged!)
+    const serving100gMeasurement: ServingUnitInput = {
+      description: '100 g',
+      measurementDescription: '100 g',
+      metricAmount: 100,
+      metricUnit: 'g',
+    };
+    expect(isGramBasedServing(serving100gMeasurement)).toBe(true);
+    expect(gramToUnits(150, serving100gMeasurement)).toBe(150);
+
+    // F-03 Gap 4.2: "100 g (cooked)" with missing measurementDescription & numberOfUnits
+    const cooked100g: ServingUnitInput = {
+      description: '100 g (cooked)',
+      metricAmount: 100,
+      metricUnit: 'g',
+    };
+    expect(isGramBasedServing(cooked100g)).toBe(true);
+    expect(gramToUnits(150, cooked100g)).toBe(150);
+
+    // F-03 Gap 4.4: "3 oz" without numberOfUnits -> metricAmount=85.05g for 3 oz => 1 oz = 28.35g
+    const threeOzServing: ServingUnitInput = {
+      description: '3 oz',
+      measurementDescription: 'oz',
+      metricAmount: 85.05,
+      metricUnit: 'g',
+    };
+    expect(gramToUnits(85.05, threeOzServing)).toBe(3);
+
+    // F-03 Gap 4.3: ml-based serving
+    const mlServing: ServingUnitInput = {
+      description: '100 ml',
+      measurementDescription: 'ml',
+      metricAmount: 100,
+      metricUnit: 'ml',
+      numberOfUnits: 100,
+    };
+    expect(isMlBasedServing(mlServing)).toBe(true);
+    expect(mlToUnits(250, mlServing)).toBe(250);
+
+    // F-04: Underflow guard — tiny grams against huge serving must throw instead of silently rounding to 0
+    const hugeServing: ServingUnitInput = {
+      description: '1 kg tub',
+      measurementDescription: 'tub',
+      metricAmount: 1000,
+      metricUnit: 'g',
+      numberOfUnits: 1,
+    };
+    expect(() => gramToUnits(0.1, hugeServing)).toThrow(/too small|UNIT_UNDERFLOW/i);
   });
 
   it('converts grams into a count for cup servings (never treated as gram-based)', () => {
@@ -109,6 +166,50 @@ describe('FatSecret gramToUnits conversion', () => {
       measurementDescription: 'oz',
     };
     expect(gramToUnits(GRAMS_PER_OZ, ozWithoutMetricAmount)).toBe(1);
+  });
+
+  it('selects gram-based default serving and computes per-100g density & scaled macros accurately', () => {
+    const servings: ServingOption[] = [
+      {
+        servingId: 's_cup',
+        description: '1 cup',
+        measurementDescription: 'cup',
+        metricAmount: 140,
+        metricUnit: 'g',
+        numberOfUnits: 1,
+        calories: 231,
+        protein: 43.4,
+        carbs: 0,
+        fat: 5,
+      },
+      {
+        servingId: 's_100g',
+        description: '100 g',
+        measurementDescription: 'g',
+        metricAmount: 100,
+        metricUnit: 'g',
+        numberOfUnits: 100,
+        calories: 165,
+        protein: 31,
+        carbs: 0,
+        fat: 3.6,
+      },
+    ];
+
+    const best = selectDefaultServing(servings);
+    expect(best?.servingId).toBe('s_100g');
+
+    const density = computeDensityPer100(servings[0]);
+    expect(density.kcalPer100).toBe(165);
+    expect(density.proteinPer100).toBe(31);
+
+    const scaled = computeMacrosForAmount(servings[1], 150, 'grams');
+    expect(scaled).toEqual({
+      calories: 248,
+      protein: 46.5,
+      carbs: 0,
+      fat: 5.4,
+    });
   });
 
   it('throws clear errors on invalid grams or unconvertible non-gram servings', () => {

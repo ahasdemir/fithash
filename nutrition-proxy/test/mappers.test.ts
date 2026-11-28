@@ -1,9 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  SilentEmptyDiaryError,
   mapDiaryResponse,
   mapFoodDetailResponse,
   mapFoodEntryCreateResponse,
+  mapFoodEntryDeleteResponse,
   mapSearchResponse,
 } from '../src/mappers.js';
 
@@ -40,6 +42,13 @@ describe('mappers (FatSecret XML-to-JSON response normalization)', () => {
               carbohydrate: '54.4',
               fat: '5.2',
               date_int: '20785',
+            },
+            // Malformed entry with empty food_entry_id must be filtered out
+            {
+              food_entry_id: '',
+              food_id: '9999',
+              food_entry_name: 'Ghost Entry',
+              calories: '500',
             },
           ],
         },
@@ -94,6 +103,17 @@ describe('mappers (FatSecret XML-to-JSON response normalization)', () => {
     const empty = mapDiaryResponse({ food_entries: null }, '2026-11-28', 20785);
     assert.deepEqual(empty.entries, []);
     assert.deepEqual(empty.totals, { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sodium: 0 });
+  });
+
+  it('rejects silent-empty throttle payloads missing the food_entries key', () => {
+    assert.throws(
+      () => mapDiaryResponse({}, '2026-11-28', 20785),
+      (err: unknown) => err instanceof SilentEmptyDiaryError
+    );
+    assert.throws(
+      () => mapDiaryResponse(null as unknown as Record<string, unknown>, '2026-11-28', 20785),
+      (err: unknown) => err instanceof SilentEmptyDiaryError
+    );
   });
 
   it('maps search payloads (single object, array, branded vs generic, limit)', () => {
@@ -151,7 +171,7 @@ describe('mappers (FatSecret XML-to-JSON response normalization)', () => {
     assert.equal(branded.results[0].brand, 'Pinar');
   });
 
-  it('maps food.get detail response including single-serving and multi-serving shapes', () => {
+  it('maps food.get detail response including single-serving, multi-serving, and unit hints', () => {
     const food = mapFoodDetailResponse({
       food: {
         food_id: '33691',
@@ -203,13 +223,24 @@ describe('mappers (FatSecret XML-to-JSON response normalization)', () => {
         carbs: 0,
         fat: 3.57,
       },
+      is_gram_based: true,
+      is_ml_based: false,
+      grams_per_unit: 1,
+      supports_grams: true,
     });
+    assert.equal(food.servings[1].is_gram_based, false);
+    assert.equal(food.servings[1].grams_per_unit, 140);
+    assert.equal(food.servings[1].supports_grams, true);
   });
 
-  it('extracts food_entry_id from both wrapped { value } and direct string shapes', () => {
+  it('extracts food_entry_id and validates food_entry.delete payloads', () => {
     assert.equal(mapFoodEntryCreateResponse({ food_entry_id: { value: '987654' } }), '987654');
     assert.equal(mapFoodEntryCreateResponse({ food_entry_id: '123456' }), '123456');
     assert.equal(mapFoodEntryCreateResponse({ food_entry_id: 777 }), '777');
     assert.throws(() => mapFoodEntryCreateResponse({}), /food_entry_id/);
+
+    assert.equal(mapFoodEntryDeleteResponse({ success: { value: '1' } }), true);
+    assert.equal(mapFoodEntryDeleteResponse({ success: '1' }), true);
+    assert.throws(() => mapFoodEntryDeleteResponse({ success: { value: '0' } }), /confirm deletion/);
   });
 });

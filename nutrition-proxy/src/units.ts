@@ -30,18 +30,46 @@ export type ServingUnitMeta = Pick<
 >;
 
 export const GRAMS_PER_OZ = 28.349523125;
+export const MIN_GRAMS = 0.1;
+export const MAX_GRAMS = 10_000;
+export const MIN_UNITS = 0.001;
+export const MAX_UNITS = 10_000;
 
 const GRAM_UNITS = new Set(['g', 'gr', 'gram', 'grams']);
+const ML_UNITS = new Set(['ml', 'milliliter', 'milliliters', 'millilitre', 'millilitres']);
 const OZ_UNITS = new Set(['oz', 'ounce', 'ounces']);
 const PURE_GRAM_DESC_RE = /^\s*\d+(?:[.,]\d+)?\s*(?:g|gr|grams?)\s*$/i;
+const LEADING_GRAM_DESC_RE = /^\s*\d+(?:[.,]\d+)?\s*(?:g|gr|grams?)(?:\s|$|\()/i;
+const PURE_ML_DESC_RE = /^\s*\d+(?:[.,]\d+)?\s*(?:ml|milliliters?|millilitres?)\s*$/i;
+const LEADING_ML_DESC_RE = /^\s*\d+(?:[.,]\d+)?\s*(?:ml|milliliters?|millilitres?)(?:\s|$|\()/i;
 const PURE_OZ_DESC_RE = /^\s*(\d+(?:[.,]\d+)?)\s*(?:oz|ounces?)\s*$/i;
 
 function normalizeUnit(unit?: string | null): string {
   return (unit ?? '').trim().toLowerCase();
 }
 
-function roundUnits(value: number): number {
-  return Math.round(value * 1000) / 1000;
+export function roundUnits(value: number): number {
+  const rounded = Math.round(value * 1000) / 1000;
+  if (!Number.isFinite(rounded) || rounded < MIN_UNITS) {
+    throw new RangeError(
+      `UNIT_UNDERFLOW: Converted number_of_units (${value}) rounded below minimum ${MIN_UNITS}.`
+    );
+  }
+  return rounded;
+}
+
+/**
+ * Formats `number_of_units` for FatSecret without ever emitting scientific notation
+ * (e.g. `"1e-7"` is impossible).
+ */
+export function formatUnitsForFatSecret(units: number): string {
+  const rounded = roundUnits(units);
+  if (rounded > MAX_UNITS) {
+    throw new RangeError(
+      `number_of_units (${rounded}) exceeds maximum allowed value ${MAX_UNITS}.`
+    );
+  }
+  return rounded.toFixed(3).replace(/\.?0+$/, '');
 }
 
 /**
@@ -54,9 +82,97 @@ function roundUnits(value: number): number {
 export function isGramBasedServing(serving: ServingUnitMeta): boolean {
   const measurement = normalizeUnit(serving.measurement_description);
   if (measurement.length > 0) {
-    return GRAM_UNITS.has(measurement);
+    return GRAM_UNITS.has(measurement) || PURE_GRAM_DESC_RE.test(measurement);
   }
-  return PURE_GRAM_DESC_RE.test(serving.description ?? '');
+  const desc = serving.description ?? '';
+  if (PURE_GRAM_DESC_RE.test(desc)) {
+    return true;
+  }
+  const metricUnit = normalizeUnit(serving.metric_serving_unit);
+  return GRAM_UNITS.has(metricUnit) && LEADING_GRAM_DESC_RE.test(desc);
+}
+
+/**
+ * Determines whether a FatSecret serving is millilitre-based (e.g. `"100 ml"`, `"1 ml"`).
+ */
+export function isMlBasedServing(serving: ServingUnitMeta): boolean {
+  const measurement = normalizeUnit(serving.measurement_description);
+  if (measurement.length > 0) {
+    return ML_UNITS.has(measurement) || PURE_ML_DESC_RE.test(measurement);
+  }
+  const desc = serving.description ?? '';
+  if (PURE_ML_DESC_RE.test(desc)) {
+    return true;
+  }
+  const metricUnit = normalizeUnit(serving.metric_serving_unit);
+  return ML_UNITS.has(metricUnit) && LEADING_ML_DESC_RE.test(desc);
+}
+
+/**
+ * Returns the gram weight represented by 1 `number_of_units` of this serving,
+ * or `null` if the serving cannot be converted from grams.
+ */
+export function getGramsPerUnit(serving: ServingUnitMeta): number | null {
+  if (isGramBasedServing(serving)) {
+    return 1;
+  }
+
+  const metricUnit = normalizeUnit(serving.metric_serving_unit);
+  const metricAmount = serving.metric_serving_amount;
+  const hasExplicitBase =
+    typeof serving.number_of_units === 'number' &&
+    Number.isFinite(serving.number_of_units) &&
+    serving.number_of_units > 0;
+  const ozDescForBase = PURE_OZ_DESC_RE.exec(serving.description ?? '');
+  const inferredBase =
+    !hasExplicitBase && ozDescForBase
+      ? Number(ozDescForBase[1].replace(',', '.'))
+      : 1;
+  const baseUnits = hasExplicitBase
+    ? serving.number_of_units!
+    : Number.isFinite(inferredBase) && inferredBase > 0
+      ? inferredBase
+      : 1;
+
+  if (
+    GRAM_UNITS.has(metricUnit) &&
+    typeof metricAmount === 'number' &&
+    Number.isFinite(metricAmount) &&
+    metricAmount > 0
+  ) {
+    return metricAmount / baseUnits;
+  }
+
+  if (
+    OZ_UNITS.has(metricUnit) &&
+    typeof metricAmount === 'number' &&
+    Number.isFinite(metricAmount) &&
+    metricAmount > 0
+  ) {
+    return (metricAmount * GRAMS_PER_OZ) / baseUnits;
+  }
+
+  const measurement = normalizeUnit(serving.measurement_description);
+  if (OZ_UNITS.has(measurement)) {
+    return GRAMS_PER_OZ;
+  }
+
+  const ozDescMatch = PURE_OZ_DESC_RE.exec(serving.description ?? '');
+  if (ozDescMatch) {
+    const descOz = Number(ozDescMatch[1].replace(',', '.'));
+    if (Number.isFinite(descOz) && descOz > 0) {
+      // When FatSecret omits `number_of_units` on a pure `"3 oz"` description,
+      // the unit itself is 1 oz (just like `"100 g"` has 1 g unit).
+      const ozBase = hasExplicitBase ? baseUnits : descOz;
+      return (descOz * GRAMS_PER_OZ) / ozBase;
+    }
+  }
+
+  return null;
+}
+
+export function supportsGrams(serving: ServingUnitMeta): boolean {
+  return getGramsPerUnit(serving) !== null;
 }
 
 /**
@@ -73,6 +189,29 @@ export function gramsToNumberOfUnits(grams: number, serving: ServingUnitMeta): n
     return roundUnits(grams);
   }
 
+  const gramsPerUnit = getGramsPerUnit(serving);
+  if (gramsPerUnit !== null && gramsPerUnit > 0) {
+    return roundUnits(grams / gramsPerUnit);
+  }
+
+  throw new Error(
+    `Cannot convert ${grams}g to units for serving "${serving.description}" without metric gram or oz metadata.`
+  );
+}
+
+/**
+ * Converts a target volume in millilitres to the `number_of_units` expected by
+ * FatSecret's `food_entry.create` endpoint for ml-based or ml-metric servings.
+ */
+export function mlToNumberOfUnits(ml: number, serving: ServingUnitMeta): number {
+  if (!Number.isFinite(ml) || ml <= 0) {
+    throw new RangeError(`ml must be a positive finite number, received ${String(ml)}.`);
+  }
+
+  if (isMlBasedServing(serving)) {
+    return roundUnits(ml);
+  }
+
   const metricUnit = normalizeUnit(serving.metric_serving_unit);
   const metricAmount = serving.metric_serving_amount;
   const baseUnits =
@@ -82,44 +221,17 @@ export function gramsToNumberOfUnits(grams: number, serving: ServingUnitMeta): n
       ? serving.number_of_units
       : 1;
 
-  // Count-based serving with explicit gram weight.
   if (
-    GRAM_UNITS.has(metricUnit) &&
+    ML_UNITS.has(metricUnit) &&
     typeof metricAmount === 'number' &&
     Number.isFinite(metricAmount) &&
     metricAmount > 0
   ) {
-    const gramsPerUnit = metricAmount / baseUnits;
-    return roundUnits(grams / gramsPerUnit);
-  }
-
-  // Count-based serving whose metric weight is reported in ounces.
-  if (
-    OZ_UNITS.has(metricUnit) &&
-    typeof metricAmount === 'number' &&
-    Number.isFinite(metricAmount) &&
-    metricAmount > 0
-  ) {
-    const gramsPerUnit = (metricAmount * GRAMS_PER_OZ) / baseUnits;
-    return roundUnits(grams / gramsPerUnit);
-  }
-
-  // Ounce serving without explicit metric_serving_amount.
-  const measurement = normalizeUnit(serving.measurement_description);
-  if (OZ_UNITS.has(measurement)) {
-    return roundUnits(grams / GRAMS_PER_OZ);
-  }
-
-  const ozDescMatch = PURE_OZ_DESC_RE.exec(serving.description ?? '');
-  if (ozDescMatch) {
-    const descOz = Number(ozDescMatch[1].replace(',', '.'));
-    if (Number.isFinite(descOz) && descOz > 0) {
-      const gramsPerUnit = (descOz * GRAMS_PER_OZ) / baseUnits;
-      return roundUnits(grams / gramsPerUnit);
-    }
+    const mlPerUnit = metricAmount / baseUnits;
+    return roundUnits(ml / mlPerUnit);
   }
 
   throw new Error(
-    `Cannot convert ${grams}g to units for serving "${serving.description}" without metric gram or oz metadata.`
+    `Cannot convert ${ml}ml to units for serving "${serving.description}" without metric ml metadata.`
   );
 }

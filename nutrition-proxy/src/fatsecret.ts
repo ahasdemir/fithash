@@ -1,7 +1,9 @@
 import {
+  SilentEmptyDiaryError,
   mapDiaryResponse,
   mapFoodDetailResponse,
   mapFoodEntryCreateResponse,
+  mapFoodEntryDeleteResponse,
   mapSearchResponse,
 } from './mappers.js';
 import { percentEncode, signOAuth1Request } from './oauth1.js';
@@ -13,21 +15,44 @@ import type {
   FoodDetailResponse,
   RawFatSecretDiaryResponse,
   RawFatSecretFoodEntryCreateResponse,
+  RawFatSecretFoodEntryDeleteResponse,
   RawFatSecretFoodResponse,
   RawFatSecretSearchResponse,
   SearchResponse,
 } from './types.js';
+import { formatUnitsForFatSecret } from './units.js';
+
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 10_000;
+const MAX_UPSTREAM_RESPONSE_BYTES = 1024 * 1024; // 1 MB
+
+const AUTH_ERROR_CODES = new Set([2, 5, 7, 8, 9, 13, 14, 21]);
+const VALIDATION_ERROR_CODES = new Set([101, 102, 107, 108]);
 
 export class FatSecretUpstreamError extends Error {
   public readonly statusCode: number;
+  public readonly errorCode: string;
   public readonly upstreamCode?: number;
 
-  constructor(message: string, statusCode = 502, upstreamCode?: number) {
+  constructor(
+    message: string,
+    statusCode = 502,
+    upstreamCode?: number,
+    errorCode = 'UPSTREAM_ERROR'
+  ) {
     super(message);
     this.name = 'FatSecretUpstreamError';
     this.statusCode = statusCode;
+    this.errorCode = errorCode;
     this.upstreamCode = upstreamCode;
   }
+}
+
+export interface EditFoodEntryInput {
+  entryId: string;
+  foodEntryName: string;
+  servingId: string;
+  numberOfUnits: number;
+  meal: FatSecretMeal;
 }
 
 export interface CreateFoodEntryInput {
@@ -44,6 +69,8 @@ export interface FatSecretClient {
   searchFoods(query: string, limit: number): Promise<SearchResponse>;
   getFood(foodId: string): Promise<FoodDetailResponse>;
   createFoodEntry(input: CreateFoodEntryInput): Promise<string>;
+  deleteFoodEntry(entryId: string): Promise<void>;
+  editFoodEntry?(input: EditFoodEntryInput): Promise<void>;
 }
 
 export interface FatSecretClientOptions {
@@ -83,9 +110,36 @@ function encodeFormParams(params: Record<string, string>): string {
     .join('&');
 }
 
+function classifyFatSecretError(
+  upstreamCode?: number,
+  httpStatus?: number
+): { statusCode: number; errorCode: string } {
+  if (
+    (upstreamCode !== undefined && AUTH_ERROR_CODES.has(upstreamCode)) ||
+    httpStatus === 401 ||
+    httpStatus === 403
+  ) {
+    return { statusCode: 401, errorCode: 'UPSTREAM_AUTH_ERROR' };
+  }
+  if (upstreamCode === 12 || httpStatus === 429) {
+    return { statusCode: 429, errorCode: 'RATE_LIMITED' };
+  }
+  if (upstreamCode === 106 || httpStatus === 404) {
+    return { statusCode: 404, errorCode: 'UPSTREAM_NOT_FOUND' };
+  }
+  if (
+    (upstreamCode !== undefined && VALIDATION_ERROR_CODES.has(upstreamCode)) ||
+    httpStatus === 400
+  ) {
+    return { statusCode: 400, errorCode: 'UPSTREAM_VALIDATION_ERROR' };
+  }
+  return { statusCode: 502, errorCode: 'UPSTREAM_ERROR' };
+}
+
 function parseUpstreamError(
   payload: unknown,
-  credentials: FatSecretCredentials
+  credentials: FatSecretCredentials,
+  httpStatus?: number
 ): FatSecretUpstreamError | null {
   if (!payload || typeof payload !== 'object' || !('error' in payload)) {
     return null;
@@ -109,14 +163,29 @@ function parseUpstreamError(
       ? `FatSecret error (${upstreamCode}): ${safeMessage}`
       : `FatSecret error: ${safeMessage}`;
 
-  // Map all FatSecret OAuth, scope, IP-allowlist, and upstream API errors to 502.
-  return new FatSecretUpstreamError(formatted, 502, upstreamCode);
+  const { statusCode, errorCode } = classifyFatSecretError(upstreamCode, httpStatus);
+  return new FatSecretUpstreamError(formatted, statusCode, upstreamCode, errorCode);
+}
+
+async function readResponseTextBounded(response: Response): Promise<string> {
+  const contentLength = response.headers?.get('content-length');
+  if (contentLength) {
+    const parsedLen = Number(contentLength);
+    if (Number.isFinite(parsedLen) && parsedLen > MAX_UPSTREAM_RESPONSE_BYTES) {
+      throw new FatSecretUpstreamError('FatSecret response exceeded maximum allowed size.', 502);
+    }
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, 'utf8') > MAX_UPSTREAM_RESPONSE_BYTES) {
+    throw new FatSecretUpstreamError('FatSecret response exceeded maximum allowed size.', 502);
+  }
+  return text;
 }
 
 export function createFatSecretClient(options: FatSecretClientOptions): FatSecretClient {
   const apiUrl = options.apiUrl;
   const credentials = options.credentials;
-  const timeoutMs = options.timeoutMs ?? 15_000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
   async function callFatSecret<T>(
@@ -159,6 +228,7 @@ export function createFatSecretClient(options: FatSecretClientOptions): FatSecre
       timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
 
     let response: Response;
+    let responseText: string;
     try {
       response = await fetchFn(requestUrl, {
         method: httpMethod,
@@ -166,48 +236,63 @@ export function createFatSecretClient(options: FatSecretClientOptions): FatSecre
         body: httpMethod === 'POST' ? encodedParams : undefined,
         signal: controller.signal,
       });
+      // Keep the timeout active while reading the body so stalled streams abort cleanly.
+      responseText = await readResponseTextBounded(response);
     } catch (err: unknown) {
+      if (err instanceof FatSecretUpstreamError) {
+        throw err;
+      }
       const isAbort =
         err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message));
       if (isAbort) {
-        throw new FatSecretUpstreamError('FatSecret API request timed out.', 504);
+        throw new FatSecretUpstreamError(
+          'FatSecret API request timed out.',
+          504,
+          undefined,
+          'UPSTREAM_TIMEOUT'
+        );
       }
       const rawMsg = err instanceof Error ? err.message : 'Network error calling FatSecret API';
       throw new FatSecretUpstreamError(
         `FatSecret network error: ${redactSecrets(rawMsg, credentials)}`,
-        502
+        502,
+        undefined,
+        'UPSTREAM_ERROR'
       );
     } finally {
       if (timer) clearTimeout(timer);
     }
 
-    const responseText = await response.text();
     let parsed: unknown = null;
     if (responseText.trim().length > 0) {
       try {
         parsed = JSON.parse(responseText);
       } catch {
         if (!response.ok) {
+          const { statusCode, errorCode } = classifyFatSecretError(undefined, response.status);
           throw new FatSecretUpstreamError(
             `FatSecret returned HTTP ${response.status}: ${redactSecrets(responseText.slice(0, 200), credentials)}`,
-            502
+            statusCode,
+            undefined,
+            errorCode
           );
         }
         throw new FatSecretUpstreamError('FatSecret returned invalid JSON.', 502);
       }
     }
 
-    // FatSecret reports OAuth/scope/parameter errors in `{ error: { code, message } }`,
-    // frequently with HTTP 200 OK or HTTP 401/403. Always map them to 502.
-    const apiError = parseUpstreamError(parsed, credentials);
+    const apiError = parseUpstreamError(parsed, credentials, response.status);
     if (apiError) {
       throw apiError;
     }
 
     if (!response.ok) {
+      const { statusCode, errorCode } = classifyFatSecretError(undefined, response.status);
       throw new FatSecretUpstreamError(
         `FatSecret returned HTTP ${response.status} ${response.statusText}`.trim(),
-        502
+        statusCode,
+        undefined,
+        errorCode
       );
     }
 
@@ -223,7 +308,19 @@ export function createFatSecretClient(options: FatSecretClientOptions): FatSecre
       const raw = await callFatSecret<RawFatSecretDiaryResponse>('GET', 'food_entries.get.v2', {
         date: String(epochDay),
       });
-      return mapDiaryResponse(raw, date, epochDay);
+      try {
+        return mapDiaryResponse(raw, date, epochDay);
+      } catch (err: unknown) {
+        if (err instanceof SilentEmptyDiaryError) {
+          throw new FatSecretUpstreamError(
+            err.message,
+            429,
+            undefined,
+            'SILENT_EMPTY_THROTTLE'
+          );
+        }
+        throw err;
+      }
     },
 
     async searchFoods(query: string, limit: number): Promise<SearchResponse> {
@@ -247,6 +344,7 @@ export function createFatSecretClient(options: FatSecretClientOptions): FatSecre
     },
 
     async createFoodEntry(input: CreateFoodEntryInput): Promise<string> {
+      const formattedUnits = formatUnitsForFatSecret(input.numberOfUnits);
       const raw = await callFatSecret<RawFatSecretFoodEntryCreateResponse>(
         'POST',
         'food_entry.create',
@@ -254,7 +352,7 @@ export function createFatSecretClient(options: FatSecretClientOptions): FatSecre
           food_id: input.foodId,
           food_entry_name: input.foodEntryName,
           serving_id: input.servingId,
-          number_of_units: String(input.numberOfUnits),
+          number_of_units: formattedUnits,
           meal: input.meal,
           date: String(input.epochDay),
         }
@@ -264,6 +362,45 @@ export function createFatSecretClient(options: FatSecretClientOptions): FatSecre
       } catch (err: unknown) {
         const msg =
           err instanceof Error ? err.message : 'Invalid food_entry.create response from FatSecret';
+        throw new FatSecretUpstreamError(redactSecrets(msg, credentials), 502);
+      }
+    },
+
+    async deleteFoodEntry(entryId: string): Promise<void> {
+      const raw = await callFatSecret<RawFatSecretFoodEntryDeleteResponse>(
+        'POST',
+        'food_entry.delete',
+        {
+          food_entry_id: entryId,
+        }
+      );
+      try {
+        mapFoodEntryDeleteResponse(raw);
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error ? err.message : 'Invalid food_entry.delete response from FatSecret';
+        throw new FatSecretUpstreamError(redactSecrets(msg, credentials), 502);
+      }
+    },
+
+    async editFoodEntry(input: EditFoodEntryInput): Promise<void> {
+      const formattedUnits = formatUnitsForFatSecret(input.numberOfUnits);
+      const raw = await callFatSecret<RawFatSecretFoodEntryDeleteResponse>(
+        'POST',
+        'food_entry.edit',
+        {
+          food_entry_id: input.entryId,
+          food_entry_name: input.foodEntryName,
+          serving_id: input.servingId,
+          number_of_units: formattedUnits,
+          meal: input.meal,
+        }
+      );
+      try {
+        mapFoodEntryDeleteResponse(raw);
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error ? err.message : 'Invalid food_entry.edit response from FatSecret';
         throw new FatSecretUpstreamError(redactSecrets(msg, credentials), 502);
       }
     },

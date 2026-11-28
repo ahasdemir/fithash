@@ -3,7 +3,9 @@ import {
   dateToEpochDay,
   epochDayToDate,
   formatLocalDate,
+  getDefaultMealForLocalTime,
   getTodayDateString,
+  getYesterdayDateString,
 } from '../src/services/fatsecret/date';
 
 describe('FatSecret local-day date conversion (Europe/Istanbul)', () => {
@@ -80,6 +82,20 @@ describe('FatSecret local-day date conversion (Europe/Istanbul)', () => {
     // 2026-11-27T21:30:00Z is 2026-11-28 00:30 in Istanbul
     const instant = new Date('2026-11-27T21:30:00.000Z');
     expect(getTodayDateString(instant)).toBe('2026-11-28');
+  });
+
+  it('computes yesterday date and default meal (before 15:00 Istanbul -> Lunch, >= 15:00 -> Dinner)', () => {
+    expect(getYesterdayDateString('2026-03-01')).toBe('2026-02-28');
+    expect(getYesterdayDateString('2024-03-01')).toBe('2024-02-29');
+
+    // 11:59 UTC = 14:59 Europe/Istanbul -> Lunch
+    expect(getDefaultMealForLocalTime(new Date('2026-11-28T11:59:00.000Z'))).toBe('Lunch');
+    // 06:00 UTC = 09:00 Europe/Istanbul -> Lunch
+    expect(getDefaultMealForLocalTime(new Date('2026-11-28T06:00:00.000Z'))).toBe('Lunch');
+    // 12:00 UTC = 15:00 Europe/Istanbul -> Dinner
+    expect(getDefaultMealForLocalTime(new Date('2026-11-28T12:00:00.000Z'))).toBe('Dinner');
+    // 17:30 UTC = 20:30 Europe/Istanbul -> Dinner
+    expect(getDefaultMealForLocalTime(new Date('2026-11-28T17:30:00.000Z'))).toBe('Dinner');
   });
 
   it('rejects malformed or non-existent calendar dates and non-integer epoch days', () => {

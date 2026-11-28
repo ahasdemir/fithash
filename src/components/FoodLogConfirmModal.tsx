@@ -1,0 +1,1267 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ThemeColors, useTheme } from '../theme';
+import {
+  COMPOSER_MEAL_ORDER,
+  CUSTOM_FOOD_UI_COPY,
+  ConfirmItem,
+  ConfirmSheetPhase,
+  DiaryDay,
+  FatSecretClient,
+  MealType,
+  QueuedResolvedPayload,
+  ResolvedFoodCandidate,
+  TurkishErrorCopy,
+  bindCustomFoodToCandidate,
+  buildQueuedPayloadsFromConfirmItems,
+  buildRemainingFailedComposerText,
+  computeConfirmRunningTotals,
+  customFoodToSearchResult,
+  detectDuplicateConfirmItems,
+  executeConfirmWrite,
+  getConfirmItemCounts,
+  getConfirmPrimaryCta,
+  getNutritionStoreForClient,
+  hydrateSearchResultCandidate,
+  mapFatSecretErrorToTurkish,
+  removeConfirmItem,
+  replaceConfirmItemCandidate,
+  selectConfirmItemCandidate,
+  toggleConfirmItemDuplicateSkip,
+  undoCommittedConfirmItems,
+  updateConfirmItemAmount,
+} from '../services/fatsecret';
+import { SHORT_MEAL_LABELS } from './FoodLogComposer';
+import { FoodLogItemRow } from './FoodLogItemRow';
+import { FoodSearchFallbackModal } from './FoodSearchFallbackModal';
+
+const FULL_MEAL_LABELS: Record<MealType, string> = {
+  Breakfast: 'Kahvaltı',
+  Lunch: 'Öğle Yemeği',
+  Dinner: 'Akşam Yemeği',
+  Other: 'Ara Öğün',
+};
+
+function formatTurkishFractionCount(total: number, part: number): string {
+  const lastDigit = Math.abs(part) % 10;
+  let suffix = "'i";
+  if (lastDigit === 2 || lastDigit === 7) suffix = "'si";
+  else if (lastDigit === 6) suffix = "'sı";
+  else if (lastDigit === 9 || lastDigit === 0) suffix = "'u";
+  else if (lastDigit === 3 || lastDigit === 4) suffix = "'ü";
+  return `${total} öğeden ${part}${suffix} kaydedildi`;
+}
+
+function formatMacro(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+}
+
+function toDisplayTitleCase(value: string): string {
+  return value
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(word => word.charAt(0).toLocaleUpperCase('tr-TR') + word.slice(1))
+    .join(' ');
+}
+
+export interface FoodLogConfirmModalProps {
+  visible: boolean;
+  sessionKey: string;
+  date: string;
+  isToday: boolean;
+  meal: MealType;
+  onChangeMeal: (meal: MealType) => void;
+  rawText: string;
+  initialPhase: ConfirmSheetPhase;
+  initialItems: ConfirmItem[];
+  initialError: TurkishErrorCopy | null;
+  client: FatSecretClient;
+  onRetryResolve: () => void;
+  onDiaryUpdated: (diary: DiaryDay) => void;
+  onComplete: (summary: {
+    writtenCount: number;
+    skippedCount: number;
+    writtenEntryIds: string[];
+    diary: DiaryDay | null;
+  }) => void;
+  /** Called on cancel or partial-failure close. Passes remaining failed text if partial writes occurred. */
+  onDismiss: (remainingFailedText: string | null) => void;
+  onQueueResolved: (payloads: QueuedResolvedPayload[], meal: MealType) => Promise<void>;
+  onSaveRawDraft: (rawText: string, meal: MealType) => Promise<void>;
+}
+
+export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
+  visible,
+  sessionKey,
+  date,
+  isToday,
+  meal,
+  onChangeMeal,
+  rawText,
+  initialPhase,
+  initialItems,
+  initialError,
+  client,
+  onRetryResolve,
+  onDiaryUpdated,
+  onComplete,
+  onDismiss,
+  onQueueResolved,
+  onSaveRawDraft,
+}) => {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const cachedClient = useMemo(
+    () => getNutritionStoreForClient(client).asCachedClient(),
+    [client]
+  );
+
+  const [phase, setPhase] = useState<ConfirmSheetPhase>(initialPhase);
+  const [items, setItems] = useState<ConfirmItem[]>(initialItems);
+  const [errorCopy, setErrorCopy] = useState<TurkishErrorCopy | null>(initialError);
+  const [customSavedNotice, setCustomSavedNotice] = useState<string | null>(null);
+  const [showMealPicker, setShowMealPicker] = useState(false);
+  const [manualSearchItemId, setManualSearchItemId] = useState<string | null>(null);
+  const [isUndoing, setIsUndoing] = useState(false);
+  const [isRefreshingAfterWrite, setIsRefreshingAfterWrite] = useState(false);
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
+
+  const preCheckedDiaryRef = useRef<DiaryDay | null>(null);
+  const isBusyRef = useRef(false);
+
+  // Sync incoming session / resolve state transitions from parent
+  useEffect(() => {
+    setPhase(initialPhase);
+    setItems(initialItems);
+    setErrorCopy(initialError);
+    setCustomSavedNotice(null);
+    setShowMealPicker(false);
+    setManualSearchItemId(null);
+    preCheckedDiaryRef.current = null;
+    isBusyRef.current = false;
+  }, [sessionKey, initialPhase, initialItems, initialError]);
+
+  // Android fallback keyboard inset listener inside Modal window
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !visible) {
+      setAndroidKeyboardHeight(0);
+      return;
+    }
+    const showSub = Keyboard.addListener('keyboardDidShow', evt => {
+      setAndroidKeyboardHeight(evt.endCoordinates?.height ?? 0);
+    });
+    const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      setAndroidKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
+
+  const counts = useMemo(() => getConfirmItemCounts(items), [items]);
+  const totals = useMemo(() => computeConfirmRunningTotals(items), [items]);
+  const primaryCta = useMemo(
+    () =>
+      getConfirmPrimaryCta(phase, items, {
+        isConfigError: errorCopy?.isConfigError ?? false,
+      }),
+    [phase, items, errorCopy]
+  );
+
+  const isLocked =
+    phase === 'PARSING_AND_RESOLVING' ||
+    phase === 'CHECKING_DUPLICATES' ||
+    phase === 'WRITING' ||
+    isUndoing ||
+    isRefreshingAfterWrite;
+
+  const canChangeMeal =
+    !isLocked &&
+    counts.writtenCount === 0 &&
+    phase !== 'PARTIAL_FAILURE' &&
+    phase !== 'REFRESH_FAILED';
+
+  const visibleItems = useMemo(
+    () => items.filter(item => item.status !== 'removed'),
+    [items]
+  );
+
+  const manualSearchItem = useMemo(
+    () => items.find(i => i.id === manualSearchItemId) ?? null,
+    [items, manualSearchItemId]
+  );
+
+  const handleRequestClose = useCallback(() => {
+    if (isLocked) return;
+    if (phase === 'PARTIAL_FAILURE' || counts.writtenCount > 0) {
+      const remaining = buildRemainingFailedComposerText(items);
+      onDismiss(remaining);
+    } else {
+      onDismiss(null);
+    }
+  }, [isLocked, phase, counts.writtenCount, items, onDismiss]);
+
+  const runBatchWrite = useCallback(
+    async (itemsToWrite: ConfirmItem[], preCheckedDiary?: DiaryDay) => {
+      if (isBusyRef.current) return;
+      isBusyRef.current = true;
+      setPhase('WRITING');
+      setErrorCopy(null);
+
+      try {
+        const result = await executeConfirmWrite({
+          sessionKey,
+          date,
+          meal,
+          items: itemsToWrite,
+          client,
+          preCheckedDiary,
+          onItemsUpdated: updated => setItems(updated),
+        });
+
+        setItems(result.items);
+
+        if (result.diary) {
+          onDiaryUpdated(result.diary);
+        }
+
+        if (result.failedCount === 0 && result.diaryRefreshError === null) {
+          const writtenEntryIds = result.items
+            .filter(i => i.status === 'written' && typeof i.writtenEntryId === 'string' && i.writtenEntryId.trim().length > 0)
+            .map(i => i.writtenEntryId!.trim());
+          onComplete({
+            writtenCount: result.writtenCount,
+            skippedCount: result.skippedCount,
+            writtenEntryIds,
+            diary: result.diary,
+          });
+          return;
+        }
+
+        if (result.failedCount === 0 && result.diaryRefreshError !== null) {
+          setErrorCopy(result.diaryRefreshError);
+          setPhase('REFRESH_FAILED');
+          return;
+        }
+
+        if (result.writtenCount > 0 && result.failedCount > 0) {
+          setErrorCopy(result.fatalError);
+          setPhase('PARTIAL_FAILURE');
+          return;
+        }
+
+        // 0 written, >= 1 failed (or pre-write GET /diary failed)
+        setErrorCopy(result.fatalError ?? mapFatSecretErrorToTurkish(new Error('network')));
+        setPhase('PROXY_ERROR');
+      } finally {
+        isBusyRef.current = false;
+      }
+    },
+    [sessionKey, date, meal, client, onDiaryUpdated, onComplete]
+  );
+
+  const handleCheckDuplicatesAndWrite = useCallback(async () => {
+    if (isBusyRef.current) return;
+    isBusyRef.current = true;
+    setPhase('CHECKING_DUPLICATES');
+    setErrorCopy(null);
+
+    let liveDiary: DiaryDay;
+    try {
+      liveDiary = await client.getDiary(date);
+    } catch (err) {
+      isBusyRef.current = false;
+      setErrorCopy(mapFatSecretErrorToTurkish(err));
+      setPhase('PROXY_ERROR');
+      return;
+    }
+
+    const { items: annotated, duplicateCount } = detectDuplicateConfirmItems(
+      items,
+      meal,
+      liveDiary
+    );
+    preCheckedDiaryRef.current = liveDiary;
+    setItems(annotated);
+    isBusyRef.current = false;
+
+    if (duplicateCount > 0) {
+      setPhase('DUPLICATE_WARNING');
+      return;
+    }
+
+    await runBatchWrite(annotated, liveDiary);
+  }, [client, date, items, meal, runBatchWrite]);
+
+  const handleRefreshAfterWrite = useCallback(async () => {
+    if (isRefreshingAfterWrite) return;
+    setIsRefreshingAfterWrite(true);
+    try {
+      const fresh = await client.getDiary(date);
+      await getNutritionStoreForClient(client).storeDiaryTruth(fresh);
+      onDiaryUpdated(fresh);
+      const writtenEntryIds = items
+        .filter(i => i.status === 'written' && typeof i.writtenEntryId === 'string' && i.writtenEntryId.trim().length > 0)
+        .map(i => i.writtenEntryId!.trim());
+      onComplete({
+        writtenCount: counts.writtenCount,
+        skippedCount: counts.skippedCount,
+        writtenEntryIds,
+        diary: fresh,
+      });
+    } catch (err) {
+      setErrorCopy(mapFatSecretErrorToTurkish(err));
+    } finally {
+      setIsRefreshingAfterWrite(false);
+    }
+  }, [
+    isRefreshingAfterWrite,
+    client,
+    date,
+    onDiaryUpdated,
+    onComplete,
+    items,
+    counts.writtenCount,
+    counts.skippedCount,
+  ]);
+
+  const handleUndoCommitted = useCallback(async () => {
+    if (isUndoing) return;
+    setIsUndoing(true);
+    try {
+      const result = await undoCommittedConfirmItems(items, date, client);
+      if (result.diary) {
+        onDiaryUpdated(result.diary);
+      }
+      if (result.failedDeleteCount === 0) {
+        onDismiss(null);
+      } else {
+        setErrorCopy({
+          title: 'Bazı kayıtlar geri alınamadı',
+          body: `${result.deletedCount} kayıt silindi, ${result.failedDeleteCount} kayıt silinemedi. Günlüğü yenileyip kontrol et.`,
+          rowBadge: 'Geri alma hatası',
+          isAuthError: false,
+          isConfigError: false,
+          isRateLimited: false,
+          isNetworkOrTimeout: true,
+        });
+      }
+    } finally {
+      setIsUndoing(false);
+    }
+  }, [isUndoing, items, date, client, onDiaryUpdated, onDismiss]);
+
+  const handlePrimaryPress = useCallback(() => {
+    Keyboard.dismiss();
+
+    if (phase === 'REVIEWING') {
+      handleCheckDuplicatesAndWrite();
+      return;
+    }
+
+    if (phase === 'DUPLICATE_WARNING') {
+      runBatchWrite(items, preCheckedDiaryRef.current ?? undefined);
+      return;
+    }
+
+    if (phase === 'PARTIAL_FAILURE') {
+      // Pass undefined preCheckedDiary so retry always fetches fresh GET /diary & reconciles ambiguous writes.
+      runBatchWrite(items, undefined);
+      return;
+    }
+
+    if (phase === 'REFRESH_FAILED') {
+      handleRefreshAfterWrite();
+      return;
+    }
+
+    if (phase === 'PROXY_ERROR') {
+      if (visibleItems.length === 0) {
+        onRetryResolve();
+      } else if (counts.failedCount > 0 || counts.writtenCount > 0) {
+        runBatchWrite(items, undefined);
+      } else {
+        handleCheckDuplicatesAndWrite();
+      }
+    }
+  }, [
+    phase,
+    items,
+    visibleItems.length,
+    counts.failedCount,
+    counts.writtenCount,
+    handleCheckDuplicatesAndWrite,
+    runBatchWrite,
+    handleRefreshAfterWrite,
+    onRetryResolve,
+  ]);
+
+  const handleQueuePress = useCallback(async () => {
+    const payloads = buildQueuedPayloadsFromConfirmItems(items, date, meal);
+    if (payloads.length > 0) {
+      await onQueueResolved(payloads, meal);
+    } else if (rawText.trim().length > 0) {
+      await onSaveRawDraft(rawText.trim(), meal);
+    }
+  }, [items, date, meal, rawText, onQueueResolved, onSaveRawDraft]);
+
+  const handleChangeAmount = useCallback((itemId: string, value: number) => {
+    setItems(prev => updateConfirmItemAmount(prev, itemId, value));
+  }, []);
+
+  const handleSelectCandidate = useCallback((itemId: string, candIdx: number) => {
+    setItems(prev => selectConfirmItemCandidate(prev, itemId, candIdx));
+  }, []);
+
+  const handleRemoveItem = useCallback(
+    (itemId: string) => {
+      setItems(prev => {
+        const next = removeConfirmItem(prev, itemId);
+        const remainingVisible = next.filter(i => i.status !== 'removed').length;
+        if (remainingVisible === 0 && counts.writtenCount === 0) {
+          setTimeout(() => onDismiss(null), 0);
+        }
+        return next;
+      });
+    },
+    [counts.writtenCount, onDismiss]
+  );
+
+  const handleToggleSkipDuplicate = useCallback((itemId: string) => {
+    setItems(prev => toggleConfirmItemDuplicateSkip(prev, itemId));
+  }, []);
+
+  const handleManualCandidatePicked = useCallback(
+    (candidate: ResolvedFoodCandidate) => {
+      if (!manualSearchItemId) return;
+      setItems(prev => replaceConfirmItemCandidate(prev, manualSearchItemId, candidate));
+      setManualSearchItemId(null);
+    },
+    [manualSearchItemId]
+  );
+
+  const handleSaveCustomBrand = useCallback(
+    async (itemId: string, candidate: ResolvedFoodCandidate) => {
+      const targetItem = items.find(i => i.id === itemId);
+      if (!targetItem) return;
+
+      const rawDisplay = targetItem.clause.foodName || targetItem.clause.raw || candidate.name;
+      const rawBrand =
+        targetItem.clause.matchedBrand ||
+        rawDisplay.split(/\s+/).filter(Boolean)[0] ||
+        'Özel';
+
+      const displayName = toDisplayTitleCase(rawDisplay);
+      const brandName = toDisplayTitleCase(rawBrand);
+
+      const saved = await bindCustomFoodToCandidate({
+        displayName,
+        brandName,
+        aliases: [targetItem.clause.foodName, targetItem.clause.raw].filter(
+          (a): a is string => Boolean(a && a.trim())
+        ),
+        candidate,
+      });
+
+      const hydratedCustom = await hydrateSearchResultCandidate(
+        customFoodToSearchResult(saved),
+        cachedClient,
+        targetItem.clause.isLiquid
+      );
+      if (hydratedCustom) {
+        setItems(prev => replaceConfirmItemCandidate(prev, itemId, hydratedCustom));
+        setCustomSavedNotice(CUSTOM_FOOD_UI_COPY.savedNotice);
+      }
+    },
+    [items, cachedClient]
+  );
+
+  // Duplicate warning banner copy (exact Turkish copy from UI spec §4.2)
+  const duplicateBannerBody = useMemo(() => {
+    if (phase !== 'DUPLICATE_WARNING') return null;
+    const dupItems = visibleItems.filter(i => Boolean(i.duplicateMatch));
+    const mealName = FULL_MEAL_LABELS[meal];
+    if (dupItems.length === visibleItems.length && dupItems.length > 0) {
+      return `Bu öğeler ${mealName} öğününde zaten kayıtlı görünüyor. Çift kayıt eklemek istiyor musun?`;
+    }
+    const first = dupItems[0];
+    if (first) {
+      const cand = first.candidates[first.selectedCandidateIndex];
+      const name = cand?.name ?? first.clause.foodName;
+      const amt = first.inputMode === 'count' ? `${first.count}` : `${Math.round(first.grams)} g`;
+      return `${mealName} öğününde "${name} (${amt})" zaten kayıtlı. İşaretli ${
+        dupItems.length === 1 ? 'öğe atlanacak' : 'öğeler atlanacak'
+      }; istersen yine de ekleyebilirsin.`;
+    }
+    return `${mealName} öğününde benzer kayıt zaten var.`;
+  }, [phase, visibleItems, meal]);
+
+  const footerHint = useMemo(() => {
+    if (phase === 'WRITING') {
+      return "FatSecret'a sırayla kaydediliyor…";
+    }
+    if (phase === 'CHECKING_DUPLICATES') {
+      return 'Günlükteki mevcut kayıtlar kontrol ediliyor…';
+    }
+    if (phase === 'REVIEWING' && counts.needsReviewCount > 0) {
+      return 'Vurgulanan öğeleri kontrol et veya doğrudan kaydet.';
+    }
+    return null;
+  }, [phase, counts.needsReviewCount]);
+
+  const hasResolvedQueueableItems = useMemo(
+    () => buildQueuedPayloadsFromConfirmItems(items, date, meal).length > 0,
+    [items, date, meal]
+  );
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      onRequestClose={handleRequestClose}
+    >
+      <View style={styles.scrim}>
+        <TouchableOpacity
+          style={styles.scrimBackdrop}
+          activeOpacity={1}
+          onPress={handleRequestClose}
+          disabled={isLocked}
+        />
+
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={[
+            styles.sheetOuter,
+            Platform.OS === 'android' && androidKeyboardHeight > 0
+              ? { marginBottom: Math.min(androidKeyboardHeight * 0.15, 48) }
+              : null,
+          ]}
+        >
+          <View style={styles.sheet}>
+            {/* Drag Handle */}
+            <View style={styles.handleWrap}>
+              <View style={styles.handle} />
+            </View>
+
+            {/* Sticky Header: Meal/Date Chip + Live Running Macro Totals */}
+            <View style={styles.stickyHeader}>
+              <View style={styles.headerTopRow}>
+                <TouchableOpacity
+                  style={styles.mealChip}
+                  onPress={() => {
+                    if (canChangeMeal) setShowMealPicker(prev => !prev);
+                  }}
+                  disabled={!canChangeMeal}
+                  activeOpacity={0.75}
+                  hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Öğün seçimi: ${FULL_MEAL_LABELS[meal]}`}
+                >
+                  <Text style={styles.mealChipText}>
+                    {FULL_MEAL_LABELS[meal]} · {isToday ? 'Bugün' : date}
+                  </Text>
+                  {canChangeMeal ? (
+                    <Ionicons
+                      name={showMealPicker ? 'chevron-up' : 'chevron-down'}
+                      size={14}
+                      color={colors.textSecondary}
+                      accessible={false}
+                      importantForAccessibility="no"
+                    />
+                  ) : null}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handleRequestClose}
+                  disabled={isLocked}
+                  style={[styles.closeBtn, isLocked && { opacity: 0.35 }]}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Onay penceresini kapat"
+                >
+                  <Ionicons
+                    name="close"
+                    size={18}
+                    color={colors.textSecondary}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                </TouchableOpacity>
+              </View>
+
+              {/* Inline 4-pill meal override strip */}
+              {showMealPicker && canChangeMeal ? (
+                <View style={styles.inlineMealStrip} accessibilityRole="radiogroup">
+                  {COMPOSER_MEAL_ORDER.map(m => {
+                    const selected = m === meal;
+                    return (
+                      <TouchableOpacity
+                        key={m}
+                        style={[
+                          styles.inlineMealPill,
+                          selected && styles.inlineMealPillSelected,
+                        ]}
+                        onPress={() => {
+                          onChangeMeal(m);
+                          setShowMealPicker(false);
+                          if (phase === 'DUPLICATE_WARNING') {
+                            setPhase('REVIEWING');
+                          }
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected }}
+                      >
+                        <Text
+                          style={[
+                            styles.inlineMealPillText,
+                            selected && styles.inlineMealPillTextSelected,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {SHORT_MEAL_LABELS[m]}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              {/* Live Running Totals Strip */}
+              <View
+                style={styles.totalsRow}
+                accessibilityRole="summary"
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={`Toplam ${totals.calories} kalori, ${formatMacro(totals.protein)} gram protein, ${formatMacro(totals.carbs)} gram karbonhidrat, ${formatMacro(totals.fat)} gram yağ`}
+              >
+                <View style={styles.totalKcalGroup}>
+                  <Text style={styles.totalKcalValue}>{totals.calories}</Text>
+                  <Text style={styles.totalKcalUnit}>kcal</Text>
+                </View>
+
+                <View style={styles.macroPillsRow}>
+                  <View style={[styles.macroPill, { backgroundColor: colors.pastel.blueBg }]}>
+                    <Text style={[styles.macroPillText, { color: colors.pastel.blue }]}>
+                      P {formatMacro(totals.protein)}g
+                    </Text>
+                  </View>
+                  <View style={[styles.macroPill, { backgroundColor: colors.pastel.amberBg }]}>
+                    <Text style={[styles.macroPillText, { color: colors.pastel.amber }]}>
+                      K {formatMacro(totals.carbs)}g
+                    </Text>
+                  </View>
+                  <View style={[styles.macroPill, { backgroundColor: colors.pastel.roseBg }]}>
+                    <Text style={[styles.macroPillText, { color: colors.pastel.rose }]}>
+                      Y {formatMacro(totals.fat)}g
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            </View>
+
+            {/* Scrollable Body */}
+            <ScrollView
+              style={styles.bodyScroll}
+              contentContainerStyle={styles.bodyContent}
+              keyboardShouldPersistTaps="handled"
+            >
+              {/* Custom Brand Saved Notice */}
+              {customSavedNotice ? (
+                <View
+                  style={[
+                    styles.alertBanner,
+                    {
+                      backgroundColor: colors.pastel.greenBg,
+                      borderColor: colors.pastel.green,
+                    },
+                  ]}
+                  accessibilityLiveRegion="polite"
+                >
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={colors.pastel.green}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <View style={styles.alertBannerTextCol}>
+                    <Text style={[styles.alertBannerTitle, { color: colors.pastel.green }]}>
+                      {CUSTOM_FOOD_UI_COPY.badgeLabel}
+                    </Text>
+                    <Text style={styles.alertBannerBody}>{customSavedNotice}</Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Phase Banner: DUPLICATE_WARNING */}
+              {phase === 'DUPLICATE_WARNING' && duplicateBannerBody ? (
+                <View
+                  style={[
+                    styles.alertBanner,
+                    {
+                      backgroundColor: colors.pastel.amberBg,
+                      borderColor: colors.pastel.amber,
+                    },
+                  ]}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                >
+                  <Ionicons
+                    name="warning-outline"
+                    size={16}
+                    color={colors.pastel.amber}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <View style={styles.alertBannerTextCol}>
+                    <Text style={[styles.alertBannerTitle, { color: colors.pastel.amber }]}>
+                      Benzer kayıt bugün zaten var
+                    </Text>
+                    <Text style={styles.alertBannerBody}>{duplicateBannerBody}</Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Phase Banner: PARTIAL_FAILURE */}
+              {phase === 'PARTIAL_FAILURE' ? (
+                <View
+                  style={[
+                    styles.alertBanner,
+                    {
+                      backgroundColor: colors.pastel.roseBg,
+                      borderColor: colors.pastel.rose,
+                    },
+                  ]}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                >
+                  <Ionicons
+                    name="alert-circle-outline"
+                    size={16}
+                    color={colors.pastel.rose}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <View style={styles.alertBannerTextCol}>
+                    <Text style={[styles.alertBannerTitle, { color: colors.pastel.rose }]}>
+                      {formatTurkishFractionCount(
+                        counts.writtenCount + counts.failedCount,
+                        counts.writtenCount
+                      )}
+                    </Text>
+                    <Text style={styles.alertBannerBody}>
+                      {counts.failedCount} öğe FatSecret&apos;a yazılamadı. Kaydedilenler
+                      günlüğüne eklendi; yalnızca kalan{' '}
+                      {counts.failedCount === 1 ? 'öğe' : 'öğeler'} tekrar denenecek.
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Phase Banner: REFRESH_FAILED */}
+              {phase === 'REFRESH_FAILED' ? (
+                <View
+                  style={[
+                    styles.alertBanner,
+                    {
+                      backgroundColor: colors.pastel.amberBg,
+                      borderColor: colors.pastel.amber,
+                    },
+                  ]}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                >
+                  <Ionicons
+                    name="checkmark-done-outline"
+                    size={16}
+                    color={colors.pastel.amber}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <View style={styles.alertBannerTextCol}>
+                    <Text style={[styles.alertBannerTitle, { color: colors.pastel.amber }]}>
+                      Kaydedildi (günlük yenilenemedi)
+                    </Text>
+                    <Text style={styles.alertBannerBody}>
+                      Kayıtlar FatSecret&apos;a yazıldı ancak güncel günlük henüz okunamadı.
+                      Yenile düğmesine dokunarak son halini getirebilirsin.
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Phase Banner: PROXY_ERROR */}
+              {phase === 'PROXY_ERROR' && errorCopy ? (
+                <View
+                  style={[
+                    styles.alertBanner,
+                    {
+                      backgroundColor: colors.pastel.roseBg,
+                      borderColor: colors.pastel.rose,
+                    },
+                  ]}
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="assertive"
+                >
+                  <Ionicons
+                    name="cloud-offline-outline"
+                    size={16}
+                    color={colors.pastel.rose}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <View style={styles.alertBannerTextCol}>
+                    <Text style={[styles.alertBannerTitle, { color: colors.pastel.rose }]}>
+                      {errorCopy.title}
+                    </Text>
+                    <Text style={styles.alertBannerBody}>{errorCopy.body}</Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {/* Main Content: Loading vs Item List */}
+              {phase === 'PARSING_AND_RESOLVING' ? (
+                <View style={styles.loadingState}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={styles.loadingTitle}>Öğün çözümleniyor…</Text>
+                  <Text style={styles.loadingSub}>
+                    FatSecret besin adayları ve 100 g değerleri getiriliyor.
+                  </Text>
+                </View>
+              ) : visibleItems.length === 0 ? (
+                <View style={styles.loadingState}>
+                  <Text style={styles.loadingSub}>
+                    Gösterilecek öğe kalmadı. Metni düzenleyip tekrar deneyebilirsin.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.itemsList}>
+                  {visibleItems.map(item => (
+                    <FoodLogItemRow
+                      key={item.id}
+                      item={item}
+                      isDuplicatePhase={phase === 'DUPLICATE_WARNING'}
+                      onChangeAmount={handleChangeAmount}
+                      onSelectCandidate={handleSelectCandidate}
+                      onOpenManualSearch={setManualSearchItemId}
+                      onRemoveItem={handleRemoveItem}
+                      onToggleSkipDuplicate={handleToggleSkipDuplicate}
+                      onSaveCustomBrand={handleSaveCustomBrand}
+                    />
+                  ))}
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Sticky Footer: Single Primary CTA + Calm Secondary Ghost Actions */}
+            <View
+              style={[
+                styles.stickyFooter,
+                { paddingBottom: Math.max(insets.bottom, 16) },
+              ]}
+            >
+              {footerHint ? <Text style={styles.footerHint}>{footerHint}</Text> : null}
+
+              {!primaryCta.hidden ? (
+                <TouchableOpacity
+                  style={[
+                    styles.primaryBtn,
+                    (primaryCta.disabled || isRefreshingAfterWrite || isUndoing) &&
+                      styles.primaryBtnDisabled,
+                  ]}
+                  onPress={handlePrimaryPress}
+                  disabled={primaryCta.disabled || isRefreshingAfterWrite || isUndoing}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel={primaryCta.label}
+                >
+                  {phase === 'WRITING' ||
+                  phase === 'CHECKING_DUPLICATES' ||
+                  isRefreshingAfterWrite ? (
+                    <ActivityIndicator size="small" color={colors.primaryText} />
+                  ) : null}
+                  <Text style={styles.primaryBtnText}>{primaryCta.label}</Text>
+                </TouchableOpacity>
+              ) : null}
+
+              {/* Secondary Ghost Actions */}
+              <View style={styles.secondaryRow}>
+                {phase === 'PARTIAL_FAILURE' ? (
+                  <>
+                    <TouchableOpacity
+                      style={styles.ghostBtn}
+                      onPress={handleRequestClose}
+                      disabled={isLocked}
+                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.ghostBtnText}>Şimdilik kapat</Text>
+                    </TouchableOpacity>
+
+                    {counts.writtenCount > 0 ? (
+                      <TouchableOpacity
+                        style={styles.ghostBtn}
+                        onPress={handleUndoCommitted}
+                        disabled={isLocked}
+                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                        accessibilityRole="button"
+                      >
+                        <Text style={[styles.ghostBtnText, { color: colors.pastel.rose }]}>
+                          {isUndoing ? 'Geri alınıyor…' : 'Kaydedilenleri geri al'}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    {hasResolvedQueueableItems ? (
+                      <TouchableOpacity
+                        style={styles.ghostBtn}
+                        onPress={handleQueuePress}
+                        disabled={isLocked}
+                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.ghostBtnText}>Sıraya al</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                ) : phase === 'PROXY_ERROR' ? (
+                  <>
+                    <TouchableOpacity
+                      style={styles.ghostBtn}
+                      onPress={handleRequestClose}
+                      disabled={isLocked}
+                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.ghostBtnText}>Vazgeç</Text>
+                    </TouchableOpacity>
+
+                    {errorCopy?.isNetworkOrTimeout ? (
+                      hasResolvedQueueableItems ? (
+                        <TouchableOpacity
+                          style={styles.ghostBtn}
+                          onPress={handleQueuePress}
+                          disabled={isLocked}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.ghostBtnText}>Sıraya al</Text>
+                        </TouchableOpacity>
+                      ) : rawText.trim().length > 0 ? (
+                        <TouchableOpacity
+                          style={styles.ghostBtn}
+                          onPress={handleQueuePress}
+                          disabled={isLocked}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.ghostBtnText}>Taslak olarak sakla</Text>
+                        </TouchableOpacity>
+                      ) : null
+                    ) : null}
+                  </>
+                ) : phase === 'REFRESH_FAILED' ? (
+                  <TouchableOpacity
+                    style={styles.ghostBtn}
+                    onPress={() =>
+                      onComplete({
+                        writtenCount: counts.writtenCount,
+                        skippedCount: counts.skippedCount,
+                        writtenEntryIds: items
+                          .filter(
+                            i =>
+                              i.status === 'written' &&
+                              typeof i.writtenEntryId === 'string' &&
+                              i.writtenEntryId.trim().length > 0
+                          )
+                          .map(i => i.writtenEntryId!.trim()),
+                        diary: null,
+                      })
+                    }
+                    disabled={isRefreshingAfterWrite}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.ghostBtnText}>Kapat</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={styles.ghostBtn}
+                    onPress={handleRequestClose}
+                    disabled={isLocked}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.ghostBtnText}>Vazgeç</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+
+        {/* Manual Search Fallback Modal ("Başka ara…") */}
+        <FoodSearchFallbackModal
+          visible={manualSearchItemId !== null}
+          initialQuery={manualSearchItem?.clause.foodName ?? ''}
+          preferMl={manualSearchItem?.clause.isLiquid ?? false}
+          client={cachedClient}
+          onSelectCandidate={handleManualCandidatePicked}
+          onClose={() => setManualSearchItemId(null)}
+        />
+      </View>
+    </Modal>
+  );
+};
+
+const createStyles = (colors: ThemeColors) =>
+  StyleSheet.create({
+    scrim: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.62)',
+      justifyContent: 'flex-end',
+    },
+    scrimBackdrop: {
+      flex: 1,
+    },
+    sheetOuter: {
+      width: '100%',
+      maxHeight: '90%',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      maxHeight: '100%',
+      overflow: 'hidden',
+    },
+    handleWrap: {
+      alignItems: 'center',
+      paddingTop: 8,
+      paddingBottom: 6,
+    },
+    handle: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: colors.borderDark,
+    },
+    stickyHeader: {
+      paddingHorizontal: 14,
+      paddingBottom: 10,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      gap: 8,
+    },
+    headerTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    mealChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    mealChipText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    inlineMealStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    inlineMealPill: {
+      flex: 1,
+      height: 34,
+      borderRadius: 6,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4,
+    },
+    inlineMealPillSelected: {
+      borderColor: colors.primary,
+      borderWidth: 1.5,
+      backgroundColor: colors.surfaceElevated,
+    },
+    inlineMealPillText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    inlineMealPillTextSelected: {
+      color: colors.textPrimary,
+      fontWeight: '700',
+    },
+    totalsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    totalKcalGroup: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      gap: 4,
+    },
+    totalKcalValue: {
+      fontSize: 22,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    totalKcalUnit: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textMuted,
+    },
+    macroPillsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    macroPill: {
+      borderRadius: 5,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+    },
+    macroPillText: {
+      fontSize: 11,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    bodyScroll: {
+      flexGrow: 0,
+    },
+    bodyContent: {
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      paddingBottom: 12,
+      gap: 8,
+    },
+    alertBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      borderWidth: 1,
+      borderRadius: 9,
+      padding: 10,
+      gap: 8,
+    },
+    alertBannerTextCol: {
+      flex: 1,
+      gap: 2,
+    },
+    alertBannerTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    alertBannerBody: {
+      fontSize: 11,
+      color: colors.textSecondary,
+      lineHeight: 16,
+    },
+    loadingState: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 28,
+      gap: 8,
+    },
+    loadingTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    loadingSub: {
+      fontSize: 12,
+      color: colors.textMuted,
+      textAlign: 'center',
+    },
+    itemsList: {
+      gap: 8,
+    },
+    stickyFooter: {
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      gap: 8,
+      backgroundColor: colors.surface,
+    },
+    footerHint: {
+      fontSize: 11,
+      color: colors.textMuted,
+      textAlign: 'center',
+    },
+    primaryBtn: {
+      height: 48,
+      borderRadius: 9,
+      backgroundColor: colors.primary,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+    },
+    primaryBtnDisabled: {
+      opacity: 0.45,
+    },
+    primaryBtnText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.primaryText,
+    },
+    secondaryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexWrap: 'wrap',
+      gap: 16,
+      minHeight: 28,
+    },
+    ghostBtn: {
+      paddingVertical: 4,
+      paddingHorizontal: 6,
+    },
+    ghostBtnText: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+  });

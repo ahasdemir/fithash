@@ -1,19 +1,34 @@
 /**
- * Pure aggregation helpers + bounded-concurrency 14-day fetcher with
- * AsyncStorage TTL caching for the FitHash Beslenme (Nutrition) analytics card.
+ * Pure aggregation helpers + bounded-concurrency nutrition window helpers
+ * backed by the unified `nutritionStore` per-day cache (one cache, not two).
  *
  * Kept UI-free so all rolling averages, macro splits, threshold states,
- * top foods, concurrency bounds, and cache TTL rules are unit-testable without rendering.
+ * top foods, concurrency bounds, and cache rules are unit-testable without rendering.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { FatSecretClient } from './client';
-import { dateToEpochDay, epochDayToDate, formatLocalDate, getTodayDateString } from './date';
-import type { DiaryDay } from './types';
+import {
+  dateToEpochDay,
+  epochDayToDate,
+  formatLocalDate,
+  getEndOfLocalDayMs,
+  getTodayDateString,
+} from './date';
+import {
+  MAX_WINDOW_CONCURRENCY,
+  STORE_WINDOW_CONCURRENCY,
+  STORE_WINDOW_STAGGER_MS,
+  createNutritionStore,
+  getDayStorageKey,
+  getNutritionStoreForClient,
+  readPersistedDiaryEnvelope,
+} from './store';
+import type { DiaryDay, WindowDayStatus } from './types';
 
 export const ANALYTICS_WINDOW_DAYS = 14;
 export const ROLLING_WINDOW_DAYS = 7;
-export const ANALYTICS_FETCH_CONCURRENCY = 3;
+export const ANALYTICS_FETCH_CONCURRENCY = STORE_WINDOW_CONCURRENCY;
 export const ANALYTICS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 export const ANALYTICS_CACHE_KEY_PREFIX = '@fithash_nutrition_analytics_14d_v2';
 
@@ -34,12 +49,18 @@ export interface NutritionWindowResult {
   dates: string[];
   /** Successfully fetched `DiaryDay` payloads in chronological order. */
   days: DiaryDay[];
-  /** Calendar dates whose `GET /diary?date=` request failed. */
+  /** Calendar dates whose `GET /diary?date=` request failed / could not be verified. */
   failedDates: string[];
+  /** Per-date verification status distinguishing empty days from unverified days. */
+  dayStatusByDate?: Record<string, WindowDayStatus>;
   /** Epoch milliseconds when this window was fetched. */
   fetchedAt: number;
-  /** True when returned from AsyncStorage within the TTL. */
+  /** True when returned from cache without network calls. */
   fromCache: boolean;
+  /** Dates served from stale cache after a refresh error. */
+  staleDates?: string[];
+  /** True when offline fallback or failed dates occurred. */
+  isOffline?: boolean;
 }
 
 export interface FetchNutritionWindowOptions {
@@ -47,16 +68,23 @@ export interface FetchNutritionWindowOptions {
   endDate?: string;
   /** Number of calendar days ending at `endDate` (inclusive). Defaults to 14. */
   days?: number;
-  /** Maximum concurrent `GET /diary?date=` requests. Defaults to 3. */
+  /** Maximum concurrent `GET /diary?date=` requests (capped at 2). Defaults to 2. */
   concurrency?: number;
+  /** Delay (ms) staggered between network starts. Defaults to 300 ms. */
+  staggerMs?: number;
   /** Cache TTL in milliseconds. Defaults to 30 minutes. */
   ttlMs?: number;
-  /** Bypass cache and refetch from proxy. Defaults to false. */
+  /** Bypass cache and refetch. Defaults to false. */
   forceRefresh?: boolean;
+  /** Only honored with `forceRefresh: true`: also re-fetch cached past days. */
+  includePastDays?: boolean;
   /** Injectable current timestamp (ms) for deterministic TTL tests. */
   now?: number;
-  /** Already-fetched days keyed by `YYYY-MM-DD` to avoid redundant proxy calls. */
+  /** Injectable local "today" (`YYYY-MM-DD`). */
+  todayDate?: string;
+  /** Already-fetched days keyed by `YYYY-MM-DD` to avoid redundant calls. */
   prefetchedDays?: Readonly<Record<string, DiaryDay>>;
+  signal?: AbortSignal;
 }
 
 export interface RollingKcalPoint {
@@ -116,6 +144,10 @@ export interface NutritionAnalyticsOptions {
   fibreTargetG?: number;
   /** Overridable sodium ceiling in mg (default 2300 mg). */
   sodiumTargetMg?: number;
+  /** Local "today" (`YYYY-MM-DD`) used to exclude an incomplete today from 7-day averages. */
+  todayDate?: string;
+  /** When true (default), excludes `todayDate` from 7-day rolling averages when prior completed days exist. */
+  excludeIncompleteToday?: boolean;
 }
 
 export interface NutritionAnalyticsSummary {
@@ -128,22 +160,16 @@ export interface NutritionAnalyticsSummary {
   dailyKcalTarget: number;
   /** Chronological rolling average points across the 14-day window for the sparkline. */
   trend: RollingKcalPoint[];
-  /** Current 7-day rolling average kcal (rightmost point), or `null` if no logged days. */
+  /** Current 7-day rolling average kcal (rightmost completed point), or `null` if no logged days. */
   currentAvgKcal: number | null;
   /** `currentAvgKcal - dailyKcalTarget`, or `null` when `currentAvgKcal` is `null`. */
   kcalDeltaFromTarget: number | null;
+  /** True when an incomplete today was excluded from the 7-day averages. */
+  excludedIncompleteToday: boolean;
   macros7d: MacroSplitSummary;
   fibre7d: ThresholdMetricSummary;
   sodium7d: ThresholdMetricSummary;
   topFoods: TopFoodItem[];
-}
-
-interface CachedNutritionPayload {
-  endDate: string;
-  dates: string[];
-  days: DiaryDay[];
-  failedDates: string[];
-  fetchedAt: number;
 }
 
 function round1(value: number): number {
@@ -156,7 +182,108 @@ function round2(value: number): number {
 
 function isLoggedDay(day: DiaryDay | undefined): day is DiaryDay {
   if (!day) return false;
+  if (day.verificationStatus === 'unverified') return false;
   return day.entries.length > 0 || day.totals.calories > 0;
+}
+
+/**
+ * Formats Turkish possessive suffix for an integer count (e.g. 1 -> "1'i", 2 -> "2'si", 3 -> "3'ü").
+ */
+export function formatTurkishCountPossessive(count: number): string {
+  const n = Math.max(0, Math.floor(count));
+  const lastDigit = n % 10;
+  if (lastDigit !== 0) {
+    switch (lastDigit) {
+      case 1:
+      case 5:
+      case 8:
+        return `${n}'i`;
+      case 2:
+      case 7:
+        return `${n}'si`;
+      case 3:
+      case 4:
+        return `${n}'ü`;
+      case 6:
+        return `${n}'sı`;
+      case 9:
+        return `${n}'u`;
+      default:
+        return `${n}'i`;
+    }
+  }
+  const lastTwo = n % 100;
+  if (lastTwo === 10 || lastTwo === 30) return `${n}'u`;
+  if (lastTwo === 20 || lastTwo === 50) return `${n}'si`;
+  if (lastTwo === 70 || lastTwo === 80) return `${n}'i`;
+  return `${n}'ı`;
+}
+
+/**
+ * Formats an honest Turkish unverified-day summary for analytics cards/modals,
+ * e.g. `formatUnverifiedDaysSummary(14, 2)` -> `"14 günün 2'si doğrulanamadı"`.
+ */
+export function formatUnverifiedDaysSummary(
+  totalDays: number,
+  unverifiedDays: number
+): string {
+  const safeTotal = Math.max(1, Math.floor(totalDays));
+  const safeUnverified = Math.max(0, Math.floor(unverifiedDays));
+  if (safeUnverified <= 0) return '';
+  return `${safeTotal} günün ${formatTurkishCountPossessive(safeUnverified)} doğrulanamadı`;
+}
+
+/**
+ * Selects the trailing `rollingDays` days for 7-day rolling averages, excluding an
+ * incomplete `todayDate` whenever at least one completed logged day exists in the
+ * completed trailing window (falls back to including today only if 0 prior completed
+ * logged days exist, e.g. a brand-new user on day 1).
+ */
+export function selectRollingAverageDays(
+  dates: readonly string[],
+  daysByDate: ReadonlyMap<string, DiaryDay>,
+  rollingDays: number = ROLLING_WINDOW_DAYS,
+  options: { todayDate?: string; excludeIncompleteToday?: boolean } = {}
+): { days: DiaryDay[]; datesUsed: string[]; excludedIncompleteToday: boolean } {
+  const windowSize = Math.max(1, Math.floor(rollingDays));
+  const excludeToday = options.excludeIncompleteToday !== false;
+  const effectiveToday = options.todayDate
+    ? formatLocalDate(options.todayDate)
+    : getTodayDateString();
+
+  const containsToday = excludeToday && dates.includes(effectiveToday);
+  if (containsToday) {
+    const completedDates = dates.filter(d => d !== effectiveToday);
+    const trailingCompletedDates = completedDates.slice(-windowSize);
+    const trailingCompletedDays: DiaryDay[] = [];
+    for (const d of trailingCompletedDates) {
+      const found = daysByDate.get(d);
+      if (found && found.verificationStatus !== 'unverified') {
+        trailingCompletedDays.push(found);
+      }
+    }
+    if (trailingCompletedDays.some(isLoggedDay)) {
+      return {
+        days: trailingCompletedDays,
+        datesUsed: trailingCompletedDates,
+        excludedIncompleteToday: true,
+      };
+    }
+  }
+
+  const fallbackDates = dates.slice(-windowSize);
+  const fallbackDays: DiaryDay[] = [];
+  for (const d of fallbackDates) {
+    const found = daysByDate.get(d);
+    if (found && found.verificationStatus !== 'unverified') {
+      fallbackDays.push(found);
+    }
+  }
+  return {
+    days: fallbackDays,
+    datesUsed: fallbackDates,
+    excludedIncompleteToday: false,
+  };
 }
 
 /**
@@ -212,59 +339,80 @@ export function getAnalyticsCacheKey(
   return `${ANALYTICS_CACHE_KEY_PREFIX}:${formatLocalDate(endDate)}:${Math.max(1, Math.floor(days))}`;
 }
 
-function parseCachedPayload(raw: string | null, expectedEndDate: string): CachedNutritionPayload | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<CachedNutritionPayload>;
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      parsed.endDate !== expectedEndDate ||
-      typeof parsed.fetchedAt !== 'number' ||
-      !Number.isFinite(parsed.fetchedAt) ||
-      !Array.isArray(parsed.dates) ||
-      !Array.isArray(parsed.days) ||
-      !Array.isArray(parsed.failedDates)
-    ) {
-      return null;
-    }
-    return parsed as CachedNutritionPayload;
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Reads a fresh cached 14-day nutrition window from AsyncStorage without making
- * any network requests. Returns `null` on cache miss, invalid data, or expiry.
+ * Reads a fresh cached N-day nutrition window from the unified per-day store
+ * without making any network requests. Rejects invalidated entries, unverified days,
+ * 0-entry past days, and past days synced before end of their local day.
  */
 export async function readCachedNutritionWindow(
   endDate: string,
-  options: { days?: number; ttlMs?: number; now?: number } = {}
+  options: { days?: number; ttlMs?: number; now?: number; todayDate?: string } = {}
 ): Promise<NutritionWindowResult | null> {
-  const days = Math.max(1, Math.floor(options.days ?? ANALYTICS_WINDOW_DAYS));
+  const daysCount = Math.max(1, Math.floor(options.days ?? ANALYTICS_WINDOW_DAYS));
   const ttlMs = options.ttlMs ?? ANALYTICS_CACHE_TTL_MS;
   const now = options.now ?? Date.now();
   const canonicalEnd = formatLocalDate(endDate);
-  const cacheKey = getAnalyticsCacheKey(canonicalEnd, days);
+  const todayDate = options.todayDate
+    ? formatLocalDate(options.todayDate)
+    : getTodayDateString(new Date(now));
+  const todayEpoch = dateToEpochDay(todayDate);
+  const dates = getLastNDates(canonicalEnd, daysCount);
 
-  try {
-    const raw = await AsyncStorage.getItem(cacheKey);
-    const cached = parseCachedPayload(raw, canonicalEnd);
-    if (!cached) return null;
+  const loadedDays: DiaryDay[] = [];
+  const failedDates: string[] = [];
+  const dayStatusByDate: Record<string, WindowDayStatus> = {};
+  let latestSync = 0;
 
-    const age = now - cached.fetchedAt;
-    if (age < 0 || age >= ttlMs) {
-      return null;
+  for (const d of dates) {
+    const stored = await readPersistedDiaryEnvelope(d);
+    if (
+      !stored ||
+      stored.invalidated ||
+      stored.lastSyncedAt <= 0 ||
+      stored.day.verificationStatus === 'unverified'
+    ) {
+      failedDates.push(d);
+      dayStatusByDate[d] = 'unverified';
+      continue;
     }
-
-    return {
-      ...cached,
-      fromCache: true,
-    };
-  } catch {
-    return null;
+    const isPast = dateToEpochDay(d) < todayEpoch;
+    if (isPast) {
+      const endOfDayMs = getEndOfLocalDayMs(d);
+      if (stored.day.entries.length === 0 || stored.lastSyncedAt < endOfDayMs) {
+        failedDates.push(d);
+        dayStatusByDate[d] = 'unverified';
+        continue;
+      }
+    } else {
+      const age = now - stored.lastSyncedAt;
+      if (age < 0 || age >= ttlMs) {
+        failedDates.push(d);
+        dayStatusByDate[d] = 'unverified';
+        continue;
+      }
+    }
+    loadedDays.push(stored.day);
+    dayStatusByDate[d] =
+      stored.day.entries.length > 0 ? 'verified_logged' : 'verified_empty';
+    if (stored.lastSyncedAt > latestSync) {
+      latestSync = stored.lastSyncedAt;
+    }
   }
+
+  if (loadedDays.length === 0) return null;
+  if (!loadedDays.some(d => d.date === canonicalEnd)) return null;
+
+  return {
+    endDate: canonicalEnd,
+    dates,
+    days: loadedDays,
+    failedDates,
+    dayStatusByDate,
+    fetchedAt: latestSync,
+    fromCache: true,
+    staleDates: [],
+    isOffline: false,
+  };
 }
 
 export async function clearCachedNutritionWindow(
@@ -272,17 +420,30 @@ export async function clearCachedNutritionWindow(
   days: number = ANALYTICS_WINDOW_DAYS
 ): Promise<void> {
   try {
-    await AsyncStorage.removeItem(getAnalyticsCacheKey(endDate, days));
+    const dates = getLastNDates(endDate, days);
+    await AsyncStorage.multiRemove(dates.map(getDayStorageKey));
   } catch {
     // Ignore storage cleanup errors
   }
 }
 
+function isFullFatSecretClient(
+  client: Pick<FatSecretClient, 'getDiary'>
+): client is FatSecretClient {
+  const candidate = client as Partial<FatSecretClient>;
+  return (
+    typeof candidate.getDiary === 'function' &&
+    typeof candidate.searchFoods === 'function' &&
+    typeof candidate.getFood === 'function' &&
+    typeof candidate.logFood === 'function'
+  );
+}
+
 /**
- * Fetches the last N days of diary entries from the FatSecret proxy via
- * `GET /diary?date=` with bounded concurrency (default 3) and 30-minute
- * AsyncStorage caching. Individual day failures never reject the batch;
- * loaded days are returned alongside `failedDates`.
+ * Fetches the last N days of diary entries through the unified per-day
+ * `nutritionStore` with bounded concurrency (hard-capped at 2) and staggered
+ * network starts (default 300 ms). Individual day failures never reject the batch;
+ * loaded days are returned alongside `failedDates` and `dayStatusByDate`.
  */
 export async function fetchNutritionWindow(
   client: Pick<FatSecretClient, 'getDiary'>,
@@ -290,72 +451,55 @@ export async function fetchNutritionWindow(
 ): Promise<NutritionWindowResult> {
   const endDate = formatLocalDate(options.endDate ?? getTodayDateString());
   const days = Math.max(1, Math.floor(options.days ?? ANALYTICS_WINDOW_DAYS));
-  const concurrency = Math.max(1, Math.floor(options.concurrency ?? ANALYTICS_FETCH_CONCURRENCY));
+  const requestedConcurrency = Math.floor(options.concurrency ?? ANALYTICS_FETCH_CONCURRENCY) || 1;
+  const concurrency = Math.max(1, Math.min(MAX_WINDOW_CONCURRENCY, requestedConcurrency));
+  const staggerMs = options.staggerMs ?? STORE_WINDOW_STAGGER_MS;
   const ttlMs = options.ttlMs ?? ANALYTICS_CACHE_TTL_MS;
   const now = options.now ?? Date.now();
   const forceRefresh = options.forceRefresh ?? false;
+  const includePastDays = options.includePastDays ?? false;
 
-  if (!forceRefresh) {
-    const cached = await readCachedNutritionWindow(endDate, { days, ttlMs, now });
-    if (cached) {
-      return cached;
-    }
-  }
+  const store = isFullFatSecretClient(client)
+    ? getNutritionStoreForClient(client)
+    : createNutritionStore({
+        baseUrl: '',
+        getDiary: (d, opts) => client.getDiary(d, opts),
+        searchFoods: async () => [],
+        getFood: async () => {
+          throw new Error('Not supported');
+        },
+        logFood: async () => {
+          throw new Error('Not supported');
+        },
+        deleteFoodEntry: async () => {
+          throw new Error('Not supported');
+        },
+        resolveQuery: q => q,
+      });
 
-  const dates = getLastNDates(endDate, days);
-  const prefetched = options.prefetchedDays;
-
-  type DayOutcome =
-    | { ok: true; date: string; day: DiaryDay }
-    | { ok: false; date: string };
-
-  const outcomes = await mapWithConcurrency<string, DayOutcome>(
-    dates,
+  const window = await store.getDaysWindow(endDate, {
+    days,
     concurrency,
-    async date => {
-      if (prefetched && prefetched[date]) {
-        return { ok: true, date, day: prefetched[date] };
-      }
-      try {
-        const day = await client.getDiary(date);
-        return { ok: true, date, day };
-      } catch {
-        return { ok: false, date };
-      }
-    }
-  );
-
-  const loadedDays: DiaryDay[] = [];
-  const failedDates: string[] = [];
-
-  for (const outcome of outcomes) {
-    if (outcome.ok) {
-      loadedDays.push(outcome.day);
-    } else {
-      failedDates.push(outcome.date);
-    }
-  }
-
-  const payload: CachedNutritionPayload = {
-    endDate,
-    dates,
-    days: loadedDays,
-    failedDates,
-    fetchedAt: now,
-  };
-
-  // Only cache when at least one day succeeded so total outages can be retried immediately.
-  if (loadedDays.length > 0) {
-    try {
-      await AsyncStorage.setItem(getAnalyticsCacheKey(endDate, days), JSON.stringify(payload));
-    } catch {
-      // Ignore AsyncStorage write failures
-    }
-  }
+    staggerMs,
+    forceRefresh,
+    includePastDays,
+    ttlMs,
+    now,
+    todayDate: options.todayDate,
+    prefetchedDays: options.prefetchedDays,
+    signal: options.signal,
+  });
 
   return {
-    ...payload,
-    fromCache: false,
+    endDate: window.endDate,
+    dates: window.dates,
+    days: window.days,
+    failedDates: window.failedDates,
+    dayStatusByDate: window.dayStatusByDate,
+    fetchedAt: window.lastSyncedAt ?? now,
+    fromCache: window.fromCache,
+    staleDates: window.staleDates,
+    isOffline: window.isOffline,
   };
 }
 
@@ -363,24 +507,67 @@ export async function fetchNutritionWindow(
  * Computes the trailing `rollingDays`-day (default 7) rolling average kcal
  * for every date in `dates`. Unloaded/failed days and unlogged empty days are
  * excluded from the denominator so partial history degrades gracefully.
+ *
+ * When `options.excludeDateFromRolling` is provided (e.g. an incomplete today),
+ * that date still reports its `dailyKcal`, while its rolling average uses the
+ * trailing `rollingDays` completed days prior to it (falling back to including
+ * it only if 0 completed logged days exist).
  */
 export function computeRollingKcalTrend(
   dates: readonly string[],
   daysByDate: ReadonlyMap<string, DiaryDay>,
-  rollingDays: number = ROLLING_WINDOW_DAYS
+  rollingDays: number = ROLLING_WINDOW_DAYS,
+  options: { excludeDateFromRolling?: string } = {}
 ): RollingKcalPoint[] {
   const windowSize = Math.max(1, Math.floor(rollingDays));
+  const excludedDate = options.excludeDateFromRolling
+    ? formatLocalDate(options.excludeDateFromRolling)
+    : undefined;
 
   return dates.map((date, idx) => {
     const day = daysByDate.get(date);
     const dailyKcal = isLoggedDay(day) ? Math.round(day.totals.calories) : null;
+
+    if (excludedDate && date === excludedDate) {
+      // Collect up to `windowSize` completed calendar days strictly before `idx`.
+      const endCompletedIdx = idx - 1;
+      const startCompletedIdx = Math.max(0, endCompletedIdx - windowSize + 1);
+      let completedSum = 0;
+      let completedCount = 0;
+
+      for (let j = startCompletedIdx; j <= endCompletedIdx; j++) {
+        const candidate = daysByDate.get(dates[j]);
+        if (isLoggedDay(candidate)) {
+          completedSum += candidate.totals.calories;
+          completedCount += 1;
+        }
+      }
+
+      if (completedCount > 0) {
+        return {
+          date,
+          dailyKcal,
+          rollingAvgKcal: Math.round(completedSum / completedCount),
+          sampleDays: completedCount,
+        };
+      }
+      // Graceful fallback when no prior completed logged day exists (e.g. day 1)
+      return {
+        date,
+        dailyKcal,
+        rollingAvgKcal: dailyKcal,
+        sampleDays: dailyKcal !== null ? 1 : 0,
+      };
+    }
 
     const startIdx = Math.max(0, idx - windowSize + 1);
     let sum = 0;
     let count = 0;
 
     for (let j = startIdx; j <= idx; j++) {
-      const candidate = daysByDate.get(dates[j]);
+      const d = dates[j];
+      if (excludedDate && d === excludedDate) continue;
+      const candidate = daysByDate.get(d);
       if (isLoggedDay(candidate)) {
         sum += candidate.totals.calories;
         count += 1;
@@ -532,6 +719,7 @@ export function computeMicronutrientThresholds7d(
   let sodiumDays = 0;
 
   for (const day of days7d) {
+    if (day.verificationStatus === 'unverified') continue;
     let dayFibre = 0;
     let hasFibre = false;
     let daySodium = 0;
@@ -601,6 +789,7 @@ export function computeTopFoods(
   >();
 
   for (const day of days) {
+    if (day.verificationStatus === 'unverified') continue;
     for (const entry of day.entries) {
       const cleanName = entry.name.trim();
       if (!cleanName) continue;
@@ -640,8 +829,11 @@ export function computeTopFoods(
 }
 
 /**
- * Aggregates a 14-day `NutritionWindowResult` into the complete analytics summary
+ * Aggregates an N-day `NutritionWindowResult` into the complete analytics summary
  * displayed inside the Beslenme tab's collapsible card.
+ *
+ * Excludes an incomplete today from 7-day rolling averages (kcal, macros, fibre, sodium)
+ * whenever prior completed logged days exist, and never averages over unverified days.
  */
 export function computeNutritionAnalytics(
   window: Pick<NutritionWindowResult, 'endDate' | 'dates' | 'days' | 'failedDates'>,
@@ -655,21 +847,32 @@ export function computeNutritionAnalytics(
       : DEFAULT_DAILY_KCAL_TARGET;
   const rollingDays = Math.max(1, Math.floor(options.rollingDays ?? ROLLING_WINDOW_DAYS));
   const topFoodsLimit = options.topFoodsLimit ?? TOP_FOODS_LIMIT;
+  const excludeToday = options.excludeIncompleteToday !== false;
+  const effectiveToday = options.todayDate
+    ? formatLocalDate(options.todayDate)
+    : getTodayDateString();
 
   const daysByDate = new Map<string, DiaryDay>();
   for (const day of window.days) {
-    daysByDate.set(day.date, day);
+    if (day.verificationStatus !== 'unverified') {
+      daysByDate.set(day.date, day);
+    }
   }
 
   const dates = window.dates.length > 0 ? window.dates : getLastNDates(window.endDate);
-  const last7Dates = dates.slice(-rollingDays);
-  const days7d: DiaryDay[] = [];
-  for (const date of last7Dates) {
-    const found = daysByDate.get(date);
-    if (found) days7d.push(found);
-  }
+  const { days: days7d, excludedIncompleteToday } = selectRollingAverageDays(
+    dates,
+    daysByDate,
+    rollingDays,
+    {
+      todayDate: effectiveToday,
+      excludeIncompleteToday: excludeToday,
+    }
+  );
 
-  const trend = computeRollingKcalTrend(dates, daysByDate, rollingDays);
+  const trend = computeRollingKcalTrend(dates, daysByDate, rollingDays, {
+    excludeDateFromRolling: excludeToday ? effectiveToday : undefined,
+  });
   const currentAvgKcal = trend.length > 0 ? trend[trend.length - 1].rollingAvgKcal : null;
   const kcalDeltaFromTarget =
     currentAvgKcal !== null ? Math.round(currentAvgKcal - dailyKcalTarget) : null;
@@ -695,6 +898,7 @@ export function computeNutritionAnalytics(
     trend,
     currentAvgKcal,
     kcalDeltaFromTarget,
+    excludedIncompleteToday,
     macros7d,
     fibre7d,
     sodium7d,

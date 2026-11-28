@@ -10,6 +10,7 @@ import type {
   RawFatSecretDiaryEntry,
   RawFatSecretDiaryResponse,
   RawFatSecretFoodEntryCreateResponse,
+  RawFatSecretFoodEntryDeleteResponse,
   RawFatSecretFoodResponse,
   RawFatSecretSearchFood,
   RawFatSecretSearchResponse,
@@ -17,6 +18,14 @@ import type {
   SearchFoodItem,
   SearchResponse,
 } from './types.js';
+import { getGramsPerUnit, isGramBasedServing, isMlBasedServing } from './units.js';
+
+export class SilentEmptyDiaryError extends Error {
+  constructor(message = 'FatSecret diary response omitted food_entries (possible throttle).') {
+    super(message);
+    this.name = 'SilentEmptyDiaryError';
+  }
+}
 
 function toArray<T>(value: T | T[] | null | undefined): T[] {
   if (value === null || value === undefined) return [];
@@ -128,8 +137,19 @@ export function mapDiaryResponse(
   date: string,
   epochDay: number
 ): DiaryResponse {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    !Object.prototype.hasOwnProperty.call(raw, 'food_entries') ||
+    raw.food_entries === undefined
+  ) {
+    throw new SilentEmptyDiaryError();
+  }
+
   const rawEntries = toArray(raw.food_entries?.food_entry);
-  const entries = rawEntries.map((item) => mapDiaryEntry(item, epochDay));
+  const entries = rawEntries
+    .map((item) => mapDiaryEntry(item, epochDay))
+    .filter((entry) => entry.food_entry_id.length > 0);
 
   return {
     date,
@@ -177,7 +197,7 @@ export function mapFoodServing(raw: RawFatSecretServing): FoodServing {
   const measurement = cleanOneLine(raw.measurement_description) || null;
   const metricUnit = cleanOneLine(raw.metric_serving_unit) || null;
 
-  return {
+  const base: FoodServing = {
     serving_id: String(raw.serving_id ?? '').trim(),
     description: cleanOneLine(raw.serving_description),
     measurement_description: measurement,
@@ -191,6 +211,14 @@ export function mapFoodServing(raw: RawFatSecretServing): FoodServing {
       fat: toFiniteNumber(raw.fat, 0),
     },
   };
+
+  const gramsPerUnit = getGramsPerUnit(base);
+  base.is_gram_based = isGramBasedServing(base);
+  base.is_ml_based = isMlBasedServing(base);
+  base.grams_per_unit = gramsPerUnit !== null ? Math.round(gramsPerUnit * 1000) / 1000 : null;
+  base.supports_grams = gramsPerUnit !== null;
+
+  return base;
 }
 
 export function mapFoodDetailResponse(raw: RawFatSecretFoodResponse): FoodDetailResponse {
@@ -228,4 +256,23 @@ export function mapFoodEntryCreateResponse(raw: RawFatSecretFoodEntryCreateRespo
   }
 
   throw new Error('FatSecret food_entry.create response did not include food_entry_id.');
+}
+
+/**
+ * Validates FatSecret's `food_entry.delete` JSON payload (`{ success: { value: "1" } }` or `{ success: "1" }`).
+ */
+export function mapFoodEntryDeleteResponse(raw: RawFatSecretFoodEntryDeleteResponse): boolean {
+  const field = raw.success;
+  let value: string | null = null;
+  if (typeof field === 'string' || typeof field === 'number') {
+    value = String(field).trim();
+  } else if (field && typeof field === 'object' && 'value' in field) {
+    value = String(field.value ?? '').trim();
+  }
+
+  if (value === '1' || value === 'true') {
+    return true;
+  }
+
+  throw new Error('FatSecret food_entry.delete response did not confirm deletion.');
 }

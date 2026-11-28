@@ -17,7 +17,7 @@ import { AnalyticsTab } from './src/screens/AnalyticsTab';
 import { HistoryTab } from './src/screens/HistoryTab';
 import { LibraryTab } from './src/screens/LibraryTab';
 import { ActiveWorkoutModal } from './src/screens/ActiveWorkoutModal';
-import { SettingsModal } from './src/screens/SettingsModal';
+import { SettingsModal, SettingsSection } from './src/screens/SettingsModal';
 import { WorkoutSummaryModal } from './src/components/WorkoutSummaryModal';
 import { StreakModal } from './src/components/StreakModal';
 import {
@@ -73,6 +73,9 @@ function AppContent() {
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
   const [showActiveModal, setShowActiveModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection | undefined>(
+    undefined
+  );
   const [showSummaryModal, setShowSummaryModal] = useState(false);
   const [showStreakModal, setShowStreakModal] = useState(false);
   const [workoutDays, setWorkoutDays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
@@ -83,6 +86,16 @@ function AppContent() {
   const hasLoadedRef = useRef(false);
   const activeSessionRef = useRef<WorkoutSession | null>(null);
   activeSessionRef.current = activeSession;
+
+  const openSettings = useCallback((section?: SettingsSection) => {
+    setSettingsInitialSection(section);
+    setShowSettingsModal(true);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setShowSettingsModal(false);
+    setSettingsInitialSection(undefined);
+  }, []);
 
   useEffect(() => {
     configureNotifications();
@@ -388,7 +401,7 @@ function AppContent() {
         <Header
           title="FitHash"
           streakDays={stats.streakDays}
-          onOpenSettings={() => setShowSettingsModal(true)}
+          onOpenSettings={() => openSettings()}
           onOpenStreak={() => setShowStreakModal(true)}
           onToggleTheme={handleToggleTheme}
         />
@@ -407,7 +420,11 @@ function AppContent() {
             />
           )}
 
-          {currentTab === 'nutrition' && <NutritionTab />}
+          {currentTab === 'nutrition' && (
+            <NutritionTab
+              onOpenNutritionSettings={() => openSettings('nutrition')}
+            />
+          )}
 
           {currentTab === 'analytics' && (
             <AnalyticsTab
@@ -549,7 +566,8 @@ function AppContent() {
         {/* Settings Modal */}
         <SettingsModal
           visible={showSettingsModal}
-          onClose={() => setShowSettingsModal(false)}
+          initialSection={settingsInitialSection}
+          onClose={closeSettings}
           onDataReload={loadAllData}
         />
 
@@ -619,7 +637,7 @@ const createStyles = (colors: ThemeColors) =>
       left: 0,
       right: 0,
       bottom: 0,
-      height: 132,
+      height: 82,
     },
     bottomNavContainer: {
       position: 'absolute',

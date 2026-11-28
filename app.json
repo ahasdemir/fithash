@@ -39,7 +39,8 @@
           "defaultChannel": "default"
         }
       ],
-      "react-native-health-connect"
+      "react-native-health-connect",
+      "expo-secure-store"
     ]
   }
 }

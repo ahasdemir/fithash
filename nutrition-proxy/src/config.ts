@@ -5,8 +5,10 @@ import type { ProxyConfig } from './types.js';
 
 export const DEFAULT_FATSECRET_API_URL = 'https://platform.fatsecret.com/rest/server.api';
 export const DEFAULT_PORT = 8787;
-export const DEFAULT_HOST = '0.0.0.0';
-export const DEFAULT_TIMEOUT_MS = 15_000;
+export const DEFAULT_HOST = '127.0.0.1';
+export const DEFAULT_TIMEOUT_MS = 10_000;
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
 /**
  * Minimal zero-dependency `.env` loader so `npm run dev` works on Node 20+
@@ -47,6 +49,15 @@ function parsePositiveInt(raw: string | undefined, fallback: number, name: strin
   return parsed;
 }
 
+export function validateTimeZone(timeZone: string): string {
+  try {
+    new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(0));
+  } catch {
+    throw new Error(`Invalid FATSECRET_TIMEZONE "${timeZone}". Expected a valid IANA timezone.`);
+  }
+  return timeZone;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
   const requiredVars = [
     'FATSECRET_CONSUMER_KEY',
@@ -63,12 +74,29 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ProxyConfig {
     );
   }
 
+  const host = env.HOST?.trim() || DEFAULT_HOST;
+  const apiKey = env.PROXY_API_KEY?.trim() || undefined;
+  const allowInsecurePublicBind = env.ALLOW_UNAUTHENTICATED_PUBLIC_BIND === '1';
+
+  if (!LOOPBACK_HOSTS.has(host) && !apiKey && !allowInsecurePublicBind) {
+    throw new Error(
+      `Refusing to bind nutrition-proxy on non-loopback host "${host}" without PROXY_API_KEY configured.`
+    );
+  }
+
+  const timeZone = validateTimeZone(env.FATSECRET_TIMEZONE?.trim() || DEFAULT_TIMEZONE);
+  const corsAllowedOrigin = env.CORS_ALLOWED_ORIGIN?.trim() || undefined;
+  const idempotencyStorePath = env.IDEMPOTENCY_STORE_PATH?.trim() || undefined;
+
   return {
     port: parsePositiveInt(env.PORT, DEFAULT_PORT, 'PORT'),
-    host: env.HOST?.trim() || DEFAULT_HOST,
+    host,
     apiUrl: env.FATSECRET_API_URL?.trim() || DEFAULT_FATSECRET_API_URL,
-    timeZone: env.FATSECRET_TIMEZONE?.trim() || DEFAULT_TIMEZONE,
+    timeZone,
     timeoutMs: parsePositiveInt(env.FATSECRET_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 'FATSECRET_TIMEOUT_MS'),
+    apiKey,
+    corsAllowedOrigin,
+    idempotencyStorePath,
     credentials: {
       consumerKey: env.FATSECRET_CONSUMER_KEY!.trim(),
       consumerSecret: env.FATSECRET_CONSUMER_SECRET!.trim(),

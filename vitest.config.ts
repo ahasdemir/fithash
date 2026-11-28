@@ -4,6 +4,9 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
-    setupFiles: ['tests/setup/asyncStorageMock.ts'],
+    setupFiles: [
+      'tests/setup/asyncStorageMock.ts',
+      'tests/setup/secureStoreMock.ts',
+    ],
   },
 });
