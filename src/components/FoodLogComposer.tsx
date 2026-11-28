@@ -10,8 +10,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
 import {
   COMPOSER_MEAL_ORDER,
+  ConfirmItem,
   DiaryEntry,
   MealType,
+  buildConfirmItemsFromDiaryEntries,
   computeMacroTotals,
 } from '../services/fatsecret';
 
@@ -20,6 +22,120 @@ export const SHORT_MEAL_LABELS: Record<MealType, string> = {
   Dinner: 'Akşam',
   Other: 'Ara Öğün',
   Breakfast: 'Kahvaltı',
+};
+
+export interface YesterdayMealRepeatPayload {
+  meal: MealType;
+  items: ConfirmItem[];
+  entryCount: number;
+  totalCalories: number;
+}
+
+/**
+ * Pure helper that prepares a per-meal "Dünün aynısı" payload routed strictly
+ * through the confirm sheet (NEVER performs a silent write).
+ */
+export function buildYesterdayMealRepeatPayload(
+  meal: MealType,
+  yesterdayEntries: readonly DiaryEntry[]
+): YesterdayMealRepeatPayload | null {
+  if (yesterdayEntries.length === 0) {
+    return null;
+  }
+  const items = buildConfirmItemsFromDiaryEntries(yesterdayEntries, meal);
+  const totals = computeMacroTotals(yesterdayEntries);
+  return {
+    meal,
+    items,
+    entryCount: yesterdayEntries.length,
+    totalCalories: Math.round(totals.calories),
+  };
+}
+
+export interface MealYesterdayRepeatButtonProps {
+  meal: MealType;
+  yesterdayEntries: readonly DiaryEntry[];
+  /**
+   * Called with the meal and pre-built `ConfirmItem[]` so the caller opens
+   * `FoodLogConfirmModal` directly (never a silent write).
+   */
+  onRepeatMeal: (meal: MealType, items: ConfirmItem[]) => void;
+  /** Compact pill style for meal section headers. */
+  compact?: boolean;
+  disabled?: boolean;
+}
+
+/**
+ * Small per-meal "Dünün aynısı" affordance scoped to a single meal header.
+ * Always prepares `ConfirmItem[]` for the confirm sheet — never writes silently.
+ */
+export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps> = ({
+  meal,
+  yesterdayEntries,
+  onRepeatMeal,
+  compact = true,
+  disabled = false,
+}) => {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const totals = useMemo(
+    () => (yesterdayEntries.length > 0 ? computeMacroTotals(yesterdayEntries) : null),
+    [yesterdayEntries]
+  );
+
+  if (yesterdayEntries.length === 0 || !totals) {
+    return null;
+  }
+
+  const mealShort = SHORT_MEAL_LABELS[meal];
+  const roundedKcal = Math.round(totals.calories);
+
+  const handlePress = () => {
+    const payload = buildYesterdayMealRepeatPayload(meal, yesterdayEntries);
+    if (!payload) return;
+    onRepeatMeal(payload.meal, payload.items);
+  };
+
+  return (
+    <TouchableOpacity
+      style={[
+        compact ? styles.headerRepeatPill : styles.yesterdayChip,
+        disabled && styles.repeatDisabled,
+      ]}
+      onPress={handlePress}
+      disabled={disabled}
+      activeOpacity={0.75}
+      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+      accessibilityRole="button"
+      accessibilityLabel={`Dünün aynısı, ${mealShort} öğünü, ${yesterdayEntries.length} öğe, ${roundedKcal} kalori. Onay ekranında aç.`}
+    >
+      <Ionicons
+        name="repeat-outline"
+        size={compact ? 12 : 15}
+        color={colors.textSecondary}
+        accessible={false}
+        importantForAccessibility="no"
+      />
+      <Text
+        style={compact ? styles.headerRepeatPillText : styles.yesterdayChipText}
+        numberOfLines={1}
+      >
+        {compact
+          ? `Dünün aynısı · ${mealShort}`
+          : `Dünün aynısı · ${mealShort} (${yesterdayEntries.length} öğe · ${roundedKcal} kcal)`}
+      </Text>
+      {!compact ? (
+        <Ionicons
+          name="chevron-forward"
+          size={14}
+          color={colors.textMuted}
+          accessible={false}
+          importantForAccessibility="no"
+        />
+      ) : null}
+    </TouchableOpacity>
+  );
 };
 
 export interface FoodLogComposerProps {
@@ -31,9 +147,14 @@ export interface FoodLogComposerProps {
   isResolving?: boolean;
   /** Yesterday's entries for `selectedMeal`, if available. */
   yesterdayMealEntries?: readonly DiaryEntry[];
-  /** Today's entries count for `selectedMeal` (chip hidden once today has >= 1 entry). */
+  /** Optional map of yesterday's entries per meal so each meal has its own "Dünün aynısı" trigger. */
+  yesterdayMeals?: Partial<Record<MealType, readonly DiaryEntry[]>>;
+  /** Today's entries count for `selectedMeal`. */
   todayMealEntryCount: number;
+  /** Legacy callback for copying `selectedMeal` from yesterday (routes through confirm sheet). */
   onCopyYesterday?: () => void;
+  /** Per-meal callback that receives `(meal, confirmItems)` to open the confirm sheet directly. */
+  onCopyYesterdayMeal?: (meal: MealType, items: ConfirmItem[]) => void;
   inputRef?: React.RefObject<TextInput | null>;
 }
 
@@ -45,8 +166,10 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
   onSubmit,
   isResolving = false,
   yesterdayMealEntries = [],
+  yesterdayMeals,
   todayMealEntryCount,
   onCopyYesterday,
+  onCopyYesterdayMeal,
   inputRef,
 }) => {
   const { colors } = useTheme();
@@ -55,18 +178,42 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
   const trimmed = text.trim();
   const canSubmit = trimmed.length >= 2 && !isResolving;
 
-  const showYesterdayChip =
+  const activeYesterdayEntries =
+    yesterdayMeals?.[selectedMeal] ?? yesterdayMealEntries;
+
+  const perMealYesterdayOptions = useMemo(() => {
+    if (!yesterdayMeals || !onCopyYesterdayMeal) return [];
+    return COMPOSER_MEAL_ORDER.filter(
+      meal => (yesterdayMeals[meal]?.length ?? 0) > 0
+    );
+  }, [yesterdayMeals, onCopyYesterdayMeal]);
+
+  const showPerMealRepeatRow =
+    trimmed.length === 0 && perMealYesterdayOptions.length > 0 && Boolean(onCopyYesterdayMeal);
+
+  const showSelectedYesterdayChip =
+    !showPerMealRepeatRow &&
     trimmed.length === 0 &&
-    todayMealEntryCount === 0 &&
-    yesterdayMealEntries.length > 0 &&
-    Boolean(onCopyYesterday);
+    activeYesterdayEntries.length > 0 &&
+    Boolean(onCopyYesterdayMeal || onCopyYesterday);
 
   const yesterdayTotals = useMemo(
-    () => (showYesterdayChip ? computeMacroTotals(yesterdayMealEntries) : null),
-    [showYesterdayChip, yesterdayMealEntries]
+    () => (showSelectedYesterdayChip ? computeMacroTotals(activeYesterdayEntries) : null),
+    [showSelectedYesterdayChip, activeYesterdayEntries]
   );
 
   const selectedMealShort = SHORT_MEAL_LABELS[selectedMeal];
+
+  const handlePressSelectedYesterday = () => {
+    if (onCopyYesterdayMeal) {
+      const payload = buildYesterdayMealRepeatPayload(selectedMeal, activeYesterdayEntries);
+      if (payload) {
+        onCopyYesterdayMeal(payload.meal, payload.items);
+      }
+      return;
+    }
+    onCopyYesterday?.();
+  };
 
   return (
     <View style={styles.card}>
@@ -120,7 +267,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
           <TextInput
             ref={inputRef}
             style={styles.textInput}
-            placeholder="150 g tavuk göğsü, 50 g makarna, 15 g sriracha"
+            placeholder="200g tavuk göğsü 150g basmati pilav, yarım kase yoğurt"
             placeholderTextColor={colors.textMuted}
             value={text}
             onChangeText={onChangeText}
@@ -132,7 +279,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
               if (canSubmit) onSubmit();
             }}
             autoCorrect={false}
-            accessibilityLabel="Yediklerini yaz, örneğin 150 gram tavuk göğsü, 50 gram makarna"
+            accessibilityLabel="Yediklerini yaz, örneğin 200 gram tavuk göğsü, 150 gram basmati pilav, yarım kase yoğurt"
           />
           {text.length > 0 ? (
             <TouchableOpacity
@@ -177,14 +324,32 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
         </TouchableOpacity>
       ) : null}
 
-      {/* Conditional "Dünün aynısı" quiet hairline chip */}
-      {showYesterdayChip && yesterdayTotals ? (
+      {/* Per-meal "Dünün aynısı" pills when yesterdayMeals map is provided */}
+      {showPerMealRepeatRow && onCopyYesterdayMeal ? (
+        <View style={styles.perMealRepeatWrap}>
+          {perMealYesterdayOptions.map(meal => (
+            <MealYesterdayRepeatButton
+              key={meal}
+              meal={meal}
+              yesterdayEntries={yesterdayMeals?.[meal] ?? []}
+              onRepeatMeal={onCopyYesterdayMeal}
+              compact
+              disabled={isResolving}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      {/* Selected-meal "Dünün aynısı" quiet hairline chip (backwards-compatible) */}
+      {showSelectedYesterdayChip && yesterdayTotals ? (
         <TouchableOpacity
           style={styles.yesterdayChip}
-          onPress={onCopyYesterday}
+          onPress={handlePressSelectedYesterday}
           activeOpacity={0.75}
           accessibilityRole="button"
-          accessibilityLabel={`Dünün ${selectedMealShort} öğününü kopyala, ${yesterdayMealEntries.length} öğe, ${Math.round(yesterdayTotals.calories)} kalori`}
+          accessibilityLabel={`Dünün ${selectedMealShort} öğününü kopyala, ${activeYesterdayEntries.length} öğe, ${Math.round(yesterdayTotals.calories)} kalori${
+            todayMealEntryCount > 0 ? ', onay ekranında kontrol et' : ''
+          }`}
         >
           <Ionicons
             name="repeat-outline"
@@ -194,7 +359,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             importantForAccessibility="no"
           />
           <Text style={styles.yesterdayChipText} numberOfLines={1}>
-            Dünün aynısı · {selectedMealShort} ({yesterdayMealEntries.length} öğe ·{' '}
+            Dünün aynısı · {selectedMealShort} ({activeYesterdayEntries.length} öğe ·{' '}
             {Math.round(yesterdayTotals.calories)} kcal)
           </Text>
           <Ionicons
@@ -306,6 +471,32 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 14,
       fontWeight: '700',
       color: colors.primaryText,
+    },
+    perMealRepeatWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+    },
+    headerRepeatPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 6,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
+      minHeight: 30,
+    },
+    headerRepeatPillText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
+    repeatDisabled: {
+      opacity: 0.5,
     },
     yesterdayChip: {
       flexDirection: 'row',

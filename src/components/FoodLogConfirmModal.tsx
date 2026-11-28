@@ -25,6 +25,7 @@ import {
   QueuedResolvedPayload,
   ResolvedFoodCandidate,
   TurkishErrorCopy,
+  applyConfirmItemRangeBound,
   bindCustomFoodToCandidate,
   buildQueuedPayloadsFromConfirmItems,
   buildRemainingFailedComposerText,
@@ -90,6 +91,8 @@ export interface FoodLogConfirmModalProps {
   initialPhase: ConfirmSheetPhase;
   initialItems: ConfirmItem[];
   initialError: TurkishErrorCopy | null;
+  /** Optional flag to focus & select the first item's amount input immediately (e.g. one-tap recent re-log). */
+  autoFocusFirstAmount?: boolean;
   client: FatSecretClient;
   onRetryResolve: () => void;
   onDiaryUpdated: (diary: DiaryDay) => void;
@@ -116,6 +119,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
   initialPhase,
   initialItems,
   initialError,
+  autoFocusFirstAmount = false,
   client,
   onRetryResolve,
   onDiaryUpdated,
@@ -426,6 +430,13 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
   const handleChangeAmount = useCallback((itemId: string, value: number) => {
     setItems(prev => updateConfirmItemAmount(prev, itemId, value));
   }, []);
+
+  const handleSelectRangeBound = useCallback(
+    (itemId: string, bound: 'min' | 'midpoint' | 'max') => {
+      setItems(prev => applyConfirmItemRangeBound(prev, itemId, bound));
+    },
+    []
+  );
 
   const handleSelectCandidate = useCallback((itemId: string, candIdx: number) => {
     setItems(prev => selectConfirmItemCandidate(prev, itemId, candIdx));
@@ -854,12 +865,16 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                 </View>
               ) : (
                 <View style={styles.itemsList}>
-                  {visibleItems.map(item => (
+                  {visibleItems.map((item, idx) => (
                     <FoodLogItemRow
                       key={item.id}
                       item={item}
                       isDuplicatePhase={phase === 'DUPLICATE_WARNING'}
+                      autoFocusAmount={Boolean(
+                        item.autoFocusAmount || (autoFocusFirstAmount && idx === 0)
+                      )}
                       onChangeAmount={handleChangeAmount}
+                      onSelectRangeBound={handleSelectRangeBound}
                       onSelectCandidate={handleSelectCandidate}
                       onOpenManualSearch={setManualSearchItemId}
                       onRemoveItem={handleRemoveItem}

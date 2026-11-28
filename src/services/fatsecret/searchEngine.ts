@@ -9,7 +9,8 @@
  *    (skipping queries/brands cached as 0-result in the search negative cache).
  * 4. For branded Turkish queries where FatSecret lacks the retail brand, falls back cleanly
  *    to the brand-stripped generic English query (never fabricating brand names on remote hits).
- * 5. Merges, deduplicates by `foodId`, and re-ranks locally by token overlap + brand match.
+ * 5. Merges, deduplicates by `foodId`, and re-ranks locally by token overlap + brand match +
+ *    preparation-state alignment + noise suppression.
  */
 
 import type { FatSecretClient } from './client';
@@ -108,6 +109,39 @@ const DISH_ALTERING_TOKENS = new Set<string>([
   'pasta',
   'broth',
 ]);
+
+/**
+ * Processing/variant modifiers that noticeably change a staple (e.g. "Frozen Yogurt" or
+ * "Yogurt Covered Pretzels" when user asked for "ev yapimi yogurt") and get a lighter
+ * penalty when unrequested.
+ */
+const UNREQUESTED_VARIANT_TOKENS = new Set<string>([
+  'frozen',
+  'covered',
+  'coated',
+  'sweetened',
+  'powder',
+  'instant',
+  'dried',
+  'candied',
+]);
+
+const COOKED_MODIFIER_SET = new Set<string>([
+  'cooked',
+  'boiled',
+  'grilled',
+  'baked',
+  'roasted',
+  'fried',
+  'steamed',
+  'sauteed',
+  'pismis',
+  'haslanmis',
+  'izgara',
+]);
+
+const RAW_MODIFIER_SET = new Set<string>(['raw', 'uncooked', 'cig']);
+const DRY_MODIFIER_SET = new Set<string>(['dry', 'uncooked', 'kuru']);
 
 const MODIFIER_TOKENS = new Set<string>([
   'nonfat',
@@ -286,9 +320,17 @@ function normalizePhraseForEquality(text: string): string {
   return tokenizeEnglishContent(text).join(' ');
 }
 
+function hasAnyToken(tokenSet: ReadonlySet<string>, candidates: ReadonlySet<string>): boolean {
+  for (const t of candidates) {
+    if (tokenSet.has(t)) return true;
+  }
+  return false;
+}
+
 /**
  * Locally re-ranks merged search hits using token overlap, phrase match,
- * brand match, generic preference, modifier alignment, and noise suppression.
+ * brand match, generic preference, modifier alignment, preparation-state alignment,
+ * and noise suppression.
  * Local custom branded foods (`foodType === 'Custom'`) are always ranked above remote hits.
  */
 export function rankFoodSearchResults(
@@ -315,6 +357,10 @@ export function rankFoodSearchResults(
   );
 
   const requestedModifiers = enFoodTokens.filter(t => MODIFIER_TOKENS.has(t));
+  const queryWantsRaw = hasAnyToken(allRequestedTokens, RAW_MODIFIER_SET);
+  const queryWantsDry = !queryWantsRaw && hasAnyToken(allRequestedTokens, DRY_MODIFIER_SET);
+  const queryWantsCooked =
+    !queryWantsRaw && !queryWantsDry && hasAnyToken(allRequestedTokens, COOKED_MODIFIER_SET);
 
   const ranked = hits.map((hit, originalIndex): RankedFoodSearchResult => {
     const isCustomFood = hit.foodType === CUSTOM_FOOD_TYPE;
@@ -333,6 +379,8 @@ export function rankFoodSearchResults(
 
     const candNameTokens = tokenizeEnglishContent(hit.name);
     const candDescTokens = tokenizeEnglishContent(`${hit.name} ${hit.description ?? ''}`);
+    const candNameSet = new Set(candNameTokens);
+    const candDescSet = new Set(candDescTokens);
     const candPhrase = candNameTokens.join(' ');
 
     const enOverlap = computeTokenOverlap(enFoodTokens, candNameTokens);
@@ -375,14 +423,26 @@ export function rankFoodSearchResults(
       }
     }
 
-    // Modifier alignment bonus (e.g. nonfat, frozen, boiled, grilled, lactose free)
+    // Modifier alignment bonus (e.g. nonfat, frozen, boiled, grilled, lactose free, basmati)
     if (requestedModifiers.length > 0) {
-      const candDescSet = new Set(candDescTokens);
       for (const mod of requestedModifiers) {
         if (candDescSet.has(mod)) {
           score += 6;
         }
       }
+    }
+
+    // Preparation-state conflict penalty when user explicitly asked for raw / cooked / dry
+    const candIsRaw = hasAnyToken(candNameSet, RAW_MODIFIER_SET);
+    const candIsCooked = hasAnyToken(candNameSet, COOKED_MODIFIER_SET);
+    const candIsDry = hasAnyToken(candNameSet, DRY_MODIFIER_SET);
+
+    if (queryWantsRaw && candIsCooked && !candIsRaw) {
+      score -= 12;
+    } else if (queryWantsCooked && (candIsRaw || candIsDry) && !candIsCooked) {
+      score -= 12;
+    } else if (queryWantsDry && candIsCooked && !candIsDry) {
+      score -= 12;
     }
 
     // Dish-altering noise penalty (e.g. "Chia Pudding" when user asked for "chia seeds",
@@ -391,6 +451,8 @@ export function rankFoodSearchResults(
     for (const ct of candNameTokens) {
       if (DISH_ALTERING_TOKENS.has(ct) && !allRequestedTokens.has(ct)) {
         noisePenalty += 18;
+      } else if (UNREQUESTED_VARIANT_TOKENS.has(ct) && !allRequestedTokens.has(ct)) {
+        noisePenalty += 10;
       }
     }
     score -= Math.min(noisePenalty, 32);

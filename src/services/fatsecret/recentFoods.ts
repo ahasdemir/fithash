@@ -1,23 +1,39 @@
 /**
- * Recent & frequent foods selector derived exclusively from the cached 14-day
- * diary window in `nutritionStore` + local `CustomBrandedFood` records.
+ * Recent, frequent, and pinned-favorite foods selector derived exclusively from
+ * the cached 14-day diary window in `nutritionStore` + local AsyncStorage records.
  *
  * Hard invariants:
- * - Zero network calls: reads only from `store.readCachedWindow` + AsyncStorage custom foods.
- * - Ranked by frequency (descending), then recency (most recent date & entry order).
+ * - Zero network calls: reads only from `store.readCachedWindow` + AsyncStorage custom/favorite foods.
+ * - Pinned favorites (up to 5) always rank first with a star and persist independently of diary entries;
+ *   deleting a diary entry NEVER removes a pinned favorite.
+ * - Remaining recents are ranked by frequency (descending), then recency (most recent date & entry order).
  * - Shows food name + last amount used (e.g. "Tavuk Göğsü · 150 g").
+ * - One-tap re-log hydrates a `ConfirmItem` straight for the confirm sheet with prior amount filled & focused.
  * - Custom foods ("Özel Kayıt") rank cleanly with `isCustom: true` and their own badge.
  * - Always reflects deletes/edits immediately because unverified & invalidated days are skipped.
  */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { foldTurkishDiacritics } from './client';
 import { dateToEpochDay } from './date';
-import { CustomBrandedFood, loadCustomFoods } from './searchCustomFoods';
+import { buildConfirmItemsFromDiaryEntries } from './resolver';
+import { CUSTOM_FOOD_TYPE, CustomBrandedFood, loadCustomFoods } from './searchCustomFoods';
 import { NutritionStore } from './store';
-import { DiaryDay, DiaryEntry, RecentFrequentFood } from './types';
+import {
+  ConfirmItem,
+  DiaryDay,
+  DiaryEntry,
+  FavoriteFoodRecord,
+  MealType,
+  RecentFrequentFood,
+} from './types';
 
 export const RECENT_FOODS_LIMIT = 8;
 export const RECENT_FOODS_WINDOW_DAYS = 14;
+export const MAX_FAVORITE_FOODS = 5;
+export const FAVORITE_FOODS_STORAGE_KEY = '@fithash/fatsecret_favorite_foods_v1';
+
+export const FAVORITE_LIMIT_MESSAGE = `En fazla ${MAX_FAVORITE_FOODS} favori besin sabitleyebilirsin.`;
 
 function formatAmountNumber(value: number): string {
   const safe = Number.isFinite(value) && value > 0 ? value : 1;
@@ -94,10 +110,208 @@ export function formatEntryAmountLabel(entry: DiaryEntry): string {
     return `${numStr} porsiyon`;
   }
 
-  // Fallback: if description mentions "(150 g)" or "150 g" inside, prefer gram units only if
-  // measurement itself is gram-based; otherwise default to "porsiyon" or "adet".
   return `${numStr} porsiyon`;
 }
+
+// --- AsyncStorage Favorites Persistence (max 5, decoupled from diary deletions) ---
+
+function normalizeFavoriteRecord(raw: unknown): FavoriteFoodRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const key = typeof obj.key === 'string' ? obj.key.trim() : '';
+  const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+  const foodId = typeof obj.foodId === 'string' ? obj.foodId.trim() : '';
+  if (!key || !name) return null;
+
+  const numOrUndef = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
+  return {
+    key,
+    foodId,
+    servingId: typeof obj.servingId === 'string' && obj.servingId.trim() ? obj.servingId.trim() : undefined,
+    name,
+    brandName: typeof obj.brandName === 'string' && obj.brandName.trim() ? obj.brandName.trim() : undefined,
+    lastAmountLabel:
+      typeof obj.lastAmountLabel === 'string' && obj.lastAmountLabel.trim()
+        ? obj.lastAmountLabel.trim()
+        : '100 g',
+    lastUnits: numOrUndef(obj.lastUnits),
+    lastServingDescription:
+      typeof obj.lastServingDescription === 'string' && obj.lastServingDescription.trim()
+        ? obj.lastServingDescription.trim()
+        : undefined,
+    lastCalories: numOrUndef(obj.lastCalories),
+    lastProtein: numOrUndef(obj.lastProtein),
+    lastCarbs: numOrUndef(obj.lastCarbs),
+    lastFat: numOrUndef(obj.lastFat),
+    isCustom: Boolean(obj.isCustom),
+    customFoodId:
+      typeof obj.customFoodId === 'string' && obj.customFoodId.trim()
+        ? obj.customFoodId.trim()
+        : undefined,
+    pinnedAt: typeof obj.pinnedAt === 'number' && Number.isFinite(obj.pinnedAt) ? obj.pinnedAt : 0,
+  };
+}
+
+export async function loadFavoriteFoods(): Promise<FavoriteFoodRecord[]> {
+  try {
+    const raw = await AsyncStorage.getItem(FAVORITE_FOODS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const valid: FavoriteFoodRecord[] = [];
+    for (const item of parsed) {
+      const normalized = normalizeFavoriteRecord(item);
+      if (!normalized || seen.has(normalized.key)) continue;
+      seen.add(normalized.key);
+      valid.push(normalized);
+    }
+    valid.sort((a, b) => a.pinnedAt - b.pinnedAt);
+    return valid.slice(0, MAX_FAVORITE_FOODS);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFavoriteFoods(favorites: readonly FavoriteFoodRecord[]): Promise<void> {
+  const capped = favorites
+    .slice()
+    .sort((a, b) => a.pinnedAt - b.pinnedAt)
+    .slice(0, MAX_FAVORITE_FOODS);
+  await AsyncStorage.setItem(FAVORITE_FOODS_STORAGE_KEY, JSON.stringify(capped));
+}
+
+export async function clearFavoriteFoods(): Promise<void> {
+  await AsyncStorage.removeItem(FAVORITE_FOODS_STORAGE_KEY);
+}
+
+export function toFavoriteFoodRecord(
+  food: RecentFrequentFood | FavoriteFoodRecord,
+  pinnedAt = Date.now()
+): FavoriteFoodRecord {
+  return {
+    key: food.key,
+    foodId: food.foodId,
+    servingId: food.servingId,
+    name: food.name,
+    brandName: food.brandName,
+    lastAmountLabel: food.lastAmountLabel,
+    lastUnits: food.lastUnits,
+    lastServingDescription: food.lastServingDescription,
+    lastCalories: food.lastCalories,
+    lastProtein: food.lastProtein,
+    lastCarbs: food.lastCarbs,
+    lastFat: food.lastFat,
+    isCustom: food.isCustom,
+    customFoodId: food.customFoodId,
+    pinnedAt: 'pinnedAt' in food && Number.isFinite(food.pinnedAt) ? food.pinnedAt : pinnedAt,
+  };
+}
+
+function isSameFavorite(a: { key: string; foodId: string; name: string }, b: { key: string; foodId: string; name: string }): boolean {
+  if (a.key === b.key) return true;
+  if (a.foodId && b.foodId && a.foodId === b.foodId) {
+    return foldTurkishDiacritics(a.name) === foldTurkishDiacritics(b.name);
+  }
+  return false;
+}
+
+export interface PinFavoriteResult {
+  favorites: FavoriteFoodRecord[];
+  added: boolean;
+  limitReached: boolean;
+  message?: string;
+}
+
+/**
+ * Pins a food to favorites in AsyncStorage (max 5).
+ * If already pinned, refreshes its last-used amount metadata without changing pin order.
+ * If 5 favorites are already pinned, returns `limitReached: true` without evicting existing pins.
+ */
+export async function pinFavoriteFood(
+  food: RecentFrequentFood | FavoriteFoodRecord,
+  options: { now?: number } = {}
+): Promise<PinFavoriteResult> {
+  const existing = await loadFavoriteFoods();
+  const matchIdx = existing.findIndex(f => isSameFavorite(f, food));
+
+  if (matchIdx >= 0) {
+    const updated = existing.map((item, idx) =>
+      idx === matchIdx
+        ? {
+            ...toFavoriteFoodRecord(food, item.pinnedAt),
+            key: item.key,
+            pinnedAt: item.pinnedAt,
+          }
+        : item
+    );
+    await saveFavoriteFoods(updated);
+    return { favorites: updated, added: false, limitReached: false };
+  }
+
+  if (existing.length >= MAX_FAVORITE_FOODS) {
+    return {
+      favorites: existing,
+      added: false,
+      limitReached: true,
+      message: FAVORITE_LIMIT_MESSAGE,
+    };
+  }
+
+  const nextRecord = toFavoriteFoodRecord(food, options.now ?? Date.now());
+  const next = [...existing, nextRecord];
+  await saveFavoriteFoods(next);
+  return { favorites: next, added: true, limitReached: false };
+}
+
+export interface UnpinFavoriteResult {
+  favorites: FavoriteFoodRecord[];
+  removed: boolean;
+}
+
+export async function unpinFavoriteFood(keyOrFoodId: string): Promise<UnpinFavoriteResult> {
+  const existing = await loadFavoriteFoods();
+  const next = existing.filter(f => f.key !== keyOrFoodId && f.foodId !== keyOrFoodId);
+  const removed = next.length !== existing.length;
+  if (removed) {
+    await saveFavoriteFoods(next);
+  }
+  return { favorites: next, removed };
+}
+
+export interface ToggleFavoriteResult {
+  favorites: FavoriteFoodRecord[];
+  isFavorite: boolean;
+  limitReached: boolean;
+  message?: string;
+}
+
+export async function toggleFavoriteFood(
+  food: RecentFrequentFood,
+  options: { now?: number } = {}
+): Promise<ToggleFavoriteResult> {
+  const existing = await loadFavoriteFoods();
+  const match = existing.find(f => isSameFavorite(f, food));
+  if (match) {
+    const res = await unpinFavoriteFood(match.key);
+    return {
+      favorites: res.favorites,
+      isFavorite: false,
+      limitReached: false,
+    };
+  }
+  const res = await pinFavoriteFood(food, options);
+  return {
+    favorites: res.favorites,
+    isFavorite: !res.limitReached,
+    limitReached: res.limitReached,
+    message: res.message,
+  };
+}
+
+// --- Recent & Frequent Foods Aggregation ---
 
 function matchCustomFoodForEntry(
   entry: DiaryEntry,
@@ -128,16 +342,25 @@ function matchCustomFoodForEntry(
 }
 
 /**
- * Pure aggregation over cached `DiaryDay[]` (typically the last 14 days) and local
- * `CustomBrandedFood[]`. Ranks foods by frequency (descending), then recency
- * (most recent calendar day, then most recent entry order).
+ * Pure aggregation over cached `DiaryDay[]` (typically the last 14 days), local
+ * `CustomBrandedFood[]`, and persisted `FavoriteFoodRecord[]`.
+ *
+ * Ranking rules:
+ * 1. Pinned favorites ALWAYS rank first (ordered by `pinnedAt` ascending), even if
+ *    all matching diary entries were deleted or fell out of the 14-day window.
+ * 2. Non-favorite recents rank by frequency (descending), then recency
+ *    (most recent calendar day, then most recent entry order).
  */
 export function computeRecentFrequentFoods(
   days: readonly DiaryDay[],
   customFoods: readonly CustomBrandedFood[] = [],
-  options: { limit?: number } = {}
+  options: {
+    limit?: number;
+    favorites?: readonly FavoriteFoodRecord[];
+  } = {}
 ): RecentFrequentFood[] {
   const limit = Math.max(1, Math.floor(options.limit ?? RECENT_FOODS_LIMIT));
+  const favorites = (options.favorites ?? []).slice(0, MAX_FAVORITE_FOODS);
 
   // Ignore unverified days and sort chronologically oldest -> newest so the last
   // entry processed for any food is guaranteed to be its most recent usage.
@@ -157,12 +380,20 @@ export function computeRecentFrequentFoods(
     name: string;
     brandName?: string;
     lastAmountLabel: string;
+    lastUnits?: number;
+    lastServingDescription?: string;
+    lastCalories?: number;
+    lastProtein?: number;
+    lastCarbs?: number;
+    lastFat?: number;
     frequency: number;
     lastDate: string;
     lastEpochDay: number;
     lastOrder: number;
     isCustom: boolean;
     customFoodId?: string;
+    isFavorite: boolean;
+    favoritePinnedAt?: number;
   }
 
   const byKey = new Map<string, Accumulator>();
@@ -194,6 +425,12 @@ export function computeRecentFrequentFoods(
         existing.lastEpochDay = dayEpoch;
         existing.lastOrder = orderCounter;
         existing.lastAmountLabel = lastAmountLabel;
+        existing.lastUnits = entry.numberOfUnits;
+        existing.lastServingDescription = entry.servingDescription;
+        existing.lastCalories = entry.calories;
+        existing.lastProtein = entry.protein;
+        existing.lastCarbs = entry.carbs;
+        existing.lastFat = entry.fat;
         existing.servingId = entry.servingId ?? existing.servingId;
         existing.brandName = customMatch?.brandName ?? entry.brandName ?? existing.brandName;
       } else {
@@ -204,18 +441,75 @@ export function computeRecentFrequentFoods(
           name: displayName,
           brandName: customMatch?.brandName ?? entry.brandName,
           lastAmountLabel,
+          lastUnits: entry.numberOfUnits,
+          lastServingDescription: entry.servingDescription,
+          lastCalories: entry.calories,
+          lastProtein: entry.protein,
+          lastCarbs: entry.carbs,
+          lastFat: entry.fat,
           frequency: 1,
           lastDate: day.date,
           lastEpochDay: dayEpoch,
           lastOrder: orderCounter,
           isCustom: Boolean(customMatch),
           customFoodId: customMatch?.id,
+          isFavorite: false,
         });
       }
     }
   }
 
+  // Overlay persisted favorites so pinned items ALWAYS appear and rank first,
+  // even after deleting a diary entry or when the 14-day window has no entries for them.
+  for (const fav of favorites) {
+    let matched: Accumulator | undefined = byKey.get(fav.key);
+    if (!matched) {
+      for (const acc of byKey.values()) {
+        if (isSameFavorite(acc, fav)) {
+          matched = acc;
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      matched.isFavorite = true;
+      matched.favoritePinnedAt = fav.pinnedAt;
+    } else {
+      byKey.set(fav.key, {
+        key: fav.key,
+        foodId: fav.foodId,
+        servingId: fav.servingId,
+        name: fav.name,
+        brandName: fav.brandName,
+        lastAmountLabel: fav.lastAmountLabel,
+        lastUnits: fav.lastUnits,
+        lastServingDescription: fav.lastServingDescription,
+        lastCalories: fav.lastCalories,
+        lastProtein: fav.lastProtein,
+        lastCarbs: fav.lastCarbs,
+        lastFat: fav.lastFat,
+        frequency: 0,
+        lastDate: '',
+        lastEpochDay: 0,
+        lastOrder: 0,
+        isCustom: fav.isCustom,
+        customFoodId: fav.customFoodId,
+        isFavorite: true,
+        favoritePinnedAt: fav.pinnedAt,
+      });
+    }
+  }
+
   const ranked = [...byKey.values()].sort((a, b) => {
+    if (a.isFavorite !== b.isFavorite) {
+      return a.isFavorite ? -1 : 1;
+    }
+    if (a.isFavorite && b.isFavorite) {
+      const pinA = a.favoritePinnedAt ?? 0;
+      const pinB = b.favoritePinnedAt ?? 0;
+      if (pinA !== pinB) return pinA - pinB;
+    }
     if (b.frequency !== a.frequency) return b.frequency - a.frequency;
     if (b.lastEpochDay !== a.lastEpochDay) return b.lastEpochDay - a.lastEpochDay;
     if (b.lastOrder !== a.lastOrder) return b.lastOrder - a.lastOrder;
@@ -236,12 +530,22 @@ export function computeRecentFrequentFoods(
     lastEpochDay: item.lastEpochDay,
     isCustom: item.isCustom,
     ...(item.customFoodId ? { customFoodId: item.customFoodId } : {}),
+    ...(item.lastUnits !== undefined ? { lastUnits: item.lastUnits } : {}),
+    ...(item.lastServingDescription !== undefined
+      ? { lastServingDescription: item.lastServingDescription }
+      : {}),
+    ...(item.lastCalories !== undefined ? { lastCalories: item.lastCalories } : {}),
+    ...(item.lastProtein !== undefined ? { lastProtein: item.lastProtein } : {}),
+    ...(item.lastCarbs !== undefined ? { lastCarbs: item.lastCarbs } : {}),
+    ...(item.lastFat !== undefined ? { lastFat: item.lastFat } : {}),
+    isFavorite: item.isFavorite,
+    ...(item.favoritePinnedAt !== undefined ? { favoritePinnedAt: item.favoritePinnedAt } : {}),
   }));
 }
 
 /**
- * Reads the cached 14-day window from `nutritionStore` (ZERO network calls) and
- * computes up to 8 ranked recent & frequent food chips.
+ * Reads the cached 14-day window from `nutritionStore` + AsyncStorage favorites
+ * (ZERO network calls) and computes ranked recent, frequent & favorite food chips.
  */
 export async function readRecentFrequentFoodsFromCache(
   store: NutritionStore,
@@ -250,30 +554,131 @@ export async function readRecentFrequentFoodsFromCache(
     days?: number;
     limit?: number;
     customFoods?: readonly CustomBrandedFood[];
+    favorites?: readonly FavoriteFoodRecord[];
     now?: number;
     todayDate?: string;
   } = {}
 ): Promise<RecentFrequentFood[]> {
-  const [cachedWindow, customFoods] = await Promise.all([
+  const [cachedWindow, customFoods, favorites] = await Promise.all([
     store.readCachedWindow(endDate, {
       days: options.days ?? RECENT_FOODS_WINDOW_DAYS,
       now: options.now,
       todayDate: options.todayDate,
     }),
     options.customFoods ? Promise.resolve(options.customFoods) : loadCustomFoods(),
+    options.favorites ? Promise.resolve(options.favorites) : loadFavoriteFoods(),
   ]);
 
-  if (!cachedWindow || cachedWindow.days.length === 0) {
+  const days = cachedWindow?.days ?? [];
+  if (days.length === 0 && favorites.length === 0) {
     return [];
   }
 
-  return computeRecentFrequentFoods(cachedWindow.days, customFoods, {
+  return computeRecentFrequentFoods(days, customFoods, {
     limit: options.limit ?? RECENT_FOODS_LIMIT,
+    favorites,
   });
 }
 
+// --- One-Tap Re-Log Straight to Confirm Sheet ---
+
+function parseAmountLabelFallback(label: string): { units: number; servingDescription: string } {
+  const trimmed = label.trim();
+  const match = /^(\d+(?:[.,]\d+)?)\s*(.*)$/.exec(trimmed);
+  if (match) {
+    const parsedNum = Number(match[1].replace(',', '.'));
+    const units = Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : 100;
+    const unitPart = match[2].trim();
+    return {
+      units,
+      servingDescription: unitPart ? `${units} ${unitPart}` : `${units} g`,
+    };
+  }
+  return { units: 100, servingDescription: trimmed || '100 g' };
+}
+
 /**
- * Prefills (or appends to) the composer text when the user taps a recent-food chip.
+ * Converts a tapped `RecentFrequentFood` chip straight into a ready-to-confirm
+ * `ConfirmItem` with the prior amount filled AND `autoFocusAmount: true` so
+ * the confirm sheet opens immediately with the amount field focused (one tap
+ * fewer than going through the text composer).
+ *
+ * Hard invariant: ZERO network calls and NEVER performs a silent write.
+ */
+export function buildConfirmItemFromRecentFood(
+  item: RecentFrequentFood,
+  meal: MealType
+): ConfirmItem {
+  const fallback = parseAmountLabelFallback(item.lastAmountLabel);
+  const units =
+    typeof item.lastUnits === 'number' && Number.isFinite(item.lastUnits) && item.lastUnits > 0
+      ? item.lastUnits
+      : fallback.units;
+  const servingDescription =
+    item.lastServingDescription && item.lastServingDescription.trim().length > 0
+      ? item.lastServingDescription.trim()
+      : fallback.servingDescription;
+
+  const syntheticEntry: DiaryEntry = {
+    entryId: `recent:${item.key}`,
+    foodId: item.foodId,
+    servingId: item.servingId ?? 'default',
+    name: item.name,
+    brandName: item.brandName,
+    meal,
+    servingDescription,
+    numberOfUnits: units,
+    calories: item.lastCalories ?? 0,
+    protein: item.lastProtein ?? 0,
+    carbs: item.lastCarbs ?? 0,
+    fat: item.lastFat ?? 0,
+  };
+
+  const [confirmItem] = buildConfirmItemsFromDiaryEntries([syntheticEntry], meal);
+  const candidates = item.isCustom
+    ? confirmItem.candidates.map(cand => ({
+        ...cand,
+        foodType: CUSTOM_FOOD_TYPE,
+      }))
+    : confirmItem.candidates;
+
+  return {
+    ...confirmItem,
+    candidates,
+    autoFocusAmount: true,
+    selectionReason: 'history_preference',
+    entryNameOverride: item.name,
+  };
+}
+
+export interface QuickRelogConfirmSession {
+  phase: 'REVIEWING';
+  meal: MealType;
+  rawText: string;
+  items: ConfirmItem[];
+  autoFocusFirstAmount: true;
+}
+
+/**
+ * Builds a complete confirm-sheet session directly from a recent/favorite food chip
+ * without routing through the text composer or making a network search call.
+ */
+export function buildQuickRelogConfirmSession(
+  item: RecentFrequentFood,
+  meal: MealType
+): QuickRelogConfirmSession {
+  return {
+    phase: 'REVIEWING',
+    meal,
+    rawText: item.composerPrefillText,
+    items: [buildConfirmItemFromRecentFood(item, meal)],
+    autoFocusFirstAmount: true,
+  };
+}
+
+/**
+ * Prefills (or appends to) the composer text when a caller explicitly wants text insertion.
+ * Kept for backwards compatibility; one-tap re-log flows should prefer `buildQuickRelogConfirmSession`.
  * Never triggers a silent write — the user still confirms through the confirm sheet.
  */
 export function buildComposerTextWithRecentFood(

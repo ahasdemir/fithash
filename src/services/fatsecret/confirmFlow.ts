@@ -1,11 +1,16 @@
 /**
  * Pure state helpers and actions for the confirm-and-log bottom sheet.
  * Kept framework-free so every state transition, running macro total,
- * CTA gate, partial-failure text preservation, and undo path can be unit-tested.
+ * CTA gate, partial-failure text preservation, range chip selection,
+ * and undo path can be unit-tested.
  */
 
 import { FatSecretClient } from './client';
 import { buildLogFoodRequest } from './logQueue';
+import {
+  describePreparationChoice,
+  resolveServingAssumption,
+} from './resolver';
 import { CUSTOM_FOOD_TYPE } from './searchCustomFoods';
 import { getNutritionStoreForClient } from './store';
 import {
@@ -279,6 +284,51 @@ export function updateConfirmItemAmount(
   });
 }
 
+/**
+ * Computes the numeric amount corresponding to a parsed range bound (`min`, `midpoint`, `max`)
+ * in the item's active input mode (`grams` or `count`).
+ */
+export function resolveConfirmRangeBoundValue(
+  item: ConfirmItem,
+  bound: 'min' | 'midpoint' | 'max'
+): number | null {
+  const range = item.clause.quantityRange;
+  if (!range) return null;
+  const rawValue = range[bound];
+  if (!Number.isFinite(rawValue) || rawValue <= 0) return null;
+
+  if (range.kind === 'grams') {
+    return Math.round(rawValue * 10) / 10;
+  }
+
+  // Range is in count units (e.g. "2-3 yumurta")
+  if (item.inputMode === 'count') {
+    return Math.round(rawValue * 100) / 100;
+  }
+
+  const gramsPerUnit = item.servingAssumption?.gramsPerUnit;
+  if (gramsPerUnit && gramsPerUnit > 0) {
+    return Math.round(rawValue * gramsPerUnit * 10) / 10;
+  }
+
+  return Math.round(rawValue * 10) / 10;
+}
+
+/**
+ * Applies a range bound chip selection (`min`, `midpoint`, or `max`) to a confirm item.
+ */
+export function applyConfirmItemRangeBound(
+  items: readonly ConfirmItem[],
+  itemId: string,
+  bound: 'min' | 'midpoint' | 'max'
+): ConfirmItem[] {
+  const target = items.find(i => i.id === itemId);
+  if (!target) return [...items];
+  const value = resolveConfirmRangeBoundValue(target, bound);
+  if (value === null) return [...items];
+  return updateConfirmItemAmount(items, itemId, value);
+}
+
 export function selectConfirmItemCandidate(
   items: readonly ConfirmItem[],
   itemId: string,
@@ -291,6 +341,13 @@ export function selectConfirmItemCandidate(
     const isCustom = candidate.foodType === CUSTOM_FOOD_TYPE;
     const nextInputMode: 'grams' | 'count' =
       candidate.supportsGrams || candidate.isMlBased ? 'grams' : 'count';
+    const { assumption } = resolveServingAssumption(item.clause, candidate);
+    const preparationChoice = describePreparationChoice({
+      candidates: item.candidates,
+      selectedIndex: candidateIndex,
+      selectionReason: 'user_selected',
+    });
+
     return {
       ...item,
       selectedCandidateIndex: candidateIndex,
@@ -302,6 +359,9 @@ export function selectConfirmItemCandidate(
       reviewReasonLabel: undefined,
       noBrandMatchHint: isCustom ? undefined : item.noBrandMatchHint,
       entryNameOverride: isCustom ? candidate.name : undefined,
+      servingAssumption: assumption ?? item.servingAssumption ?? null,
+      selectionReason: 'user_selected',
+      preparationChoice,
       duplicateMatch: undefined,
       allowDuplicate: false,
       errorReason: undefined,
@@ -334,6 +394,13 @@ export function replaceConfirmItemCandidate(
     }
     const nextInputMode: 'grams' | 'count' =
       candidate.supportsGrams || candidate.isMlBased ? 'grams' : 'count';
+    const { assumption } = resolveServingAssumption(item.clause, candidate);
+    const preparationChoice = describePreparationChoice({
+      candidates: nextCandidates,
+      selectedIndex: nextSelectedIdx,
+      selectionReason: 'user_selected',
+    });
+
     return {
       ...item,
       candidates: nextCandidates,
@@ -346,6 +413,9 @@ export function replaceConfirmItemCandidate(
       reviewReasonLabel: undefined,
       noBrandMatchHint: isCustom ? undefined : item.noBrandMatchHint,
       entryNameOverride: isCustom ? candidate.name : undefined,
+      servingAssumption: assumption ?? item.servingAssumption ?? null,
+      selectionReason: 'user_selected',
+      preparationChoice,
       duplicateMatch: undefined,
       allowDuplicate: false,
       errorReason: undefined,

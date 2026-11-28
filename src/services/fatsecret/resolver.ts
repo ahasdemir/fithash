@@ -6,7 +6,9 @@
  *    dual-query search (normalised English + raw Turkish + brand-stripped fallback)
  *    with search-layer negative caching and local token-overlap + brand re-ranking.
  * 2. Hydrates top 3 unique candidates via `GET /food/:id` for authoritative servings.
- * 3. Derives cooked/raw/dry/brand/sauce qualifiers and kcal/100g density.
+ * 3. Derives cooked/raw/dry/brand/sauce qualifiers, kcal/100g density, human-readable
+ *    serving assumptions ("1 kase = 200 g", "1 adet = 50 g"), and preparation-state
+ *    explanations when both raw/dry and cooked options exist.
  * 4. Runs the 6 confidence gates from `docs/nutrition-logging-ui.md` so risky items
  *    (e.g. cooked vs raw chicken breast, dry vs cooked pasta, >25% kcal/100g spread)
  *    surface explicitly for one-tap human confirmation.
@@ -27,8 +29,10 @@ import {
   stripTurkishSuffixes,
 } from './searchNormalization';
 import {
+  CandidateSelectionReason,
   ConfirmItem,
   ConfirmItemStatus,
+  DiaryDay,
   DiaryEntry,
   FoodDetail,
   FoodPreferenceRecord,
@@ -36,13 +40,18 @@ import {
   FoodSearchResult,
   MealType,
   ParsedFoodClause,
+  PreparationChoiceExplanation,
   ResolvedFoodCandidate,
   ReviewReasonCode,
+  ServingAssumptionInfo,
   ServingOption,
 } from './types';
 import {
   computeDensityPer100,
   computeMacrosForAmount,
+  getServingGramsPerUnit,
+  getServingTotalMl,
+  isGramBasedServing,
   isMlBasedServing,
   selectDefaultServing,
   supportsGramConversion,
@@ -147,6 +156,78 @@ const DENSITY_PLAUSIBILITY_BANDS: ReadonlyArray<{
   { keywords: ['butter', 'tereyagi'], min: 650, max: 820 },
 ];
 
+/** Canonical Turkish display labels for household count units. */
+const CANONICAL_TURKISH_UNIT_LABELS: Readonly<Record<string, string>> = {
+  adet: 'adet',
+  tane: 'adet',
+  piece: 'adet',
+  large: 'adet',
+  medium: 'adet',
+  small: 'adet',
+  'extra large': 'adet',
+  kucuk: 'adet',
+  orta: 'adet',
+  buyuk: 'adet',
+  dilim: 'dilim',
+  slice: 'dilim',
+  kase: 'kase',
+  bowl: 'kase',
+  tabak: 'tabak',
+  plate: 'tabak',
+  kepce: 'kepçe',
+  bardak: 'bardak',
+  cup: 'bardak',
+  'su bardagi': 'su bardağı',
+  'cay bardagi': 'çay bardağı',
+  fincan: 'fincan',
+  'kahve fincani': 'fincan',
+  kasik: 'kaşık',
+  'yemek kasigi': 'yemek kaşığı',
+  'yemek kasik': 'yemek kaşığı',
+  tbsp: 'yemek kaşığı',
+  'tatli kasigi': 'tatlı kaşığı',
+  'tatli kasik': 'tatlı kaşığı',
+  'cay kasigi': 'çay kaşığı',
+  'cay kasik': 'çay kaşığı',
+  tsp: 'çay kaşığı',
+  avuc: 'avuç',
+  handful: 'avuç',
+  olcek: 'ölçek',
+  scoop: 'ölçek',
+  porsiyon: 'porsiyon',
+  serving: 'porsiyon',
+  paket: 'paket',
+  pack: 'paket',
+  kutu: 'kutu',
+  can: 'kutu',
+  sise: 'şişe',
+  bottle: 'şişe',
+  bar: 'bar',
+};
+
+/** Food-specific whole-unit weights (grams) when FatSecret lacks a discrete serving. */
+const PIECE_GRAM_DEFAULTS: ReadonlyArray<{ keywords: readonly string[]; grams: number }> = [
+  { keywords: ['yumurta', 'egg'], grams: 50 },
+  { keywords: ['ekmek', 'bread'], grams: 200 },
+  { keywords: ['simit', 'bagel'], grams: 100 },
+  { keywords: ['lavas', 'tortilla', 'wrap'], grams: 60 },
+  { keywords: ['salatalik', 'cucumber'], grams: 120 },
+  { keywords: ['domates', 'tomato'], grams: 120 },
+  { keywords: ['muz', 'banana'], grams: 120 },
+  { keywords: ['elma', 'apple'], grams: 150 },
+  { keywords: ['portakal', 'orange'], grams: 150 },
+  { keywords: ['mandalina', 'tangerine'], grams: 80 },
+  { keywords: ['kraker', 'cracker'], grams: 10 },
+  { keywords: ['patates', 'potato'], grams: 150 },
+  { keywords: ['havuc', 'carrot'], grams: 80 },
+  { keywords: ['biber', 'pepper'], grams: 50 },
+  { keywords: ['hurma', 'date'], grams: 10 },
+  { keywords: ['ceviz', 'walnut'], grams: 5 },
+  { keywords: ['badem', 'almond'], grams: 1.5 },
+  { keywords: ['zeytin', 'olive'], grams: 4 },
+  { keywords: ['kofte', 'meatball'], grams: 35 },
+];
+
 function containsAnyKeyword(foldedText: string, keywords: readonly string[]): boolean {
   return keywords.some(kw => {
     const foldedKw = foldTurkishDiacritics(kw);
@@ -166,6 +247,482 @@ function isHighVarianceStaple(foldedText: string): { isHighVariance: boolean; is
     return { isHighVariance: true, isDryGrain: false };
   }
   return { isHighVariance: false, isDryGrain: false };
+}
+
+function formatCleanAmount(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1).replace('.', ',');
+}
+
+function canonicalizeTurkishUnitLabel(rawUnit: string | null | undefined): string {
+  const folded = foldTurkishDiacritics(rawUnit ?? '');
+  if (!folded) return 'porsiyon';
+  return CANONICAL_TURKISH_UNIT_LABELS[folded] ?? (rawUnit?.trim() || 'porsiyon');
+}
+
+function formatServingAssumptionDisplay(
+  unitLabel: string,
+  gramsPerUnit: number,
+  isLiquid: boolean
+): string {
+  return `1 ${unitLabel} = ${formatCleanAmount(gramsPerUnit)} ${isLiquid ? 'ml' : 'g'}`;
+}
+
+function getEnglishServingMatchersForUnit(
+  foldedUnit: string,
+  foldedFood: string
+): RegExp[] {
+  switch (foldedUnit) {
+    case 'dilim':
+    case 'slice':
+      return [/\bslice\b/i, /\bdilim\b/i];
+    case 'kase':
+    case 'bowl':
+      return [/\bbowl\b/i, /\bkase\b/i];
+    case 'bardak':
+    case 'su bardagi':
+    case 'cup':
+      return [/\bcup\b/i, /\bglass\b/i, /\bbardak\b/i];
+    case 'yemek kasigi':
+    case 'yemek kasik':
+    case 'kasik':
+    case 'tbsp':
+      return [/\btbsp\b/i, /\btablespoon\b/i];
+    case 'cay kasigi':
+    case 'cay kasik':
+    case 'tsp':
+      return [/\btsp\b/i, /\bteaspoon\b/i];
+    case 'porsiyon':
+    case 'serving':
+      return [/\bserving\b/i, /\bportion\b/i, /\bporsiyon\b/i];
+    case 'paket':
+    case 'pack':
+      return [/\bpack(?:age|et)?\b/i, /\bbag\b/i, /\bpouch\b/i, /\bpaket\b/i];
+    case 'kutu':
+    case 'can':
+      return [/\bcan\b/i, /\bcontainer\b/i, /\bcarton\b/i, /\bbox\b/i, /\bkutu\b/i];
+    case 'sise':
+    case 'bottle':
+      return [/\bbottle\b/i, /\bsise\b/i];
+    case 'olcek':
+    case 'scoop':
+      return [/\bscoop\b/i, /\bolcek\b/i];
+    case 'bar':
+      return [/\bbar\b/i];
+    case 'adet':
+    case 'tane':
+    case 'piece':
+    case 'large':
+    case 'medium':
+    case 'small':
+    case 'extra large': {
+      // "çeyrek ekmek" / "yarım ekmek" refers to a whole loaf, never a single slice
+      if (containsAnyKeyword(foldedFood, ['ekmek', 'bread'])) {
+        return [/\bloaf\b/i, /\bwhole\b/i, /\bbaguette\b/i];
+      }
+      return [
+        /\blarge\b/i,
+        /\bmedium\b/i,
+        /\bregular\b/i,
+        /\bwhole\b/i,
+        /\bpiece\b/i,
+        /\begg\b/i,
+        /\bcracker\b/i,
+        /\bitem\b/i,
+        /\beach\b/i,
+        /\bunit\b/i,
+      ];
+    }
+    default:
+      return [];
+  }
+}
+
+function getHouseholdUnitDefault(
+  foldedUnit: string,
+  foldedFood: string,
+  isLiquidClause: boolean
+): { gramsPerUnit: number; isLiquid: boolean } | null {
+  switch (foldedUnit) {
+    case 'kase':
+    case 'bowl':
+      if (containsAnyKeyword(foldedFood, ['corba', 'soup'])) {
+        return { gramsPerUnit: 250, isLiquid: false };
+      }
+      return { gramsPerUnit: 200, isLiquid: false };
+    case 'tabak':
+    case 'plate':
+      return { gramsPerUnit: 250, isLiquid: false };
+    case 'kepce':
+      return { gramsPerUnit: 120, isLiquid: false };
+    case 'su bardagi':
+    case 'bardak':
+    case 'cup':
+      if (
+        isLiquidClause ||
+        containsAnyKeyword(foldedFood, [
+          'ayran',
+          'sut',
+          'milk',
+          'su',
+          'water',
+          'kefir',
+          'cay',
+          'tea',
+          'kahve',
+          'coffee',
+          'limonata',
+          'salgam',
+          'juice',
+          'drink',
+          'kola',
+          'cola',
+          'smoothie',
+          'shake',
+        ])
+      ) {
+        return { gramsPerUnit: 200, isLiquid: true };
+      }
+      return { gramsPerUnit: 180, isLiquid: false };
+    case 'cay bardagi':
+      return { gramsPerUnit: 100, isLiquid: true };
+    case 'fincan':
+    case 'kahve fincani':
+      return { gramsPerUnit: 70, isLiquid: true };
+    case 'yemek kasigi':
+    case 'yemek kasik':
+    case 'kasik':
+    case 'tbsp':
+      if (containsAnyKeyword(foldedFood, ['chia', 'tohum', 'seed', 'susam', 'keten', 'baharat'])) {
+        return { gramsPerUnit: 10, isLiquid: false };
+      }
+      return { gramsPerUnit: 15, isLiquid: false };
+    case 'tatli kasigi':
+    case 'tatli kasik':
+      return { gramsPerUnit: 10, isLiquid: false };
+    case 'cay kasigi':
+    case 'cay kasik':
+    case 'tsp':
+      return { gramsPerUnit: 5, isLiquid: false };
+    case 'dilim':
+    case 'slice':
+      if (containsAnyKeyword(foldedFood, ['ekmek', 'bread'])) {
+        return { gramsPerUnit: 25, isLiquid: false };
+      }
+      return { gramsPerUnit: 30, isLiquid: false };
+    case 'avuc':
+    case 'handful':
+      return { gramsPerUnit: 30, isLiquid: false };
+    case 'olcek':
+    case 'scoop':
+      return { gramsPerUnit: 30, isLiquid: false };
+    case 'porsiyon':
+    case 'serving':
+      return { gramsPerUnit: 150, isLiquid: false };
+    case 'paket':
+    case 'pack':
+      return { gramsPerUnit: 40, isLiquid: false };
+    case 'kutu':
+    case 'can':
+      if (isLiquidClause || containsAnyKeyword(foldedFood, ['kola', 'cola', 'soda', 'drink', 'bira', 'ayran'])) {
+        return { gramsPerUnit: 330, isLiquid: true };
+      }
+      return { gramsPerUnit: 160, isLiquid: false };
+    case 'sise':
+    case 'bottle':
+      if (containsAnyKeyword(foldedFood, ['ayran', 'kefir', 'sut', 'milk'])) {
+        return { gramsPerUnit: 200, isLiquid: true };
+      }
+      return { gramsPerUnit: 330, isLiquid: true };
+    case 'adet':
+    case 'tane':
+    case 'piece': {
+      for (const item of PIECE_GRAM_DEFAULTS) {
+        if (containsAnyKeyword(foldedFood, item.keywords)) {
+          return { gramsPerUnit: item.grams, isLiquid: false };
+        }
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Resolves a human-readable serving assumption ("1 kase = 200 g", "1 adet = 50 g")
+ * for count-based clauses or discrete servings, matching FatSecret's own servings first
+ * and falling back to standard Turkish household weights when FatSecret only provides 100 g.
+ */
+export function resolveServingAssumption(
+  clause: ParsedFoodClause,
+  candidate: ResolvedFoodCandidate
+): {
+  assumption: ServingAssumptionInfo | null;
+  matchedServing: ServingOption | null;
+} {
+  const unitLabel = canonicalizeTurkishUnitLabel(clause.unit);
+  const foldedUnit = foldTurkishDiacritics(clause.unit ?? '');
+  const foldedFood = foldTurkishDiacritics(`${clause.foodName} ${candidate.name}`);
+
+  // 1. Explicit parenthetical per-unit weight written by user (e.g. "1 1/2 porsiyon (200 g) pilav")
+  if (clause.gramsPerUnit !== null && clause.gramsPerUnit > 0 && clause.unit) {
+    return {
+      assumption: {
+        unitLabel,
+        gramsPerUnit: Math.round(clause.gramsPerUnit * 10) / 10,
+        isLiquid: clause.isLiquid,
+        source: 'explicit_parenthetical',
+        displayLabel: formatServingAssumptionDisplay(
+          unitLabel,
+          clause.gramsPerUnit,
+          clause.isLiquid
+        ),
+      },
+      matchedServing: null,
+    };
+  }
+
+  // 2. Count-based clause without explicit grams (e.g. "2 yumurta", "yarim kase yogurt", "3 dilim ekmek")
+  if (clause.count !== null && clause.count > 0 && clause.grams === null) {
+    const matchers = getEnglishServingMatchersForUnit(foldedUnit, foldedFood);
+    if (matchers.length > 0) {
+      for (const re of matchers) {
+        const match = candidate.servings.find(s => {
+          if (isGramBasedServing(s) || isMlBasedServing(s)) return false;
+          const text = `${s.description} ${s.measurementDescription ?? ''}`;
+          return re.test(text);
+        });
+        if (match) {
+          const gramsPerUnit = getServingGramsPerUnit(match);
+          if (gramsPerUnit !== null && gramsPerUnit > 0) {
+            const rounded = Math.round(gramsPerUnit * 10) / 10;
+            return {
+              assumption: {
+                unitLabel,
+                gramsPerUnit: rounded,
+                isLiquid: false,
+                source: 'fatsecret_serving',
+                displayLabel: formatServingAssumptionDisplay(unitLabel, rounded, false),
+              },
+              matchedServing: match,
+            };
+          }
+          const totalMl = getServingTotalMl(match);
+          const baseUnits =
+            typeof match.numberOfUnits === 'number' && match.numberOfUnits > 0
+              ? match.numberOfUnits
+              : 1;
+          if (totalMl !== null && totalMl > 0) {
+            const mlPerUnit = Math.round((totalMl / baseUnits) * 10) / 10;
+            return {
+              assumption: {
+                unitLabel,
+                gramsPerUnit: mlPerUnit,
+                isLiquid: true,
+                source: 'fatsecret_serving',
+                displayLabel: formatServingAssumptionDisplay(unitLabel, mlPerUnit, true),
+              },
+              matchedServing: match,
+            };
+          }
+          // Non-convertible discrete serving (e.g. "1 large" without metricAmount)
+          return {
+            assumption: null,
+            matchedServing: match,
+          };
+        }
+      }
+    }
+
+    // Fallback to Turkish household weight assumption (e.g. "1 kase = 200 g", "1 kase = 250 g" for soup)
+    const household = getHouseholdUnitDefault(foldedUnit, foldedFood, clause.isLiquid);
+    if (household) {
+      return {
+        assumption: {
+          unitLabel,
+          gramsPerUnit: household.gramsPerUnit,
+          isLiquid: household.isLiquid,
+          source: 'household_default',
+          displayLabel: formatServingAssumptionDisplay(
+            unitLabel,
+            household.gramsPerUnit,
+            household.isLiquid
+          ),
+        },
+        matchedServing: null,
+      };
+    }
+  }
+
+  // 3. Selected serving is itself a discrete serving with a gram weight (e.g. "1 cup" = 240 g)
+  if (!isGramBasedServing(candidate.serving) && !isMlBasedServing(candidate.serving)) {
+    const gramsPerUnit = getServingGramsPerUnit(candidate.serving);
+    if (gramsPerUnit !== null && gramsPerUnit > 0) {
+      const servingUnit = canonicalizeTurkishUnitLabel(
+        candidate.serving.measurementDescription || clause.unit || 'porsiyon'
+      );
+      const rounded = Math.round(gramsPerUnit * 10) / 10;
+      return {
+        assumption: {
+          unitLabel: servingUnit,
+          gramsPerUnit: rounded,
+          isLiquid: false,
+          source: 'fatsecret_serving',
+          displayLabel: formatServingAssumptionDisplay(servingUnit, rounded, false),
+        },
+        matchedServing: null,
+      };
+    }
+  }
+
+  return { assumption: null, matchedServing: null };
+}
+
+/**
+ * Formats a concise human-readable serving reference shown next to the gram field
+ * in the confirm sheet (e.g. `"1 kase = 200 g"`, `"1 adet = 50 g"`).
+ */
+export function formatResolvedServingHumanLabel(
+  candidate: ResolvedFoodCandidate | undefined,
+  servingAssumption?: ServingAssumptionInfo | null
+): string | null {
+  if (servingAssumption?.displayLabel) {
+    return servingAssumption.displayLabel;
+  }
+  if (!candidate) return null;
+
+  if (!isGramBasedServing(candidate.serving) && !isMlBasedServing(candidate.serving)) {
+    const gramsPerUnit = getServingGramsPerUnit(candidate.serving);
+    if (gramsPerUnit !== null && gramsPerUnit > 0) {
+      const unitLabel = canonicalizeTurkishUnitLabel(candidate.serving.measurementDescription);
+      return formatServingAssumptionDisplay(unitLabel, Math.round(gramsPerUnit * 10) / 10, false);
+    }
+    return candidate.serving.description || null;
+  }
+
+  // If the food also exposes a familiar discrete serving alongside 100 g (e.g. 1 large = 50 g,
+  // 1 slice = 28 g, 1 cup = 245 g), surface it as helpful context next to the gram field.
+  const discreteServing = candidate.servings.find(s => {
+    if (isGramBasedServing(s) || isMlBasedServing(s)) return false;
+    const g = getServingGramsPerUnit(s);
+    if (g === null || g <= 0) return false;
+    const desc = foldTurkishDiacritics(`${s.description} ${s.measurementDescription ?? ''}`);
+    return /\b(large|medium|slice|cup|bowl|piece|tbsp|tablespoon|serving|scoop|bar)\b/.test(desc);
+  });
+  if (discreteServing) {
+    const g = getServingGramsPerUnit(discreteServing);
+    if (g !== null && g > 0) {
+      const unitLabel = canonicalizeTurkishUnitLabel(discreteServing.measurementDescription);
+      return formatServingAssumptionDisplay(unitLabel, Math.round(g * 10) / 10, false);
+    }
+  }
+
+  return null;
+}
+
+function getPreparationKindFromText(text: string): 'cooked' | 'raw' | 'dry' | null {
+  const combined = foldTurkishDiacritics(text);
+  if (/\b(raw|uncooked|cig)\b/.test(combined)) {
+    return isDryGrainFood(combined) ? 'dry' : 'raw';
+  }
+  if (/\b(dry|dry weight|kuru)\b/.test(combined)) {
+    return 'dry';
+  }
+  if (
+    /\b(cooked|grilled|baked|roasted|boiled|fried|steamed|broiled|braised|stewed|rotisserie|pismis|haslanmis|izgara)\b/.test(
+      combined
+    )
+  ) {
+    return 'cooked';
+  }
+  return null;
+}
+
+const PREP_KIND_LABELS: Record<'cooked' | 'raw' | 'dry', string> = {
+  cooked: 'Pişmiş',
+  raw: 'Çiğ',
+  dry: 'Kuru',
+};
+
+const SELECTION_REASON_LABELS: Record<CandidateSelectionReason, string> = {
+  explicit_text: 'metinde belirtildi',
+  history_preference: 'önceki tercihine göre',
+  user_selected: 'sen seçtin',
+  top_search_match: 'varsayılan eşleşme',
+};
+
+/**
+ * Produces an honest Turkish explanation when a food has BOTH cooked and raw/dry options
+ * (across candidates or servings), stating clearly WHICH preparation was chosen and WHY.
+ */
+export function describePreparationChoice(params: {
+  candidates: readonly ResolvedFoodCandidate[];
+  selectedIndex: number;
+  selectionReason: CandidateSelectionReason;
+}): PreparationChoiceExplanation | null {
+  const { candidates, selectedIndex, selectionReason } = params;
+  const selected = candidates[selectedIndex];
+  if (!selected) return null;
+
+  const availableKinds = new Set<'cooked' | 'raw' | 'dry'>();
+
+  for (const cand of candidates) {
+    if (
+      cand.qualifier.kind === 'cooked' ||
+      cand.qualifier.kind === 'raw' ||
+      cand.qualifier.kind === 'dry'
+    ) {
+      availableKinds.add(cand.qualifier.kind);
+    }
+    for (const s of cand.servings) {
+      const servingKind = getPreparationKindFromText(`${s.description} ${s.measurementDescription ?? ''}`);
+      if (servingKind) {
+        availableKinds.add(servingKind);
+      }
+    }
+  }
+
+  const hasCooked = availableKinds.has('cooked');
+  const hasRawOrDry = availableKinds.has('raw') || availableKinds.has('dry');
+  if (!hasCooked || !hasRawOrDry) {
+    return null;
+  }
+
+  const selectedServingKind = getPreparationKindFromText(
+    `${selected.serving.description} ${selected.serving.measurementDescription ?? ''}`
+  );
+  const chosenKind: 'cooked' | 'raw' | 'dry' | null =
+    selectedServingKind ??
+    (selected.qualifier.kind === 'cooked' ||
+    selected.qualifier.kind === 'raw' ||
+    selected.qualifier.kind === 'dry'
+      ? selected.qualifier.kind
+      : null);
+
+  if (!chosenKind) {
+    return null;
+  }
+
+  const chosenLabel = PREP_KIND_LABELS[chosenKind];
+  const alternativeLabels = [...availableKinds]
+    .filter(k => k !== chosenKind)
+    .map(k => PREP_KIND_LABELS[k]);
+  const reasonLabel = SELECTION_REASON_LABELS[selectionReason];
+
+  const altSuffix =
+    selectionReason === 'top_search_match' && alternativeLabels.length > 0
+      ? ` (${alternativeLabels.join('/')} seçeneği var)`
+      : '';
+
+  return {
+    chosenKind,
+    chosenLabel,
+    alternativeLabels,
+    reasonCode: selectionReason,
+    reasonLabel,
+    summary: `${chosenLabel} seçildi · ${reasonLabel}${altSuffix}`,
+  };
 }
 
 /**
@@ -385,6 +942,23 @@ function isDensityInPlausibleBand(
   return kcalPer100g >= 0 && kcalPer100g <= 950;
 }
 
+function withCandidateServing(
+  candidate: ResolvedFoodCandidate,
+  serving: ServingOption
+): ResolvedFoodCandidate {
+  const density = computeDensityPer100(serving);
+  return {
+    ...candidate,
+    serving,
+    kcalPer100g: density.kcalPer100,
+    proteinPer100g: density.proteinPer100,
+    carbsPer100g: density.carbsPer100,
+    fatPer100g: density.fatPer100,
+    supportsGrams: supportsGramConversion(serving),
+    isMlBased: isMlBasedServing(serving),
+  };
+}
+
 /**
  * Applies the 6 confidence gates from `docs/nutrition-logging-ui.md` §2.4
  * to classify an item as `auto_accepted`, `needs_review`, or `unresolved`.
@@ -404,6 +978,9 @@ export function evaluateConfidenceGates(params: {
   grams: number;
   count: number;
   inputMode: 'grams' | 'count';
+  servingAssumption: ServingAssumptionInfo | null;
+  selectionReason: CandidateSelectionReason;
+  preparationChoice: PreparationChoiceExplanation | null;
 } {
   const { clause, resolvedQuery, wasAliased, candidates, preference } = params;
 
@@ -417,52 +994,81 @@ export function evaluateConfidenceGates(params: {
       grams: clause.grams ?? DEFAULT_FALLBACK_GRAMS,
       count: clause.count ?? 1,
       inputMode: 'grams',
+      servingAssumption: null,
+      selectionReason: 'top_search_match',
+      preparationChoice: null,
     };
   }
 
+  let selectionReason: CandidateSelectionReason = 'top_search_match';
+
   // Gate 6: Personal History Fast-Track — promote previously confirmed food to index 0
-  let orderedCandidates = candidates;
   let historyFastTracked = false;
   if (preference && preference.count >= 2) {
     const prefIdx = candidates.findIndex(c => c.foodId === preference.foodId);
     if (prefIdx >= 0) {
       historyFastTracked = true;
+      selectionReason = 'history_preference';
       if (prefIdx > 0) {
         const chosen = candidates[prefIdx];
-        orderedCandidates = [chosen, ...candidates.filter((_, idx) => idx !== prefIdx)];
-        // Mutate candidates array in-place order so caller sees promoted candidate at index 0
-        candidates.splice(0, candidates.length, ...orderedCandidates);
+        const reordered = [chosen, ...candidates.filter((_, idx) => idx !== prefIdx)];
+        candidates.splice(0, candidates.length, ...reordered);
       }
-      // Also restore preferred serving if present on that food
       const preferredServing = candidates[0].servings.find(
         s => s.servingId === preference.servingId
       );
       if (preferredServing) {
-        const density = computeDensityPer100(preferredServing);
-        candidates[0] = {
-          ...candidates[0],
-          serving: preferredServing,
-          kcalPer100g: density.kcalPer100,
-          proteinPer100g: density.proteinPer100,
-          carbsPer100g: density.carbsPer100,
-          fatPer100g: density.fatPer100,
-          supportsGrams: supportsGramConversion(preferredServing),
-          isMlBased: isMlBasedServing(preferredServing),
-        };
+        candidates[0] = withCandidateServing(candidates[0], preferredServing);
       }
     }
+  }
+
+  // Explicit preparation state in user text (e.g. "çiğ tavuk", "haşlanmış tavuk", "kuru makarna")
+  if (!historyFastTracked && clause.explicitState !== null) {
+    const stateIdx = candidates.findIndex(c => c.qualifier.kind === clause.explicitState);
+    if (stateIdx >= 0) {
+      selectionReason = 'explicit_text';
+      if (stateIdx > 0) {
+        const chosen = candidates[stateIdx];
+        const reordered = [chosen, ...candidates.filter((_, idx) => idx !== stateIdx)];
+        candidates.splice(0, candidates.length, ...reordered);
+      }
+    }
+  }
+
+  // Resolve discrete serving / Turkish household unit assumption for count-based clauses
+  const { assumption: servingAssumption, matchedServing } = resolveServingAssumption(
+    clause,
+    candidates[0]
+  );
+
+  // When a count-without-grams clause matched a discrete FatSecret serving (e.g. "2 yumurta" -> "1 large" = 50 g),
+  // bind that serving on candidate[0] so gramToUnits / count logging matches FatSecret cleanly.
+  if (matchedServing && !historyFastTracked && clause.count !== null && clause.grams === null) {
+    candidates[0] = withCandidateServing(candidates[0], matchedServing);
   }
 
   const top = candidates[0];
   const isCustomBoundTop = top.foodType === CUSTOM_FOOD_TYPE;
   const supportsWeightInput = top.supportsGrams || (clause.isLiquid && top.isMlBased);
   const inputMode: 'grams' | 'count' = supportsWeightInput ? 'grams' : 'count';
-  const effectiveGrams =
-    clause.grams !== null && clause.grams > 0
-      ? clause.grams
-      : DEFAULT_FALLBACK_GRAMS;
+
   const effectiveCount =
     clause.count !== null && clause.count > 0 ? clause.count : 1;
+
+  let effectiveGrams: number;
+  if (clause.grams !== null && clause.grams > 0) {
+    effectiveGrams = clause.grams;
+  } else if (
+    clause.count !== null &&
+    clause.count > 0 &&
+    servingAssumption &&
+    servingAssumption.gramsPerUnit > 0
+  ) {
+    effectiveGrams = Math.round(clause.count * servingAssumption.gramsPerUnit * 10) / 10;
+  } else {
+    effectiveGrams = DEFAULT_FALLBACK_GRAMS;
+  }
 
   const estimatedMacros = computeMacrosForAmount(
     top.serving,
@@ -472,6 +1078,39 @@ export function evaluateConfidenceGates(params: {
   const estimatedKcal = estimatedMacros.calories;
 
   const spreadOver25 = hasCandidateDensitySpread(candidates, 0.25);
+  const preparationChoice = describePreparationChoice({
+    candidates,
+    selectedIndex: 0,
+    selectionReason,
+  });
+
+  const makeDecision = (overrides: {
+    status: ConfirmItemStatus;
+    reviewReasonCode?: ReviewReasonCode;
+    reviewReasonLabel?: string;
+    hasDensitySpreadOver25Pct?: boolean;
+  }) => ({
+    status: overrides.status,
+    selectedIndex: 0,
+    reviewReasonCode: overrides.reviewReasonCode,
+    reviewReasonLabel: overrides.reviewReasonLabel,
+    hasDensitySpreadOver25Pct: overrides.hasDensitySpreadOver25Pct ?? spreadOver25,
+    grams: effectiveGrams,
+    count: effectiveCount,
+    inputMode,
+    servingAssumption,
+    selectionReason,
+    preparationChoice,
+  });
+
+  // Gate 0: Malformed quantity explicitly rejected by parser (e.g. "1,2,3 dilim ekmek")
+  if (clause.invalidQuantity) {
+    return makeDecision({
+      status: 'needs_review',
+      reviewReasonCode: 'VERIFY_QUANTITY',
+      reviewReasonLabel: 'Geçersiz miktar',
+    });
+  }
 
   // Gate 1: Quantity & Unit Gate
   const hasExplicitWeight = clause.grams !== null && clause.grams > 0;
@@ -480,6 +1119,7 @@ export function evaluateConfidenceGates(params: {
     hasExplicitCount &&
     (inputMode === 'count' ||
       (clause.grams !== null && clause.grams > 0) ||
+      Boolean(servingAssumption) ||
       top.servings.some(s => {
         const desc = foldTurkishDiacritics(`${s.description} ${s.measurementDescription ?? ''}`);
         const u = foldTurkishDiacritics(clause.unit ?? '');
@@ -488,54 +1128,30 @@ export function evaluateConfidenceGates(params: {
 
   const gate1Passed = hasExplicitWeight || countMatchesServing;
   if (!gate1Passed) {
-    return {
+    return makeDecision({
       status: 'needs_review',
-      selectedIndex: 0,
       reviewReasonCode: 'VERIFY_QUANTITY',
       reviewReasonLabel: 'Miktarı doğrula',
-      hasDensitySpreadOver25Pct: spreadOver25,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    });
   }
 
   // Gate 5c: Typo guard (> 1,200 kcal or > 1,000 g on a single item — NEVER bypassed by history!)
   if (estimatedKcal > 1200 || (inputMode === 'grams' && effectiveGrams > 1000)) {
-    return {
+    return makeDecision({
       status: 'needs_review',
-      selectedIndex: 0,
       reviewReasonCode: 'HIGH_QUANTITY',
       reviewReasonLabel: 'Yüksek miktar',
-      hasDensitySpreadOver25Pct: spreadOver25,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    });
   }
 
   // Gate 5a: Small-item fast-pass (<= 45 kcal AND <= 30 g, e.g. "15 g sriracha")
   if (inputMode === 'grams' && effectiveGrams <= 30 && estimatedKcal <= 45) {
-    return {
-      status: 'auto_accepted',
-      selectedIndex: 0,
-      hasDensitySpreadOver25Pct: spreadOver25,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    return makeDecision({ status: 'auto_accepted' });
   }
 
   // Gate 6: Personal History Fast-Track bypasses Gates 2, 3, and 4
   if (historyFastTracked) {
-    return {
-      status: 'auto_accepted',
-      selectedIndex: 0,
-      hasDensitySpreadOver25Pct: spreadOver25,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    return makeDecision({ status: 'auto_accepted' });
   }
 
   // Gate 2: Branded vs Generic Gate (user-defined local Custom food bound to the brand counts as matched)
@@ -546,16 +1162,11 @@ export function evaluateConfidenceGates(params: {
       (top.foodType === 'Brand' || isCustomBoundTop) &&
       topBrandText.includes(foldedBrand);
     if (!brandMatched) {
-      return {
+      return makeDecision({
         status: 'needs_review',
-        selectedIndex: 0,
         reviewReasonCode: 'BRAND_MISMATCH',
         reviewReasonLabel: 'Marka eşleşmedi',
-        hasDensitySpreadOver25Pct: spreadOver25,
-        grams: effectiveGrams,
-        count: effectiveCount,
-        inputMode,
-      };
+      });
     }
   } else if (top.foodType === 'Brand') {
     const bestGeneric = candidates.find(c => c.foodType !== 'Brand' && c.kcalPer100g !== null);
@@ -565,16 +1176,11 @@ export function evaluateConfidenceGates(params: {
       top.kcalPer100g !== null &&
       Math.abs(top.kcalPer100g - bestGeneric.kcalPer100g) / bestGeneric.kcalPer100g > 0.15
     ) {
-      return {
+      return makeDecision({
         status: 'needs_review',
-        selectedIndex: 0,
         reviewReasonCode: 'BRAND_MISMATCH',
         reviewReasonLabel: 'Marka eşleşmedi',
-        hasDensitySpreadOver25Pct: spreadOver25,
-        grams: effectiveGrams,
-        count: effectiveCount,
-        inputMode,
-      };
+      });
     }
   }
 
@@ -583,16 +1189,12 @@ export function evaluateConfidenceGates(params: {
   const stapleInfo = isHighVarianceStaple(combinedText);
   if (clause.explicitState === null && spreadOver25 && !isCustomBoundTop) {
     const isDryGrain = stapleInfo.isDryGrain || candidates.some(c => c.qualifier.kind === 'dry');
-    return {
+    return makeDecision({
       status: 'needs_review',
-      selectedIndex: 0,
       reviewReasonCode: isDryGrain ? 'DRY_COOKED_AMBIGUOUS' : 'COOKED_RAW_AMBIGUOUS',
       reviewReasonLabel: isDryGrain ? 'Kuru / pişmiş?' : 'Pişmiş / çiğ?',
       hasDensitySpreadOver25Pct: true,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    });
   }
 
   // Gate 4: Kcal-Density Confidence + content-word overlap check (F-06)
@@ -609,16 +1211,11 @@ export function evaluateConfidenceGates(params: {
       0.2;
 
   if (!wordMatch || !densityPlausible || top2SpreadOver20) {
-    return {
+    return makeDecision({
       status: 'needs_review',
-      selectedIndex: 0,
       reviewReasonCode: 'CALORIE_SPREAD',
       reviewReasonLabel: 'Kalori farkı',
-      hasDensitySpreadOver25Pct: spreadOver25,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    });
   }
 
   // Gate 5b: Large-item guard (>= 350 kcal or >= 250 g requires alias/history/custom hit)
@@ -627,26 +1224,14 @@ export function evaluateConfidenceGates(params: {
     !wasAliased &&
     !isCustomBoundTop
   ) {
-    return {
+    return makeDecision({
       status: 'needs_review',
-      selectedIndex: 0,
       reviewReasonCode: 'HIGH_QUANTITY',
       reviewReasonLabel: 'Yüksek miktar',
-      hasDensitySpreadOver25Pct: spreadOver25,
-      grams: effectiveGrams,
-      count: effectiveCount,
-      inputMode,
-    };
+    });
   }
 
-  return {
-    status: 'auto_accepted',
-    selectedIndex: 0,
-    hasDensitySpreadOver25Pct: spreadOver25,
-    grams: effectiveGrams,
-    count: effectiveCount,
-    inputMode,
-  };
+  return makeDecision({ status: 'auto_accepted' });
 }
 
 export interface ResolveFoodClauseOptions {
@@ -741,6 +1326,9 @@ export async function resolveFoodClause(
     inputMode: decision.inputMode,
     candidates,
     selectedCandidateIndex: decision.selectedIndex,
+    ...(decision.servingAssumption ? { servingAssumption: decision.servingAssumption } : {}),
+    selectionReason: decision.selectionReason,
+    ...(decision.preparationChoice ? { preparationChoice: decision.preparationChoice } : {}),
     ...(selectedCandidate?.foodType === CUSTOM_FOOD_TYPE
       ? { entryNameOverride: selectedCandidate.name }
       : {}),
@@ -792,6 +1380,7 @@ export async function resolveMealInput(
 /**
  * Hydrates yesterday's diary entries for a meal directly into `ConfirmItem[]`
  * with zero `/search` calls (UI spec §5.2 "Dünün aynısı").
+ * Always routes through the confirm sheet — never performs a silent write.
  */
 export function buildConfirmItemsFromDiaryEntries(
   entries: readonly DiaryEntry[],
@@ -873,4 +1462,23 @@ export function buildConfirmItemsFromDiaryEntries(
       entryNameOverride: entry.name,
     };
   });
+}
+
+/**
+ * Per-meal "Dünün aynısı" helper: strictly scopes copy to a single `MealType`
+ * from yesterday's verified diary and builds `ConfirmItem[]` for the confirm sheet.
+ * Never performs a silent write and never copies entries from other meals.
+ */
+export function buildMealRepeatConfirmItems(
+  yesterdayDiary: DiaryDay | null | undefined,
+  meal: MealType
+): ConfirmItem[] {
+  if (!yesterdayDiary || yesterdayDiary.verificationStatus === 'unverified') {
+    return [];
+  }
+  const mealEntries = yesterdayDiary.meals[meal] ?? [];
+  if (mealEntries.length === 0) {
+    return [];
+  }
+  return buildConfirmItemsFromDiaryEntries(mealEntries, meal);
 }

@@ -4,6 +4,7 @@ import {
   parseFoodClause,
   parseMealInput,
   splitMealInput,
+  unitDisplayLabel,
 } from '../src/services/fatsecret/parser';
 
 describe('Turkish meal input splitter & parser', () => {
@@ -170,5 +171,323 @@ describe('Turkish meal input splitter & parser', () => {
     expect(foldTurkishDiacritics('Ispanak Öğle Çiğ Süt Şeker')).toBe(
       'ispanak ogle cig sut seker'
     );
+  });
+
+  // --- Hardened Turkish Parser Coverage ---
+
+  it('parses Turkish fractions and halves ("yarim", "ceyrek", "1.5 dilim", "2,5 kasik") with exact parse trees', () => {
+    expect(parseFoodClause('yarim kase yogurt')).toEqual({
+      raw: 'yarim kase yogurt',
+      foodName: 'yogurt',
+      normalizedClause: 'yogurt',
+      grams: null,
+      count: 0.5,
+      unit: 'kase',
+      gramsPerUnit: null,
+      isLiquid: false,
+      category: 'generic',
+      matchedBrand: null,
+      explicitState: null,
+    });
+
+    expect(parseFoodClause('ceyrek ekmek')).toEqual({
+      raw: 'ceyrek ekmek',
+      foodName: 'ekmek',
+      normalizedClause: 'ekmek',
+      grams: null,
+      count: 0.25,
+      unit: 'adet',
+      gramsPerUnit: null,
+      isLiquid: false,
+      category: 'generic',
+      matchedBrand: null,
+      explicitState: null,
+    });
+
+    expect(parseFoodClause('1.5 dilim ekmek')).toMatchObject({
+      grams: null,
+      count: 1.5,
+      unit: 'dilim',
+      foodName: 'ekmek',
+      normalizedClause: 'ekmek',
+    });
+
+    expect(parseFoodClause('2,5 kasik labne')).toMatchObject({
+      grams: null,
+      count: 2.5,
+      foodName: 'labne',
+      normalizedClause: 'labne',
+    });
+    // unit stays folded for matching; unitDisplayLabel gives the Turkish form for the UI
+    expect(parseFoodClause('2,5 kasik labne').unit).toBe('kasik');
+    expect(unitDisplayLabel(parseFoodClause('2,5 kasik labne').unit)).toBe('yemek kaşığı');
+
+    expect(parseFoodClause('üç çeyrek bardak ayran')).toMatchObject({
+      grams: null,
+      count: 0.75,
+      unit: 'bardak',
+      isLiquid: true,
+      foodName: 'ayran',
+      normalizedClause: 'ayran',
+    });
+
+    // Protect "yarım yağlı süt" (semi-skimmed milk) from turning "yarım" into 0.5!
+    expect(parseFoodClause('200 ml yarım yağlı süt')).toMatchObject({
+      grams: 200,
+      count: null,
+      unit: 'ml',
+      isLiquid: true,
+      foodName: 'yarım yağlı süt',
+    });
+    expect(parseFoodClause('yarım yağlı süt')).toMatchObject({
+      grams: null,
+      count: null,
+      foodName: 'yarım yağlı süt',
+    });
+  });
+
+  it('handles Turkish decimal comma and dot interchangeably and rejects nonsense like "1,2,3"', () => {
+    const withDot = parseFoodClause('1.5 dilim ekmek');
+    const withComma = parseFoodClause('1,5 dilim ekmek');
+    expect(withDot.count).toBe(1.5);
+    expect(withComma.count).toBe(1.5);
+    expect(withDot.unit).toBe(withComma.unit);
+
+    expect(parseFoodClause('0.25 kg tavuk gogsu').grams).toBe(250);
+    expect(parseFoodClause('0,25 kg tavuk gogsu').grams).toBe(250);
+
+    // Nonsense multi-separator numbers must NOT split and must set invalidQuantity
+    const nonsenseMeal = parseMealInput('1,2,3 dilim ekmek');
+    expect(nonsenseMeal).toHaveLength(1);
+    expect(nonsenseMeal[0]).toMatchObject({
+      raw: '1,2,3 dilim ekmek',
+      grams: null,
+      count: null,
+      invalidQuantity: '1,2,3',
+    });
+
+    expect(parseFoodClause('1.2.3 g tavuk')).toMatchObject({
+      grams: null,
+      count: null,
+      invalidQuantity: '1.2.3',
+    });
+
+    expect(parseFoodClause('1,2.3 g pirinc')).toMatchObject({
+      grams: null,
+      count: null,
+      invalidQuantity: '1,2.3',
+    });
+
+    expect(parseFoodClause('tavuk 1,2,3 g')).toMatchObject({
+      grams: null,
+      count: null,
+      invalidQuantity: '1,2,3',
+    });
+
+    expect(parseFoodClause('1,2,3')).toMatchObject({
+      grams: null,
+      count: null,
+      invalidQuantity: '1,2,3',
+    });
+  });
+
+  it('parses ranges ("150-200 g tavuk", "2-3 yumurta") to midpoint while preserving both bounds', () => {
+    expect(parseFoodClause('150-200 g tavuk')).toEqual({
+      raw: '150-200 g tavuk',
+      foodName: 'tavuk',
+      normalizedClause: 'tavuk',
+      grams: 175,
+      count: null,
+      unit: 'g',
+      gramsPerUnit: null,
+      isLiquid: false,
+      category: 'generic',
+      matchedBrand: null,
+      explicitState: null,
+      quantityRange: { min: 150, max: 200, midpoint: 175, kind: 'grams' },
+    });
+
+    expect(parseFoodClause('150-200g tavuk gogsu')).toMatchObject({
+      grams: 175,
+      foodName: 'tavuk gogsu',
+      quantityRange: { min: 150, max: 200, midpoint: 175, kind: 'grams' },
+    });
+
+    expect(parseFoodClause('tavuk gogsu 150-200g')).toMatchObject({
+      grams: 175,
+      foodName: 'tavuk gogsu',
+      quantityRange: { min: 150, max: 200, midpoint: 175, kind: 'grams' },
+    });
+
+    expect(parseFoodClause('2-3 yumurta')).toMatchObject({
+      grams: null,
+      count: 2.5,
+      unit: 'adet',
+      foodName: 'yumurta',
+      quantityRange: { min: 2, max: 3, midpoint: 2.5, kind: 'count' },
+    });
+
+    expect(parseFoodClause('0,5-1 kase yogurt')).toMatchObject({
+      grams: null,
+      count: 0.75,
+      unit: 'kase',
+      foodName: 'yogurt',
+      quantityRange: { min: 0.5, max: 1, midpoint: 0.75, kind: 'count' },
+    });
+  });
+
+  it('parses counts without grams ("2 yumurta", "3 dilim ekmek", "1 kase corba") cleanly', () => {
+    expect(parseFoodClause('2 yumurta')).toEqual({
+      raw: '2 yumurta',
+      foodName: 'yumurta',
+      normalizedClause: 'yumurta',
+      grams: null,
+      count: 2,
+      unit: 'adet',
+      gramsPerUnit: null,
+      isLiquid: false,
+      category: 'generic',
+      matchedBrand: null,
+      explicitState: null,
+    });
+
+    expect(parseFoodClause('3 dilim ekmek')).toEqual({
+      raw: '3 dilim ekmek',
+      foodName: 'ekmek',
+      normalizedClause: 'ekmek',
+      grams: null,
+      count: 3,
+      unit: 'dilim',
+      gramsPerUnit: null,
+      isLiquid: false,
+      category: 'generic',
+      matchedBrand: null,
+      explicitState: null,
+    });
+
+    expect(parseFoodClause('1 kase corba')).toEqual({
+      raw: '1 kase corba',
+      foodName: 'corba',
+      normalizedClause: 'corba',
+      grams: null,
+      count: 1,
+      unit: 'kase',
+      gramsPerUnit: null,
+      isLiquid: false,
+      category: 'generic',
+      matchedBrand: null,
+      explicitState: null,
+    });
+
+    expect(parseFoodClause('1 bardak aYRAN')).toMatchObject({
+      grams: null,
+      count: 1,
+      unit: 'bardak',
+      isLiquid: true,
+      foodName: 'aYRAN',
+      normalizedClause: 'ayran',
+    });
+  });
+
+  it('parses Turkish number words ("bir", "iki", "uc") and "bucuk" combinations', () => {
+    expect(parseFoodClause('bir kase ev yapimi yogurt')).toMatchObject({
+      count: 1,
+      unit: 'kase',
+      grams: null,
+      foodName: 'ev yapimi yogurt',
+      normalizedClause: 'ev yapimi yogurt',
+    });
+
+    expect(parseFoodClause('iki yumurta')).toMatchObject({
+      count: 2,
+      unit: 'adet',
+      grams: null,
+      foodName: 'yumurta',
+    });
+
+    expect(parseFoodClause('uc dilim ekmek')).toMatchObject({
+      count: 3,
+      unit: 'dilim',
+      grams: null,
+      foodName: 'ekmek',
+    });
+
+    expect(parseFoodClause('bir bucuk kase yogurt')).toMatchObject({
+      count: 1.5,
+      unit: 'kase',
+      grams: null,
+      foodName: 'yogurt',
+    });
+
+    expect(parseFoodClause('iki bucuk dilim ekmek')).toMatchObject({
+      count: 2.5,
+      unit: 'dilim',
+      grams: null,
+      foodName: 'ekmek',
+    });
+
+    expect(parseFoodClause('1 bucuk bardak ayran')).toMatchObject({
+      count: 1.5,
+      unit: 'bardak',
+      isLiquid: true,
+      grams: null,
+      foodName: 'ayran',
+    });
+
+    expect(parseFoodClause('bucuk ekmek')).toMatchObject({
+      count: 0.5,
+      unit: 'adet',
+      grams: null,
+      foodName: 'ekmek',
+    });
+  });
+
+  it('splits multiple items with NO commas ("200g tavuk 150g pilav 1 kase yogurt") into exact parse trees', () => {
+    const clauses = parseMealInput('200g tavuk 150g pilav 1 kase yogurt');
+    expect(clauses).toHaveLength(3);
+    expect(clauses[0]).toMatchObject({
+      raw: '200g tavuk',
+      grams: 200,
+      unit: 'g',
+      foodName: 'tavuk',
+    });
+    expect(clauses[1]).toMatchObject({
+      raw: '150g pilav',
+      grams: 150,
+      unit: 'g',
+      foodName: 'pilav',
+    });
+    expect(clauses[2]).toMatchObject({
+      raw: '1 kase yogurt',
+      grams: null,
+      count: 1,
+      unit: 'kase',
+      foodName: 'yogurt',
+    });
+
+    const fourItems = parseMealInput('yarim kase yogurt 2 yumurta 1 domates 1 salatalik');
+    expect(fourItems).toHaveLength(4);
+    expect(fourItems.map(c => ({ foodName: c.foodName, count: c.count, unit: c.unit }))).toEqual([
+      { foodName: 'yogurt', count: 0.5, unit: 'kase' },
+      { foodName: 'yumurta', count: 2, unit: 'adet' },
+      { foodName: 'domates', count: 1, unit: 'adet' },
+      { foodName: 'salatalik', count: 1, unit: 'adet' },
+    ]);
+
+    const withRangeNoComma = parseMealInput('150-200 g tavuk 100g basmati pirinc 20g chia');
+    expect(withRangeNoComma).toHaveLength(3);
+    expect(withRangeNoComma[0]).toMatchObject({
+      grams: 175,
+      foodName: 'tavuk',
+      quantityRange: { min: 150, max: 200, midpoint: 175, kind: 'grams' },
+    });
+    expect(withRangeNoComma[1]).toMatchObject({ grams: 100, foodName: 'basmati pirinc' });
+    expect(withRangeNoComma[2]).toMatchObject({ grams: 20, foodName: 'chia' });
+
+    // Must NOT mistakenly split trailing weight off a single item
+    expect(splitMealInput('tavuk göğsü 180g')).toEqual(['tavuk göğsü 180g']);
+    expect(splitMealInput('2 yemek kaşığı zeytinyağı (20g)')).toEqual([
+      '2 yemek kaşığı zeytinyağı (20g)',
+    ]);
   });
 });

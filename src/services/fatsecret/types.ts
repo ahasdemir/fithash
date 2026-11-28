@@ -336,8 +336,31 @@ export interface EntryRowMutationState {
 }
 
 /**
+ * Persisted favorite food record pinned by the user (max 5).
+ * Stored in AsyncStorage independently of diary entries so deleting a diary entry
+ * never removes a pinned favorite.
+ */
+export interface FavoriteFoodRecord {
+  key: string;
+  foodId: string;
+  servingId?: string;
+  name: string;
+  brandName?: string;
+  lastAmountLabel: string;
+  lastUnits?: number;
+  lastServingDescription?: string;
+  lastCalories?: number;
+  lastProtein?: number;
+  lastCarbs?: number;
+  lastFat?: number;
+  isCustom: boolean;
+  customFoodId?: string;
+  pinnedAt: number;
+}
+
+/**
  * Ranked recent/frequent food item derived exclusively from the cached 14-day window
- * (zero network calls) for one-tap composer prefill.
+ * + AsyncStorage favorites (zero network calls) for one-tap confirm-sheet re-logging.
  */
 export interface RecentFrequentFood {
   key: string;
@@ -360,11 +383,35 @@ export interface RecentFrequentFood {
   /** True when matched to a local CustomBrandedFood ("Özel Kayıt"). */
   isCustom: boolean;
   customFoodId?: string;
+  /** Last logged numeric amount for instant one-tap confirm sheet hydration. */
+  lastUnits?: number;
+  /** Raw serving description from the most recent log entry. */
+  lastServingDescription?: string;
+  /** Last logged macro values for instant confirm-sheet preview without network calls. */
+  lastCalories?: number;
+  lastProtein?: number;
+  lastCarbs?: number;
+  lastFat?: number;
+  /** True when pinned as a favorite (ranks first in recents with a star). */
+  isFavorite?: boolean;
+  /** Epoch ms timestamp when pinned as a favorite. */
+  favoritePinnedAt?: number;
 }
 
 // --- Confirm-and-Log Domain Types ---
 
 export type ExplicitCookingState = 'cooked' | 'raw' | 'dry' | null;
+
+/**
+ * Parsed quantity range (e.g. "150-200 g tavuk" -> min: 150, max: 200, midpoint: 175).
+ * Confirm sheet fills midpoint and surfaces both bounds as quick-select chips.
+ */
+export interface ParsedQuantityRange {
+  min: number;
+  max: number;
+  midpoint: number;
+  kind: 'grams' | 'count';
+}
 
 export interface ParsedFoodClause {
   raw: string;
@@ -379,6 +426,10 @@ export interface ParsedFoodClause {
   category: 'branded' | 'generic';
   matchedBrand: string | null;
   explicitState: ExplicitCookingState;
+  /** Populated when user entered a range such as "150-200 g tavuk" or "2-3 yumurta". */
+  quantityRange?: ParsedQuantityRange | null;
+  /** Populated when a malformed numeric token (e.g. "1,2,3") was rejected. */
+  invalidQuantity?: string | null;
 }
 
 export type FoodQualifierKind = 'cooked' | 'raw' | 'dry' | 'brand' | 'sauce' | 'generic';
@@ -433,6 +484,39 @@ export interface DuplicateMatchInfo {
   meal: MealType;
 }
 
+/**
+ * Human-readable assumption explaining what one discrete serving unit resolved to
+ * (e.g. "1 kase = 200 g" or "1 adet = 50 g").
+ */
+export interface ServingAssumptionInfo {
+  unitLabel: string;
+  gramsPerUnit: number;
+  isLiquid: boolean;
+  source: 'fatsecret_serving' | 'household_default' | 'explicit_parenthetical';
+  /** Human-readable Turkish label displayed next to the gram input, e.g. "1 kase = 200 g". */
+  displayLabel: string;
+}
+
+export type CandidateSelectionReason =
+  | 'explicit_text'
+  | 'history_preference'
+  | 'user_selected'
+  | 'top_search_match';
+
+/**
+ * Explanation surfaced in the confirm sheet when a food has both raw/dry and cooked
+ * servings or candidates, stating clearly which one was chosen and why.
+ */
+export interface PreparationChoiceExplanation {
+  chosenKind: 'cooked' | 'raw' | 'dry';
+  chosenLabel: string;
+  alternativeLabels: string[];
+  reasonCode: CandidateSelectionReason;
+  reasonLabel: string;
+  /** Full Turkish summary line, e.g. "Pişmiş seçildi · metinde belirtildi". */
+  summary: string;
+}
+
 export interface ConfirmItem {
   id: string;
   idempotencyKey: string;
@@ -451,6 +535,14 @@ export interface ConfirmItem {
   inputMode: 'grams' | 'count';
   candidates: ResolvedFoodCandidate[];
   selectedCandidateIndex: number;
+  /** Human-readable unit assumption (e.g. "1 kase = 200 g" or "1 adet = 50 g"). */
+  servingAssumption?: ServingAssumptionInfo | null;
+  /** Why the currently selected candidate was chosen (for raw/cooked transparency). */
+  selectionReason?: CandidateSelectionReason;
+  /** Surfaced when both raw/dry and cooked options exist for this food. */
+  preparationChoice?: PreparationChoiceExplanation | null;
+  /** When true (e.g. one-tap re-log from recents), confirm sheet focuses & selects the amount field. */
+  autoFocusAmount?: boolean;
   /** Populated when status === 'written'. */
   writtenEntryId?: string;
   /** Populated when status === 'failed'. */
