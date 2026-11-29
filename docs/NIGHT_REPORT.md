@@ -39,10 +39,11 @@ Branch `feat/nutrition-readonly`. Commits: `d5c7adb` → `c962f41` → `11b0f3c`
 
 ## Caveats — read these
 
-1. **Recent-chip tap is unverified by automation.** The handler is wired and the served bundle
-   contains it, but my synthetic clicks on that chip produce no confirm sheet while clicks on rows
-   and buttons elsewhere work. Likely the same harness limitation that made "Çözümle" look dead
-   until you pressed it. If a tap does nothing, say so and it is a five-minute fix.
+1. **Recent-chip tap works (verified).** A single tap on `Tavuk Göğsü Eti · 180 g` opens the
+   confirm sheet with the stored amount pre-filled — 180 g → 198 kcal at 110 kcal/100 g — and
+   cancelling writes nothing (today's diary stayed at 0 entries). Note for future debugging: on
+   the emulated web viewport, synthetic coordinate clicks silently miss that chip while a DOM
+   `.click()` on the button fires it, so a "dead" control here can be a harness artefact.
 2. **Offline badge only appears after a failed fetch.** With a cache younger than the TTL the app
    renders it without any indicator — correct behaviour, but the badge is not proof of connectivity
    when the cache is fresh.
