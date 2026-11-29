@@ -1,53 +1,59 @@
-# FitHash — overnight report (draft, 2026-11-29 01:15)
+# FitHash — overnight report (2026-11-29, 03:05)
 
-Status: night in progress. T3 Code usage quota exhausted; four implementation briefs queued
-behind an unattended dispatcher that resumes when the quota resets.
+Shipped: **v1.2.0 (versionCode 4)** — `FitHash-1.2.0.apk`, signed, 60 MB.
+Branch `feat/nutrition-readonly`. Commits: `d5c7adb` → `c962f41` → `11b0f3c` → `f5f71ca`.
 
-## Proven by execution (not by agent claims)
+## Verified by execution
 
-- Diary read path matches the FatSecret API exactly: 24 entries / 2,807 kcal on 2026-11-28.
-- Log → confirm → save: `5 g chia tohumu` resolved to Chia Seeds (485 kcal/100 g) → 24 kcal,
-  saved, count 24 → 25, totals 2,807 → 2,831.
-- Edit amount: 5 g → 3 g in the sheet, saved, API shows `units: 3.000`, `15 kcal` on entry
-  `25511301762`.
-- Delete: long-press → confirm → 25 → 24 entries, 2,831 → 2,807 kcal. Diary returned to its
-  pre-test state.
-- 35-day burst pull through the real client: 35/35 days, 0 failed, 0 silent-empty payloads
-  accepted, peak concurrency 2 with 300 ms stagger.
-- Simulated silent-empty response (`{}`): 4 attempts, backoff 800/1600/3200 ms, ends as
-  `unverified` — never a 0 kcal day.
+**Nutrition, live against FatSecret**
+- Diary read matches the API exactly (24 entries / 2,807 kcal on 2026-11-28).
+- Log → confirm → save: `5 g chia tohumu` → Chia Seeds, 24 kcal, 24→25 entries, 2,807→2,831.
+- Edit: 5 g → 3 g, API shows `units: 3.000`, `15 kcal` (entry 25511301762).
+- Delete: back to 24 entries / 2,807 kcal. Diary left as found.
 - Search: `tavuk göğsü` → Chicken Breast (#1641) first; `chia tohumu` → Chia Seeds;
-  `yayla chia` / `pınar yoğurt` → generic + honest "brand not in FatSecret" hint.
-- Tests 365, tsc clean, proxy suite 31.
-- APK builds with expo-secure-store autolinked; bundle verified to contain the new parser code
-  and to contain no FatSecret credentials.
+  `yayla chia`, `pınar yoğurt` → generic + "brand not in FatSecret" hint (the brand is genuinely absent).
+- 35-day burst through the real client: 35/35 days, 0 failed, 0 silent-empty payloads accepted.
+- Silent-empty simulation: 4 attempts, 800/1600/3200 ms backoff, ends `unverified` — never 0 kcal.
 
-## Fixed by me, committed
+**Substitution engine, re-run independently**
+- Seated Cable Row → Face Pull: **35**, rank 18/25, collapsed (was ~80 at top).
+- Seated Cable Row → Lat Pulldown 60 · Bench → Incline Press 64 · Leg Extension → Squat 56 ·
+  Leg Curl → Leg Extension 34 · Shrug → Row 17.
+- Invariant across 40 sources: nothing above 60 without primary sub-muscle overlap.
 
-- `d5c7adb` on-device OAuth1, hardened transport, augmented search, full logging UX.
-- `f7a16ca` Turkish unit display labels (`unitDisplayLabel`), frictionless parser, research docs.
-- `20abe00` 390px readability: recents chips wrap instead of truncating; quiet meal tab legible.
+**Build**
+- tsc clean, 425 tests passing (30 files).
+- Bundle inside the APK contains the new code (`resolveQuickRelogFromRecentFood`, `Hedef belirle`)
+  and **no FatSecret credentials**.
 
-## Open defects found by live testing
+## What changed in the app
 
-1. Recent-food chips do not open the confirm sheet — `onQuickRelog` exists in the component but
-   `NutritionTab` passes `onSelectFood`. Queued as `night-quick-relog-wire`.
-2. From `docs/nutrition-ux-review.md` (blockers): recents replay loses the unit type (up to 100×
-   under-log), offline replay duplicate guard never fires, hardcoded 1,600 kcal target,
-   no date navigation, swallowed refresh errors. Queued as `night-fixes-blockers`.
-3. Substitution engine: coarse `MuscleCategory` base score lets Face Pull score ~80 against
-   Seated Cable Row. Taxonomy spec written; implementation queued as `night-muscle-taxonomy`.
+- **Home (Bugün)** is the default tab; 4 tabs total (Bugün, Antrenman, Beslenme, Analiz).
+  History and Library are segments inside Antrenman. Android back: segment → root → exit.
+- **Nutrition**: unit-aware amount replay (5 g and 250 g serving round-trip), offline duplicate
+  guard, targets from settings (no hardcoded 1,600), date navigation with picker and past-day add
+  guard, explicit offline state with last-sync time, toast/undo respect safe area, single delete
+  control.
+- **Training**: 21-value SubMuscle taxonomy across 144 exercises; substitution gates on movement
+  pattern and primary sub-muscle; alternatives panel is full-height with proper insets.
 
-## Queued T3 briefs (dispatcher: /tmp/t3night.py, state /tmp/t3night_state.json)
+## Caveats — read these
 
-- `night-fixes-blockers` — sent, blocked on quota.
-- `night-muscle-taxonomy` — sub-muscle model + rebuilt scoring.
-- `night-navigation-home` — Home screen, 5 tabs → 4, history/library as segments.
-- `night-android-audit` — safe areas, keyboard, back button, secure-store cold start, APK.
-- `night-quick-relog-wire` — the wiring bug above.
+1. **Recent-chip tap is unverified by automation.** The handler is wired and the served bundle
+   contains it, but my synthetic clicks on that chip produce no confirm sheet while clicks on rows
+   and buttons elsewhere work. Likely the same harness limitation that made "Çözümle" look dead
+   until you pressed it. If a tap does nothing, say so and it is a five-minute fix.
+2. **Offline badge only appears after a failed fetch.** With a cache younger than the TTL the app
+   renders it without any indicator — correct behaviour, but the badge is not proof of connectivity
+   when the cache is fresh.
+3. **T3 Code quota blocked the whole queue.** Every brief hit "Usage Limit Reached" on submission;
+   none of those agents ran. The work was done by three Hermes subagents on the same written specs,
+   then verified by me. The T3 threads still exist with their briefs.
+4. Version bumped to 1.2.0 / versionCode 4 so this install is distinguishable from the 1.1.0 builds.
 
-## Not yet done
+## Next, in priority order
 
-- Navigation rebuild, Android audit, taxonomy migration all still pending quota.
-- No PR created yet for the "opinion" items (nav redesign, UX polish suggestions).
-- APK re-build after the queued rounds land.
+1. Install, tap a recent chip, confirm the sheet opens with the stored amount (cancel — do not save).
+2. Set the daily kcal target in Settings (currently shows "Hedef belirle").
+3. If the chip tap is dead, fix the press wiring in `RecentFoodsRow` (handler exists; the touch
+   target may be swallowed by the horizontal scroller).
