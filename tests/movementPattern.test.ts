@@ -12,6 +12,7 @@ const ALL_PATTERNS: MovementPattern[] = [
   'VERTICAL_PUSH',
   'HORIZONTAL_PULL',
   'VERTICAL_PULL',
+  'PULLOVER',
   'REAR_DELT',
   'FLYE',
   'LATERAL_RAISE',
@@ -30,14 +31,14 @@ const ALL_PATTERNS: MovementPattern[] = [
 ];
 
 describe('classifyMovementPattern', () => {
-  it('defines Turkish UI labels for all 19 canonical movement patterns', () => {
+  it('defines Turkish UI labels for all 20 canonical movement patterns', () => {
     for (const pattern of ALL_PATTERNS) {
       expect(MOVEMENT_PATTERN_LABELS_TR[pattern]).toBeTruthy();
     }
     expect(Object.keys(MOVEMENT_PATTERN_LABELS_TR)).toHaveLength(ALL_PATTERNS.length);
   });
 
-  it('classifies representative exercises into every one of the 19 movement patterns', () => {
+  it('classifies representative exercises into every one of the 20 movement patterns', () => {
     const cases: Array<[Parameters<typeof classifyMovementPattern>[0], MovementPattern]> = [
       [{ name: 'Barbell Bench Press', equipment: 'Barbell', targetMuscle: 'Orta Göğüs', category: 'Göğüs' }, 'HORIZONTAL_PUSH'],
       [{ name: 'Incline Dumbbell Press', equipment: 'Dumbbell', targetMuscle: 'Üst Göğüs', category: 'Göğüs' }, 'HORIZONTAL_PUSH'],
@@ -45,13 +46,18 @@ describe('classifyMovementPattern', () => {
       [{ name: 'Seated Cable Row', equipment: 'Kablo', targetMuscle: 'Orta Sırt & Kalınlık', category: 'Sırt' }, 'HORIZONTAL_PULL'],
       [{ name: 'Lat Pulldown', equipment: 'Kablo', targetMuscle: 'Kanat (Latissimus)', category: 'Sırt' }, 'VERTICAL_PULL'],
       [{ name: 'Pull-Up', equipment: 'Vücut Ağırlığı', targetMuscle: 'Üst Sırt & Kanat', category: 'Sırt' }, 'VERTICAL_PULL'],
+      [{ name: 'Keenan Flap (Sagittal)', equipment: 'Kablo', targetMuscle: 'Kanat (Latissimus · Unilateral)', category: 'Sırt' }, 'PULLOVER'],
+      [{ name: 'Keenan Flap (Frontal)', equipment: 'Kablo', targetMuscle: 'Kanat (Latissimus · Adduksiyon / Unilateral)', category: 'Sırt' }, 'PULLOVER'],
       [{ name: 'Face Pull', equipment: 'Kablo', targetMuscle: 'Üst Sırt & Arka Omuz', category: 'Sırt' }, 'REAR_DELT'],
       [{ name: 'Reverse Fly', equipment: 'Makine', targetMuscle: 'Arka Omuz', category: 'Omuz' }, 'REAR_DELT'],
       [{ name: 'Cable Crossover / Fly', equipment: 'Kablo', targetMuscle: 'Alt & İç Göğüs', category: 'Göğüs' }, 'FLYE'],
       [{ name: 'Cable Lateral Raise', equipment: 'Kablo', targetMuscle: 'Yan Omuz İzolasyon', category: 'Omuz' }, 'LATERAL_RAISE'],
       [{ name: 'Barbell Shrug', equipment: 'Barbell', targetMuscle: 'Trapezler', category: 'Omuz' }, 'SHRUG'],
+      [{ name: 'Kelso Shrug', equipment: 'Makine', targetMuscle: 'Orta Trapez (Skapular Retraksiyon)', category: 'Sırt' }, 'SHRUG'],
       [{ name: 'Barbell Curl', equipment: 'Barbell', targetMuscle: 'Biceps Hacim', category: 'Ön Kol' }, 'BICEP_CURL'],
+      [{ name: 'Bayesian Cable Curl', equipment: 'Kablo', targetMuscle: 'Biceps Uzun Baş (Unilateral)', category: 'Ön Kol' }, 'BICEP_CURL'],
       [{ name: 'Rope Pushdown', equipment: 'Kablo', targetMuscle: 'Triceps', category: 'Arka Kol' }, 'TRICEP_EXTENSION'],
+      [{ name: 'JM Press', equipment: 'Barbell', targetMuscle: 'Triceps (Hibrit Bench / Skullcrusher)', category: 'Arka Kol' }, 'TRICEP_EXTENSION'],
       [{ name: 'Barbell Back Squat', equipment: 'Barbell', targetMuscle: 'Ön Bacak & Kalça', category: 'Bacak' }, 'SQUAT'],
       [{ name: 'Romanian Deadlift (RDL)', equipment: 'Barbell', targetMuscle: 'Bel & Arka Bacak', category: 'Sırt' }, 'HINGE'],
       [{ name: 'Bulgarian Split Squat', equipment: 'Dumbbell', targetMuscle: 'Tek Bacak & Kalça', category: 'Bacak' }, 'LUNGE'],
@@ -84,7 +90,8 @@ describe('classifyMovementPattern', () => {
     expect(classifyMovementPattern({ name: 'Back Extension (Hyperextension)', category: 'Sırt', equipment: 'Vücut Ağırlığı' })).toBe('HINGE');
     expect(classifyMovementPattern({ name: 'Seated Leg Curl', category: 'Bacak', equipment: 'Makine' })).toBe('LEG_CURL');
     expect(classifyMovementPattern({ name: 'Kürek Ergometresi', category: 'Kardiyo', equipment: 'Kardiyo Cihazı' })).toBe('UNKNOWN');
-    expect(classifyMovementPattern({ name: 'Machine Pullover', category: 'Sırt', equipment: 'Makine', targetMuscle: 'Kanat (Latissimus) & Göğüs Kafesi' })).toBe('VERTICAL_PULL');
+    expect(classifyMovementPattern({ name: 'Machine Pullover', category: 'Sırt', equipment: 'Makine', targetMuscle: 'Kanat (Latissimus) & Göğüs Kafesi' })).toBe('PULLOVER');
+    expect(classifyMovementPattern({ name: 'Straight-Arm Cable Pulldown', category: 'Sırt', equipment: 'Kablo', targetMuscle: 'Kanat (Latissimus)' })).toBe('PULLOVER');
     expect(classifyMovementPattern({ name: 'Dumbbell Pullover', category: 'Göğüs', equipment: 'Dumbbell', targetMuscle: 'Üst Göğüs & Latissimus' })).toBe('FLYE');
   });
 
@@ -110,6 +117,7 @@ describe('getPatternRelation', () => {
   it('marks identical non-UNKNOWN patterns as EXACT and UNKNOWN as MISMATCH', () => {
     expect(getPatternRelation('HORIZONTAL_PULL', 'HORIZONTAL_PULL')).toBe('EXACT');
     expect(getPatternRelation('VERTICAL_PULL', 'VERTICAL_PULL')).toBe('EXACT');
+    expect(getPatternRelation('PULLOVER', 'PULLOVER')).toBe('EXACT');
     expect(getPatternRelation('UNKNOWN', 'UNKNOWN')).toBe('MISMATCH');
     expect(getPatternRelation('HORIZONTAL_PULL', 'UNKNOWN')).toBe('MISMATCH');
   });
@@ -117,6 +125,8 @@ describe('getPatternRelation', () => {
   it('recognizes biomechanically adjacent pairs as RELATED and unrelated pairs as MISMATCH', () => {
     expect(getPatternRelation('HORIZONTAL_PULL', 'VERTICAL_PULL')).toBe('RELATED');
     expect(getPatternRelation('VERTICAL_PULL', 'HORIZONTAL_PULL')).toBe('RELATED');
+    expect(getPatternRelation('PULLOVER', 'VERTICAL_PULL')).toBe('RELATED');
+    expect(getPatternRelation('VERTICAL_PULL', 'PULLOVER')).toBe('RELATED');
     expect(getPatternRelation('HORIZONTAL_PUSH', 'FLYE')).toBe('RELATED');
     expect(getPatternRelation('HINGE', 'LEG_CURL')).toBe('RELATED');
     expect(getPatternRelation('SQUAT', 'LUNGE')).toBe('RELATED');
@@ -130,5 +140,6 @@ describe('getPatternRelation', () => {
     expect(getPatternRelation('SQUAT', 'HINGE')).toBe('MISMATCH');
     expect(getPatternRelation('VERTICAL_PUSH', 'LATERAL_RAISE')).toBe('MISMATCH');
     expect(getPatternRelation('SHRUG', 'HORIZONTAL_PULL')).toBe('MISMATCH');
+    expect(getPatternRelation('PULLOVER', 'HINGE')).toBe('MISMATCH');
   });
 });

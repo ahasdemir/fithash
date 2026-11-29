@@ -4,12 +4,42 @@
  * Kept framework-free so the honesty-critical paths are unit-testable:
  * - stale/offline diary state (a failed refresh must never render as fresh truth),
  * - nutrition targets read from user settings (never a hardcoded 1600 kcal guess),
- * - per-date diary caching for the date stepper.
+ * - per-date diary caching for the date stepper,
+ * - one-shot composer auto-focus handoff when navigating from Home's "+ Ekle".
  */
 
 import { formatLocalTimeHM } from './date';
 import { TurkishErrorCopy, mapFatSecretErrorToTurkish } from './logQueue';
 import { DiaryDay } from './types';
+
+/** Minimum interactive hit-target size (Apple HIG / Material) enforced in nutrition composer UI. */
+export const COMPOSER_MIN_TOUCH_TARGET = 44;
+
+// --- One-shot Home "+ Ekle" -> NutritionTab composer auto-focus handoff ---
+
+let pendingComposerAutoFocus = false;
+
+/** Marks that the next NutritionTab mount/focus should focus the meal composer input. */
+export function requestNutritionComposerAutoFocus(): void {
+  pendingComposerAutoFocus = true;
+}
+
+/** Clears any pending composer auto-focus request (e.g. navigating to Nutrition diary normally). */
+export function clearNutritionComposerAutoFocus(): void {
+  pendingComposerAutoFocus = false;
+}
+
+/** Reads whether a composer auto-focus request is currently pending without clearing it. */
+export function peekNutritionComposerAutoFocus(): boolean {
+  return pendingComposerAutoFocus;
+}
+
+/** Consumes the one-shot composer auto-focus request, returning true once if pending. */
+export function consumeNutritionComposerAutoFocus(): boolean {
+  if (!pendingComposerAutoFocus) return false;
+  pendingComposerAutoFocus = false;
+  return true;
+}
 
 // --- Stale / offline diary state ---
 

@@ -39,7 +39,7 @@ import {
   getMondayOfWeek,
 } from './src/services/storage';
 import { AppSettings, DEFAULT_SETTINGS, getAppSettings, saveAppSettings } from './src/services/settings';
-import { resolveKcalTarget, resolveProteinTargetG } from './src/utils/nutritionTargets';
+import { resolveNutritionTargets } from './src/services/fatsecret';
 import { formatDayMonth } from './src/utils/turkishDate';
 import { buildFreestyleSession, buildSessionFromRoutine } from './src/utils/sessionBuilder';
 import { syncWorkoutToHealthConnect } from './src/services/healthConnectService';
@@ -105,10 +105,16 @@ function AppContent() {
 
   useEffect(() => {
     configureNotifications();
-    loadAllData();
-    restoreActiveSession().then(() => {
-      reconcileWearPendingState();
+    loadAllData().catch(err => {
+      console.warn('Başlangıç verileri yüklenemedi:', err);
     });
+    restoreActiveSession()
+      .catch(err => {
+        console.warn('Aktif seans geri yüklenemedi:', err);
+      })
+      .finally(() => {
+        reconcileWearPendingState();
+      });
 
     const unsubscribeWear = initWearSyncListener(
       () => {
@@ -396,8 +402,17 @@ function AppContent() {
     handleStartSession(newSession);
   };
 
-  const kcalTarget = resolveKcalTarget(appSettings);
-  const proteinTargetG = resolveProteinTargetG(appSettings);
+  const resolvedNutritionTargets = useMemo(
+    () =>
+      resolveNutritionTargets({
+        dailyKcalTarget: appSettings.dailyKcalTarget,
+        dailyProteinTargetG: appSettings.dailyProteinTargetG,
+        bodyWeightKg: appSettings.bodyWeightKg,
+      }),
+    [appSettings.dailyKcalTarget, appSettings.dailyProteinTargetG, appSettings.bodyWeightKg]
+  );
+  const kcalTarget = resolvedNutritionTargets.kcalTarget;
+  const proteinTargetG = resolvedNutritionTargets.proteinTargetG;
 
   const handleSelectTab = (tab: 'home' | 'workout' | 'nutrition' | 'analytics') => {
     // Tapping the Antrenman tab always lands on its root segment.
@@ -423,7 +438,9 @@ function AppContent() {
 
   /**
    * Android hardware back:
-   *  - an open modal keeps its own dismissal behaviour (return false);
+   *  - any open RN <Modal> intercepts Back first via its native Dialog `onRequestClose`;
+   *    if a stray back event still reaches MainActivity while a root modal is open,
+   *    dismiss/minimize the topmost modal and consume the event (never exit behind a modal);
    *  - a non-root Antrenman segment returns to Programlar;
    *  - any other tab returns to Bugün;
    *  - Bugün itself returns false so Android exits the app (no stale stack).
@@ -431,8 +448,21 @@ function AppContent() {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (showActiveModal || showSettingsModal || showSummaryModal || showStreakModal) {
-        return false;
+      if (showSummaryModal) {
+        setShowSummaryModal(false);
+        return true;
+      }
+      if (showStreakModal) {
+        setShowStreakModal(false);
+        return true;
+      }
+      if (showSettingsModal) {
+        closeSettings();
+        return true;
+      }
+      if (showActiveModal) {
+        setShowActiveModal(false);
+        return true;
       }
       if (currentTab === 'workout' && workoutSubTab !== 'routines') {
         setWorkoutSubTab('routines');
@@ -452,6 +482,7 @@ function AppContent() {
     showSettingsModal,
     showSummaryModal,
     showStreakModal,
+    closeSettings,
   ]);
 
   return (
@@ -568,6 +599,7 @@ function AppContent() {
                   <Text
                     style={[styles.navText, isActive && styles.activeNavText]}
                     numberOfLines={1}
+                    ellipsizeMode="tail"
                   >
                     {tab.label}
                   </Text>
@@ -662,7 +694,7 @@ const createStyles = (colors: ThemeColors) =>
       left: 0,
       right: 0,
       bottom: 0,
-      height: 82,
+      height: 92,
     },
     bottomNavContainer: {
       position: 'absolute',
@@ -689,7 +721,8 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       gap: 3,
-      height: 50,
+      minHeight: 50,
+      paddingVertical: 6,
       paddingHorizontal: 3,
       borderRadius: 6,
     },

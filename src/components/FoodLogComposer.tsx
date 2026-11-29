@@ -10,6 +10,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
 import {
   COMPOSER_MEAL_ORDER,
+  COMPOSER_MIN_TOUCH_TARGET,
   ConfirmItem,
   DiaryEntry,
   MealType,
@@ -106,13 +107,12 @@ export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps>
       onPress={handlePress}
       disabled={disabled}
       activeOpacity={0.75}
-      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
       accessibilityRole="button"
       accessibilityLabel={`Dünün aynısı, ${mealShort} öğünü, ${yesterdayEntries.length} öğe, ${roundedKcal} kalori. Onay ekranında aç.`}
     >
       <Ionicons
         name="repeat-outline"
-        size={compact ? 12 : 15}
+        size={compact ? 13 : 15}
         color={colors.textSecondary}
         accessible={false}
         importantForAccessibility="no"
@@ -120,6 +120,7 @@ export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps>
       <Text
         style={compact ? styles.headerRepeatPillText : styles.yesterdayChipText}
         numberOfLines={1}
+        ellipsizeMode="tail"
       >
         {compact
           ? `Dünün aynısı · ${mealShort}`
@@ -158,6 +159,7 @@ export interface FoodLogComposerProps {
   /** Non-null when the composer targets a past day (e.g. `Dün`), shown as a context chip. */
   activeDateLabel?: string | null;
   inputRef?: React.RefObject<TextInput | null>;
+  autoFocus?: boolean;
 }
 
 export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
@@ -174,6 +176,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
   onCopyYesterdayMeal,
   activeDateLabel = null,
   inputRef,
+  autoFocus = false,
 }) => {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -191,12 +194,13 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
     );
   }, [yesterdayMeals, onCopyYesterdayMeal]);
 
+  // Keep repeat affordances mounted while typing so composer height stays stable
+  // with zero layout jump between empty and non-empty text states.
   const showPerMealRepeatRow =
-    trimmed.length === 0 && perMealYesterdayOptions.length > 0 && Boolean(onCopyYesterdayMeal);
+    perMealYesterdayOptions.length > 0 && Boolean(onCopyYesterdayMeal);
 
   const showSelectedYesterdayChip =
     !showPerMealRepeatRow &&
-    trimmed.length === 0 &&
     activeYesterdayEntries.length > 0 &&
     Boolean(onCopyYesterdayMeal || onCopyYesterday);
 
@@ -219,8 +223,8 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
   };
 
   return (
-    <View style={styles.card}>
-      {/* Blocker 4: explicit active-date context when composing into a past day */}
+    <View style={styles.card} testID="food-log-composer">
+      {/* Explicit active-date context when composing into a past day */}
       {activeDateLabel ? (
         <View style={styles.activeDateChip} accessibilityRole="text">
           <Ionicons
@@ -230,16 +234,16 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             accessible={false}
             importantForAccessibility="no"
           />
-          <Text style={styles.activeDateChipText} numberOfLines={1}>
+          <Text style={styles.activeDateChipText} numberOfLines={1} ellipsizeMode="tail">
             {activeDateLabel} · {SHORT_MEAL_LABELS[selectedMeal]} öğününe eklenecek
           </Text>
         </View>
       ) : null}
-      {/* Always-visible meal override pill strip (frequency-ordered) */}
+
+      {/* Always-visible meal selector strip (equal visual weight across all 4 meals, >=44px targets) */}
       <View style={styles.mealStrip} accessibilityRole="radiogroup">
         {COMPOSER_MEAL_ORDER.map(meal => {
           const isSelected = meal === selectedMeal;
-          const isQuietBreakfast = meal === 'Breakfast' && !isSelected;
           const label = SHORT_MEAL_LABELS[meal];
           return (
             <TouchableOpacity
@@ -247,11 +251,9 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
               style={[
                 styles.mealPill,
                 isSelected && styles.mealPillSelected,
-                isQuietBreakfast && styles.mealPillQuiet,
               ]}
               onPress={() => onSelectMeal(meal)}
               activeOpacity={0.75}
-              hitSlop={{ top: 6, bottom: 6, left: 2, right: 2 }}
               accessibilityRole="radio"
               accessibilityLabel={`${label} öğünü`}
               accessibilityState={{ selected: isSelected }}
@@ -260,9 +262,9 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
                 style={[
                   styles.mealPillText,
                   isSelected && styles.mealPillTextSelected,
-                  isQuietBreakfast && styles.mealPillTextQuiet,
                 ]}
                 numberOfLines={1}
+                ellipsizeMode="tail"
               >
                 {label}
               </Text>
@@ -271,7 +273,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
         })}
       </View>
 
-      {/* Free-text input + conditional single primary CTA */}
+      {/* Free-text input */}
       <View style={styles.inputRow}>
         <View style={styles.inputWrap}>
           <Ionicons
@@ -289,6 +291,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             placeholderTextColor={colors.textMuted}
             value={text}
             onChangeText={onChangeText}
+            autoFocus={autoFocus}
             multiline
             maxLength={600}
             returnKeyType="done"
@@ -298,53 +301,67 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             }}
             autoCorrect={false}
             accessibilityLabel="Yediklerini yaz, örneğin 200 gram tavuk göğsü, 150 gram basmati pilav, yarım kase yoğurt"
+            testID="food-log-composer-input"
           />
-          {text.length > 0 ? (
-            <TouchableOpacity
-              onPress={() => onChangeText('')}
-              style={styles.clearBtn}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityRole="button"
-              accessibilityLabel="Metni temizle"
-            >
-              <Ionicons
-                name="close-circle"
-                size={16}
-                color={colors.textMuted}
-                accessible={false}
-                importantForAccessibility="no"
-              />
-            </TouchableOpacity>
-          ) : null}
+          <TouchableOpacity
+            onPress={() => onChangeText('')}
+            style={[styles.clearBtn, text.length === 0 && styles.clearBtnHidden]}
+            disabled={text.length === 0}
+            accessibilityRole="button"
+            accessibilityLabel="Metni temizle"
+            accessibilityElementsHidden={text.length === 0}
+            importantForAccessibility={text.length > 0 ? 'yes' : 'no-hide-descendants'}
+          >
+            <Ionicons
+              name="close-circle"
+              size={18}
+              color={colors.textMuted}
+              accessible={false}
+              importantForAccessibility="no"
+            />
+          </TouchableOpacity>
         </View>
       </View>
 
-      {/* Single primary monochrome button revealed ONLY when text >= 2 chars */}
-      {trimmed.length >= 2 ? (
-        <TouchableOpacity
-          style={[styles.submitBtn, isResolving && styles.submitBtnDisabled]}
-          onPress={onSubmit}
-          disabled={!canSubmit}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel="Öğünü çözümle ve kontrol et"
+      {/* Permanently mounted primary CTA (stable height — eliminates ~58px layout jump) */}
+      <TouchableOpacity
+        style={[
+          styles.submitBtn,
+          !canSubmit && styles.submitBtnDisabled,
+        ]}
+        onPress={onSubmit}
+        disabled={!canSubmit}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel="Öğünü çözümle ve kontrol et"
+        accessibilityState={{ disabled: !canSubmit }}
+        testID="food-log-composer-submit"
+      >
+        <Ionicons
+          name="sparkles-outline"
+          size={15}
+          color={canSubmit ? colors.primaryText : colors.textMuted}
+          accessible={false}
+          importantForAccessibility="no"
+        />
+        <Text
+          style={[
+            styles.submitBtnText,
+            !canSubmit && styles.submitBtnTextDisabled,
+          ]}
         >
-          <Ionicons
-            name="sparkles-outline"
-            size={15}
-            color={colors.primaryText}
-            accessible={false}
-            importantForAccessibility="no"
-          />
-          <Text style={styles.submitBtnText}>
-            {isResolving ? 'Çözümleniyor…' : 'Çözümle'}
-          </Text>
-        </TouchableOpacity>
-      ) : null}
+          {isResolving ? 'Çözümleniyor…' : 'Çözümle'}
+        </Text>
+      </TouchableOpacity>
 
       {/* Per-meal "Dünün aynısı" pills when yesterdayMeals map is provided */}
       {showPerMealRepeatRow && onCopyYesterdayMeal ? (
-        <View style={styles.perMealRepeatWrap}>
+        <View
+          style={[
+            styles.perMealRepeatWrap,
+            trimmed.length > 0 && styles.repeatDimmedWhileTyping,
+          ]}
+        >
           {perMealYesterdayOptions.map(meal => (
             <MealYesterdayRepeatButton
               key={meal}
@@ -361,7 +378,10 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
       {/* Selected-meal "Dünün aynısı" quiet hairline chip (backwards-compatible) */}
       {showSelectedYesterdayChip && yesterdayTotals ? (
         <TouchableOpacity
-          style={styles.yesterdayChip}
+          style={[
+            styles.yesterdayChip,
+            trimmed.length > 0 && styles.repeatDimmedWhileTyping,
+          ]}
           onPress={handlePressSelectedYesterday}
           activeOpacity={0.75}
           accessibilityRole="button"
@@ -376,7 +396,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             accessible={false}
             importantForAccessibility="no"
           />
-          <Text style={styles.yesterdayChipText} numberOfLines={1}>
+          <Text style={styles.yesterdayChipText} numberOfLines={1} ellipsizeMode="tail">
             Dünün aynısı · {selectedMealShort} ({activeYesterdayEntries.length} öğe ·{' '}
             {Math.round(yesterdayTotals.calories)} kcal)
           </Text>
@@ -425,22 +445,20 @@ const createStyles = (colors: ThemeColors) =>
     },
     mealPill: {
       flex: 1,
-      height: 36,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
       borderRadius: 7,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surfaceSubtle,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 6,
+      paddingHorizontal: 4,
     },
     mealPillSelected: {
       backgroundColor: colors.surfaceElevated,
       borderColor: colors.primary,
       borderWidth: 1.5,
-    },
-    mealPillQuiet: {
-      opacity: 0.88,
     },
     mealPillText: {
       fontSize: 12,
@@ -451,9 +469,6 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textPrimary,
       fontWeight: '700',
     },
-    mealPillTextQuiet: {
-      color: colors.textSecondary,
-    },
     inputRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -461,34 +476,43 @@ const createStyles = (colors: ThemeColors) =>
     inputWrap: {
       flex: 1,
       flexDirection: 'row',
-      alignItems: 'flex-start',
+      alignItems: 'center',
       backgroundColor: colors.inputBg,
       borderWidth: 1,
       borderColor: colors.borderDark,
       borderRadius: 8,
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      minHeight: 44,
-      gap: 8,
+      paddingLeft: 10,
+      paddingRight: 2,
+      paddingVertical: 4,
+      minHeight: 52,
+      gap: 6,
     },
     inputIcon: {
-      marginTop: 3,
+      alignSelf: 'flex-start',
+      marginTop: 12,
     },
     textInput: {
       flex: 1,
       color: colors.textPrimary,
       fontSize: 13,
       lineHeight: 19,
+      minHeight: 40,
       maxHeight: 96,
-      paddingVertical: 0,
+      paddingVertical: 6,
     },
     clearBtn: {
-      width: 28,
-      height: 28,
+      width: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       alignItems: 'center',
       justifyContent: 'center',
     },
+    clearBtnHidden: {
+      opacity: 0,
+    },
     submitBtn: {
+      minHeight: 48,
       height: 48,
       borderRadius: 8,
       backgroundColor: colors.primary,
@@ -498,18 +522,26 @@ const createStyles = (colors: ThemeColors) =>
       gap: 7,
     },
     submitBtnDisabled: {
-      opacity: 0.5,
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
     },
     submitBtnText: {
       fontSize: 14,
       fontWeight: '700',
       color: colors.primaryText,
     },
+    submitBtnTextDisabled: {
+      color: colors.textMuted,
+    },
     perMealRepeatWrap: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       alignItems: 'center',
       gap: 6,
+    },
+    repeatDimmedWhileTyping: {
+      opacity: 0.65,
     },
     headerRepeatPill: {
       flexDirection: 'row',
@@ -518,13 +550,13 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceSubtle,
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 6,
-      paddingHorizontal: 9,
-      paddingVertical: 6,
-      minHeight: 30,
+      borderRadius: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
     },
     headerRepeatPillText: {
-      fontSize: 11,
+      fontSize: 11.5,
       fontWeight: '600',
       color: colors.textPrimary,
     },
@@ -534,7 +566,7 @@ const createStyles = (colors: ThemeColors) =>
     yesterdayChip: {
       flexDirection: 'row',
       alignItems: 'center',
-      minHeight: 44,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       backgroundColor: colors.surfaceSubtle,
       borderWidth: 1,
       borderColor: colors.border,

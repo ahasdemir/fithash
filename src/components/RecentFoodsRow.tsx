@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
 import {
+  COMPOSER_MIN_TOUCH_TARGET,
   CUSTOM_FOOD_UI_COPY,
   MAX_FAVORITE_FOODS,
   RecentFrequentFood,
@@ -94,7 +95,6 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
                   style={styles.starBtn}
                   onPress={() => onToggleFavorite(item)}
                   activeOpacity={0.7}
-                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 4 }}
                   accessibilityRole="button"
                   accessibilityLabel={
                     isFav
@@ -105,7 +105,7 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
                 >
                   <Ionicons
                     name={isFav ? 'star' : 'star-outline'}
-                    size={13}
+                    size={15}
                     color={isFav ? colors.pastel.amber : colors.textMuted}
                     accessible={false}
                     importantForAccessibility="no"
@@ -194,6 +194,7 @@ const createStyles = (colors: ThemeColors) =>
     chipShell: {
       flexDirection: 'row',
       alignItems: 'center',
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
@@ -210,21 +211,21 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceElevated,
     },
     starBtn: {
-      paddingLeft: 8,
-      paddingRight: 4,
-      paddingVertical: 7,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       alignItems: 'center',
       justifyContent: 'center',
     },
     staticStar: {
-      marginLeft: 8,
+      marginLeft: 10,
       marginRight: -2,
     },
     chipMain: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: 9,
-      paddingVertical: 7,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
       gap: 5,
       flexShrink: 1,
       flexWrap: 'wrap',

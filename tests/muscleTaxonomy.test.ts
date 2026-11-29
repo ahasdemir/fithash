@@ -125,11 +125,15 @@ describe('exercise library migration', () => {
       // Vertical pulls: lats, biceps assist
       ['ex_lat_pulldown', ['lats'], ['biceps', 'mid-traps']],
       ['ex_pullup', ['lats'], ['biceps', 'mid-traps']],
+      // Pullovers (Keenan Flap sagittal & frontal): lats primary, lower-traps + biceps secondary
+      ['ex_sagittal_keenan_flap', ['lats'], ['lower-traps', 'biceps']],
+      ['ex_frontal_keenan_flap', ['lats'], ['lower-traps', 'biceps']],
       // Face pull & reverse fly: rear delt is the prime mover
       ['ex_face_pull', ['rear-delt'], ['mid-traps', 'rotator-cuff']],
       ['ex_reverse_fly', ['rear-delt'], ['mid-traps']],
-      // Shrug: upper traps only
+      // Shrugs: Barbell Shrug is upper-traps; Kelso Shrug is mid-traps
       ['ex_barbell_shrug', ['upper-traps'], ['forearms']],
+      ['ex_kelso_shrug', ['mid-traps'], ['lower-traps', 'rear-delt']],
       // Presses
       ['ex_barbell_bench', ['mid-pec'], ['triceps', 'front-delt']],
       ['ex_incline_barbell_bench', ['upper-pec'], ['mid-pec', 'front-delt', 'triceps']],
@@ -145,7 +149,9 @@ describe('exercise library migration', () => {
       ['ex_hip_adductor', ['adductors'], ['glutes']],
       // Arms
       ['ex_biceps_curl', ['biceps'], ['forearms']],
+      ['ex_bayesian_cable_curl', ['biceps'], ['forearms']],
       ['ex_rope_pushdown', ['triceps'], []],
+      ['ex_jm_press', ['triceps'], ['mid-pec', 'front-delt']],
       ['ex_reverse_barbell_curl', ['forearms'], ['biceps']],
     ];
 
@@ -154,6 +160,36 @@ describe('exercise library migration', () => {
       expect(muscles.primaryMuscles, id).toEqual(primary);
       expect(muscles.secondaryMuscles, id).toEqual(secondary);
     }
+  });
+
+  it('includes science-based exercises with unilateral flags, search-friendly names, and biomechanical notes', () => {
+    const sagittal = byId('ex_sagittal_keenan_flap');
+    const frontal = byId('ex_frontal_keenan_flap');
+    const kelso = byId('ex_kelso_shrug');
+    const bayesian = byId('ex_bayesian_cable_curl');
+    const jm = byId('ex_jm_press');
+
+    expect(sagittal.name.toLowerCase()).toContain('keenan flap');
+    expect(sagittal.name.toLowerCase()).toContain('sagittal');
+    expect(sagittal.unilateral).toBe(true);
+    expect(classifyMovementPattern(sagittal)).toBe('PULLOVER');
+
+    expect(frontal.name.toLowerCase()).toContain('keenan flap');
+    expect(frontal.name.toLowerCase()).toContain('frontal');
+    expect(frontal.unilateral).toBe(true);
+    expect(frontal.instructions?.toLowerCase()).toContain('adduksiyon');
+    expect(classifyMovementPattern(frontal)).toBe('PULLOVER');
+
+    expect(kelso.name.toLowerCase()).toContain('kelso shrug');
+    expect(classifyMovementPattern(kelso)).toBe('SHRUG');
+    expect(kelso.primaryMuscles).toEqual(['mid-traps']);
+
+    expect(bayesian.name.toLowerCase()).toContain('bayesian');
+    expect(bayesian.unilateral).toBe(true);
+    expect(classifyMovementPattern(bayesian)).toBe('BICEP_CURL');
+
+    expect(jm.name.toLowerCase()).toContain('jm press');
+    expect(classifyMovementPattern(jm)).toBe('TRICEP_EXTENSION');
   });
 });
 
@@ -166,6 +202,18 @@ describe('classifySubMuscles', () => {
     expect(classifySubMuscles({ name: 'Incline Smith Press', category: 'Göğüs', equipment: 'Makine' }).primaryMuscles).toEqual([
       'upper-pec',
     ]);
+    expect(classifySubMuscles({ name: 'Kelso Shrug', category: 'Sırt', equipment: 'Makine' })).toEqual({
+      primaryMuscles: ['mid-traps'],
+      secondaryMuscles: ['lower-traps', 'rear-delt'],
+    });
+    expect(classifySubMuscles({ name: 'Keenan Flap', category: 'Sırt', equipment: 'Kablo' })).toEqual({
+      primaryMuscles: ['lats'],
+      secondaryMuscles: ['lower-traps', 'biceps'],
+    });
+    expect(classifySubMuscles({ name: 'JM Press', category: 'Arka Kol', equipment: 'Barbell' })).toEqual({
+      primaryMuscles: ['triceps'],
+      secondaryMuscles: ['mid-pec', 'front-delt'],
+    });
     expect(
       classifySubMuscles({ name: 'Bilinmeyen Alet', category: 'Kardiyo', equipment: 'Kardiyo Cihazı' }).primaryMuscles
     ).toEqual(['unknown']);

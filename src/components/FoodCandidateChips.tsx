@@ -90,22 +90,26 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
                   importantForAccessibility="no"
                 />
               ) : null}
-              <Text style={styles.chipName} numberOfLines={1}>
+              <Text style={styles.chipName} numberOfLines={1} ellipsizeMode="tail">
                 {cand.name}
               </Text>
               <View style={[styles.qualPill, { backgroundColor: qualTone.bg }]}>
-                <Text style={[styles.qualText, { color: qualTone.fg }]} numberOfLines={1}>
+                <Text
+                  style={[styles.qualText, { color: qualTone.fg }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {pillLabel}
                 </Text>
               </View>
             </View>
 
             <View style={styles.chipBottomLine}>
-              <Text style={styles.chipKcal} numberOfLines={1}>
+              <Text style={styles.chipKcal} numberOfLines={1} ellipsizeMode="tail">
                 {kcalText}
               </Text>
               {proteinText ? (
-                <Text style={styles.chipProtein} numberOfLines={1}>
+                <Text style={styles.chipProtein} numberOfLines={1} ellipsizeMode="tail">
                   · {proteinText}
                 </Text>
               ) : null}
@@ -130,7 +134,9 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
           accessible={false}
           importantForAccessibility="no"
         />
-        <Text style={styles.moreChipText}>Başka ara…</Text>
+        <Text style={styles.moreChipText} numberOfLines={1}>
+          Başka ara…
+        </Text>
       </TouchableOpacity>
     </ScrollView>
   );
@@ -140,14 +146,14 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     row: {
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'stretch',
       gap: 6,
       paddingTop: 2,
     },
     chip: {
       minWidth: 136,
-      maxWidth: 210,
-      height: 50,
+      maxWidth: 220,
+      minHeight: 50,
       borderRadius: 8,
       borderWidth: 1,
       borderColor: colors.borderDark,
@@ -155,6 +161,7 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 9,
       paddingVertical: 6,
       justifyContent: 'space-between',
+      gap: 3,
     },
     chipSelected: {
       borderColor: colors.primary,
@@ -168,6 +175,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     chipName: {
       flex: 1,
+      minWidth: 0,
       fontSize: 11,
       fontWeight: '700',
       color: colors.textPrimary,
@@ -176,7 +184,8 @@ const createStyles = (colors: ThemeColors) =>
       borderRadius: 4,
       paddingHorizontal: 5,
       paddingVertical: 1,
-      maxWidth: 74,
+      maxWidth: 84,
+      flexShrink: 1,
     },
     qualText: {
       fontSize: 9,
@@ -197,9 +206,10 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 10,
       color: colors.textMuted,
       fontVariant: ['tabular-nums'],
+      flexShrink: 1,
     },
     moreChip: {
-      height: 50,
+      minHeight: 50,
       minWidth: 96,
       borderRadius: 8,
       borderWidth: 1,
@@ -207,6 +217,7 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.borderDark,
       backgroundColor: 'transparent',
       paddingHorizontal: 10,
+      paddingVertical: 6,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',

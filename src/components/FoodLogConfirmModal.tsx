@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
 import {
   COMPOSER_MEAL_ORDER,
+  COMPOSER_MIN_TOUCH_TARGET,
   CUSTOM_FOOD_UI_COPY,
   ConfirmItem,
   ConfirmSheetPhase,
@@ -30,15 +31,16 @@ import {
   buildQueuedPayloadsFromConfirmItems,
   buildRemainingFailedComposerText,
   computeConfirmRunningTotals,
+  confirmItemsReducer,
   customFoodToSearchResult,
   detectDuplicateConfirmItems,
   executeConfirmWrite,
+  formatConfirmItemAmount,
   getConfirmItemCounts,
   getConfirmPrimaryCta,
   getNutritionStoreForClient,
   hydrateSearchResultCandidate,
   mapFatSecretErrorToTurkish,
-  removeConfirmItem,
   replaceConfirmItemCandidate,
   selectConfirmItemCandidate,
   toggleConfirmItemDuplicateSkip,
@@ -138,7 +140,17 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
   );
 
   const [phase, setPhase] = useState<ConfirmSheetPhase>(initialPhase);
-  const [items, setItems] = useState<ConfirmItem[]>(initialItems);
+  const [itemsState, setItemsState] = useState(() => ({
+    items: initialItems,
+    pendingAutoDismiss: false,
+  }));
+  const items = itemsState.items;
+  const setItems = useCallback((updater: React.SetStateAction<ConfirmItem[]>) => {
+    setItemsState(prev => ({
+      ...prev,
+      items: typeof updater === 'function' ? updater(prev.items) : updater,
+    }));
+  }, []);
   const [errorCopy, setErrorCopy] = useState<TurkishErrorCopy | null>(initialError);
   const [customSavedNotice, setCustomSavedNotice] = useState<string | null>(null);
   const [showMealPicker, setShowMealPicker] = useState(false);
@@ -153,7 +165,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
   // Sync incoming session / resolve state transitions from parent
   useEffect(() => {
     setPhase(initialPhase);
-    setItems(initialItems);
+    setItemsState(prev => confirmItemsReducer(prev, { type: 'RESET', items: initialItems }));
     setErrorCopy(initialError);
     setCustomSavedNotice(null);
     setShowMealPicker(false);
@@ -161,6 +173,13 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
     preCheckedDiaryRef.current = null;
     isBusyRef.current = false;
   }, [sessionKey, initialPhase, initialItems, initialError]);
+
+  // Perform auto-dismiss in an effect rather than inside a state updater (React StrictMode safe)
+  useEffect(() => {
+    if (!itemsState.pendingAutoDismiss) return;
+    setItemsState(prev => confirmItemsReducer(prev, { type: 'CLEAR_AUTO_DISMISS' }));
+    onDismiss(null);
+  }, [itemsState.pendingAutoDismiss, onDismiss]);
 
   // Android fallback keyboard inset listener inside Modal window
   useEffect(() => {
@@ -442,19 +461,11 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
     setItems(prev => selectConfirmItemCandidate(prev, itemId, candIdx));
   }, []);
 
-  const handleRemoveItem = useCallback(
-    (itemId: string) => {
-      setItems(prev => {
-        const next = removeConfirmItem(prev, itemId);
-        const remainingVisible = next.filter(i => i.status !== 'removed').length;
-        if (remainingVisible === 0 && counts.writtenCount === 0) {
-          setTimeout(() => onDismiss(null), 0);
-        }
-        return next;
-      });
-    },
-    [counts.writtenCount, onDismiss]
-  );
+  const handleRemoveItem = useCallback((itemId: string) => {
+    setItemsState(prev =>
+      confirmItemsReducer(prev, { type: 'REMOVE_ITEM', itemId })
+    );
+  }, []);
 
   const handleToggleSkipDuplicate = useCallback((itemId: string) => {
     setItems(prev => toggleConfirmItemDuplicateSkip(prev, itemId));
@@ -517,7 +528,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
     if (first) {
       const cand = first.candidates[first.selectedCandidateIndex];
       const name = cand?.name ?? first.clause.foodName;
-      const amt = first.inputMode === 'count' ? `${first.count}` : `${Math.round(first.grams)} g`;
+      const amt = formatConfirmItemAmount(first, cand);
       return `${mealName} öğününde "${name} (${amt})" zaten kayıtlı. İşaretli ${
         dupItems.length === 1 ? 'öğe atlanacak' : 'öğeler atlanacak'
       }; istersen yine de ekleyebilirsin.`;
@@ -587,7 +598,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   accessibilityRole="button"
                   accessibilityLabel={`Öğün seçimi: ${FULL_MEAL_LABELS[meal]}`}
                 >
-                  <Text style={styles.mealChipText}>
+                  <Text style={styles.mealChipText} numberOfLines={1} ellipsizeMode="tail">
                     {FULL_MEAL_LABELS[meal]} · {isToday ? 'Bugün' : date}
                   </Text>
                   {canChangeMeal ? (
@@ -647,6 +658,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                             selected && styles.inlineMealPillTextSelected,
                           ]}
                           numberOfLines={1}
+                          ellipsizeMode="tail"
                         >
                           {SHORT_MEAL_LABELS[m]}
                         </Text>
@@ -850,12 +862,23 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
 
               {/* Main Content: Loading vs Item List */}
               {phase === 'PARSING_AND_RESOLVING' ? (
-                <View style={styles.loadingState}>
-                  <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={styles.loadingTitle}>Öğün çözümleniyor…</Text>
-                  <Text style={styles.loadingSub}>
-                    FatSecret besin adayları ve 100 g değerleri getiriliyor.
-                  </Text>
+                <View style={styles.skeletonWrap} accessibilityLabel="Öğün çözümleniyor">
+                  <View style={styles.skeletonStatusRow}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.loadingTitle}>Öğün çözümleniyor…</Text>
+                  </View>
+                  {[0, 1].map(idx => (
+                    <View key={idx} style={styles.skeletonRowCard}>
+                      <View style={styles.skeletonTopLine}>
+                        <View style={[styles.skeletonBar, { width: idx === 0 ? '62%' : '50%', height: 14 }]} />
+                        <View style={[styles.skeletonBar, { width: 48, height: 14 }]} />
+                      </View>
+                      <View style={styles.skeletonBottomLine}>
+                        <View style={[styles.skeletonBar, { width: 88, height: 34, borderRadius: 7 }]} />
+                        <View style={[styles.skeletonBar, { flex: 1, height: 12 }]} />
+                      </View>
+                    </View>
+                  ))}
                 </View>
               ) : visibleItems.length === 0 ? (
                 <View style={styles.loadingState}>
@@ -1097,22 +1120,28 @@ const createStyles = (colors: ThemeColors) =>
     mealChip: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexShrink: 1,
+      minWidth: 0,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       gap: 5,
       backgroundColor: colors.surfaceSubtle,
       borderWidth: 1,
       borderColor: colors.border,
       borderRadius: 7,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
     },
     mealChipText: {
+      flexShrink: 1,
       fontSize: 12,
       fontWeight: '700',
       color: colors.textPrimary,
     },
     closeBtn: {
-      width: 32,
-      height: 32,
+      width: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1123,7 +1152,8 @@ const createStyles = (colors: ThemeColors) =>
     },
     inlineMealPill: {
       flex: 1,
-      height: 34,
+      minWidth: 0,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       borderRadius: 6,
       borderWidth: 1,
       borderColor: colors.border,
@@ -1131,6 +1161,7 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 4,
+      paddingVertical: 6,
     },
     inlineMealPillSelected: {
       borderColor: colors.primary,
@@ -1150,6 +1181,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
       gap: 8,
     },
     totalKcalGroup: {
@@ -1171,6 +1203,7 @@ const createStyles = (colors: ThemeColors) =>
     macroPillsRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 5,
     },
     macroPill: {
@@ -1213,6 +1246,39 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textSecondary,
       lineHeight: 16,
     },
+    skeletonWrap: {
+      gap: 8,
+      paddingVertical: 4,
+    },
+    skeletonStatusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingBottom: 2,
+    },
+    skeletonRowCard: {
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 12,
+      gap: 10,
+    },
+    skeletonTopLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    skeletonBottomLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    skeletonBar: {
+      borderRadius: 5,
+      backgroundColor: colors.surfaceSubtle,
+    },
     loadingState: {
       alignItems: 'center',
       justifyContent: 'center',
@@ -1246,7 +1312,9 @@ const createStyles = (colors: ThemeColors) =>
       textAlign: 'center',
     },
     primaryBtn: {
-      height: 48,
+      minHeight: 48,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
       borderRadius: 9,
       backgroundColor: colors.primary,
       flexDirection: 'row',
@@ -1258,6 +1326,8 @@ const createStyles = (colors: ThemeColors) =>
       opacity: 0.45,
     },
     primaryBtnText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontSize: 14,
       fontWeight: '700',
       color: colors.primaryText,

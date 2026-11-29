@@ -10,15 +10,20 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
 import {
+  COMPOSER_MIN_TOUCH_TARGET,
   CUSTOM_FOOD_TYPE,
   CUSTOM_FOOD_UI_COPY,
   ConfirmItem,
   ResolvedFoodCandidate,
   computeMacrosForAmount,
+  formatCandidateChipDensity,
+  formatConfirmItemAmount,
+  formatConfirmItemConversionHint,
   formatResolvedServingHumanLabel,
-  gramToUnits,
-  isGramBasedServing,
+  localizeServingDescription,
+  resolveConfirmItemUnitLabel,
   resolveConfirmRangeBoundValue,
+  unitDisplayLabel,
 } from '../services/fatsecret';
 import { FoodCandidateChips, getQualifierColors } from './FoodCandidateChips';
 
@@ -99,29 +104,30 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
     return () => clearTimeout(timer);
   }, [shouldAutoFocus, item.id, item.status]);
 
-  const unitLabel = isWeightMode
-    ? candidate?.isMlBased && !candidate.supportsGrams
-      ? 'ml'
-      : 'g'
-    : candidate?.serving.measurementDescription || 'adet';
-
-  const humanServingLabel = useMemo(
-    () => formatResolvedServingHumanLabel(candidate, item.servingAssumption),
-    [candidate, item.servingAssumption]
+  const unitLabel = useMemo(
+    () => resolveConfirmItemUnitLabel(item, candidate),
+    [item, candidate]
   );
 
-  const countConversionHint = useMemo(() => {
-    if (!candidate || !isWeightMode || isGramBasedServing(candidate.serving)) {
-      return null;
-    }
-    try {
-      const units = gramToUnits(item.grams, candidate.serving);
-      const unitDesc = candidate.serving.measurementDescription || 'porsiyon';
-      return `≈ ${formatMacro(units)} ${unitDesc}`;
-    } catch {
-      return null;
-    }
-  }, [candidate, isWeightMode, item.grams]);
+  const formattedAmount = useMemo(
+    () => formatConfirmItemAmount(item, candidate),
+    [item, candidate]
+  );
+
+  const humanServingLabel = useMemo(() => {
+    const raw = formatResolvedServingHumanLabel(candidate, item.servingAssumption);
+    return raw ? localizeServingDescription(raw) : null;
+  }, [candidate, item.servingAssumption]);
+
+  const countConversionHint = useMemo(
+    () => formatConfirmItemConversionHint(item, candidate),
+    [item, candidate]
+  );
+
+  const densityDisplay = useMemo(
+    () => (candidate ? formatCandidateChipDensity(candidate) : null),
+    [candidate]
+  );
 
   const rangeChips = useMemo(() => {
     const range = item.clause.quantityRange;
@@ -131,7 +137,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         ? item.clause.isLiquid || (candidate?.isMlBased && !candidate.supportsGrams)
           ? 'ml'
           : 'g'
-        : item.servingAssumption?.unitLabel || item.clause.unit || 'adet';
+        : unitDisplayLabel(item.servingAssumption?.unitLabel || item.clause.unit) || 'porsiyon';
 
     const bounds: Array<{
       bound: 'min' | 'midpoint' | 'max';
@@ -196,26 +202,31 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             accessible={false}
             importantForAccessibility="no"
           />
-          <Text style={styles.foodTitle} numberOfLines={1}>
-            {candidate?.name ?? item.clause.foodName} · {formatMacro(activeNumericValue)} {unitLabel}
+          <Text style={styles.foodTitle} numberOfLines={2}>
+            {candidate?.name ?? item.clause.foodName} · {formattedAmount}
           </Text>
-          {isCustomWritten ? (
-            <View style={[styles.statusPill, { backgroundColor: colors.pastel.lavenderBg }]}>
-              <Text style={[styles.statusPillText, { color: colors.pastel.lavender }]}>
-                {CUSTOM_FOOD_UI_COPY.badgeLabel}
+        </View>
+        <View style={styles.metaLine}>
+          <View style={styles.pillsGroup}>
+            {isCustomWritten ? (
+              <View style={[styles.statusPill, { backgroundColor: colors.pastel.lavenderBg }]}>
+                <Text style={[styles.statusPillText, { color: colors.pastel.lavender }]}>
+                  {CUSTOM_FOOD_UI_COPY.badgeLabel}
+                </Text>
+              </View>
+            ) : null}
+            <View style={[styles.statusPill, { backgroundColor: colors.pastel.greenBg }]}>
+              <Text style={[styles.statusPillText, { color: colors.pastel.green }]}>
+                Kaydedildi
               </Text>
             </View>
-          ) : null}
-          <View style={[styles.statusPill, { backgroundColor: colors.pastel.greenBg }]}>
-            <Text style={[styles.statusPillText, { color: colors.pastel.green }]}>
-              Kaydedildi
-            </Text>
           </View>
+          <Text style={styles.kcalText}>{macros.calories} kcal</Text>
         </View>
         <View style={styles.writtenMetaRow}>
           <Text style={styles.mutedMeta}>
-            {macros.calories} kcal · P {formatMacro(macros.protein)} · K {formatMacro(macros.carbs)} · Y{' '}
-            {formatMacro(macros.fat)}
+            P {formatMacro(macros.protein)} g · K {formatMacro(macros.carbs)} g · Y{' '}
+            {formatMacro(macros.fat)} g
           </Text>
         </View>
       </View>
@@ -225,6 +236,8 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
   // --- Duplicate Skipped / Overridable Row ---
   if (item.duplicateMatch && (isDuplicatePhase || item.status === 'skipped_duplicate')) {
     const isSkipped = item.status === 'skipped_duplicate';
+    const existingServingLabel =
+      localizeServingDescription(item.duplicateMatch.existingServingDescription) || unitLabel;
     return (
       <View
         style={[
@@ -242,28 +255,30 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
           />
           <Text
             style={[styles.foodTitle, isSkipped && styles.strikethroughText]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
-            {candidate?.name ?? item.clause.foodName} · {formatMacro(activeNumericValue)} {unitLabel}
+            {candidate?.name ?? item.clause.foodName} · {formattedAmount}
           </Text>
+        </View>
+
+        <View style={styles.metaLine}>
           <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
             <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
               {isSkipped ? 'Zaten kayıtlı' : 'Yine de ekle'}
             </Text>
           </View>
+          <Text style={styles.kcalText}>{macros.calories} kcal</Text>
         </View>
 
         <View style={styles.dupFooterRow}>
-          <Text style={styles.mutedMeta} numberOfLines={1}>
-            Günlükte mevcut ({formatMacro(item.duplicateMatch.existingUnits)}{' '}
-            {item.duplicateMatch.existingServingDescription || unitLabel})
+          <Text style={styles.mutedMeta} numberOfLines={2}>
+            Günlükte mevcut ({formatMacro(item.duplicateMatch.existingUnits)} × {existingServingLabel})
           </Text>
           {onToggleSkipDuplicate && isDuplicatePhase ? (
             <TouchableOpacity
               style={styles.dupToggleBtn}
               onPress={() => onToggleSkipDuplicate(item.id)}
               activeOpacity={0.75}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityRole="button"
               accessibilityLabel={isSkipped ? 'Yine de ekle' : 'Atla'}
             >
@@ -293,29 +308,31 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             accessible={false}
             importantForAccessibility="no"
           />
-          <Text style={styles.foodTitle} numberOfLines={1}>
+          <Text style={styles.foodTitle} numberOfLines={2}>
             {item.clause.foodName || item.clause.raw}
           </Text>
-          <View style={[styles.statusPill, { backgroundColor: colors.pastel.roseBg }]}>
-            <Text style={[styles.statusPillText, { color: colors.pastel.rose }]}>
-              Eşleşme yok
-            </Text>
-          </View>
           <TouchableOpacity
             onPress={() => onRemoveItem(item.id)}
             style={styles.removeBtn}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel={`${item.clause.foodName || item.clause.raw} öğesini listeden çıkar`}
           >
             <Ionicons
               name="close"
-              size={16}
+              size={18}
               color={colors.textMuted}
               accessible={false}
               importantForAccessibility="no"
             />
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.metaLine}>
+          <View style={[styles.statusPill, { backgroundColor: colors.pastel.roseBg }]}>
+            <Text style={[styles.statusPillText, { color: colors.pastel.rose }]}>
+              Eşleşme yok
+            </Text>
+          </View>
         </View>
 
         <View style={styles.unresolvedActionsRow}>
@@ -331,7 +348,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
           >
             <Ionicons
               name="search-outline"
-              size={13}
+              size={14}
               color={colors.textPrimary}
               accessible={false}
               importantForAccessibility="no"
@@ -349,6 +366,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
   const isNeedsReview = item.status === 'needs_review';
   const isCustomCandidate = candidate.foodType === CUSTOM_FOOD_TYPE;
   const isExpanded = isNeedsReview || manuallyExpanded;
+  const isServingMode = !isWeightMode;
   const qualTone = isCustomCandidate
     ? { fg: colors.pastel.lavender, bg: colors.pastel.lavenderBg }
     : getQualifierColors(candidate.qualifier.kind, colors);
@@ -385,7 +403,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             : styles.rowNormal,
       ]}
     >
-      {/* Top Line */}
+      {/* Line 1: Icon + Full-width Food Title (up to 2 lines) + Remove button */}
       <View style={styles.topLine}>
         {isFailed ? (
           <Ionicons
@@ -398,54 +416,65 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         ) : !isNeedsReview ? (
           <Ionicons
             name="checkmark-circle"
-            size={14}
+            size={15}
             color={colors.pastel.green}
             accessible={false}
             importantForAccessibility="no"
           />
         ) : null}
 
-        <Text style={styles.foodTitle} numberOfLines={1}>
+        <Text style={styles.foodTitle} numberOfLines={2}>
           {isNeedsReview ? item.clause.foodName || candidate.name : candidate.name}
         </Text>
-
-        {isNeedsReview && item.reviewReasonLabel ? (
-          <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
-            <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
-              {item.reviewReasonLabel}
-            </Text>
-          </View>
-        ) : (
-          <View style={[styles.statusPill, { backgroundColor: qualTone.bg }]}>
-            <Text style={[styles.statusPillText, { color: qualTone.fg }]} numberOfLines={1}>
-              {qualifierLabel}
-            </Text>
-          </View>
-        )}
-
-        {isWriting ? (
-          <ActivityIndicator size="small" color={colors.primary} />
-        ) : (
-          <Text style={styles.kcalText}>{macros.calories} kcal</Text>
-        )}
 
         {!isWriting ? (
           <TouchableOpacity
             onPress={() => onRemoveItem(item.id)}
             style={styles.removeBtn}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
             accessibilityLabel={`${candidate.name} öğesini listeden çıkar`}
           >
             <Ionicons
               name="close"
-              size={15}
+              size={18}
               color={colors.textMuted}
               accessible={false}
               importantForAccessibility="no"
             />
           </TouchableOpacity>
         ) : null}
+      </View>
+
+      {/* Line 2: Qualifier / review pill + Calories / spinner (never squeezed onto title line) */}
+      <View style={styles.metaLine}>
+        <View style={styles.pillsGroup}>
+          {isNeedsReview && item.reviewReasonLabel ? (
+            <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
+              <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
+                {item.reviewReasonLabel}
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.statusPill, { backgroundColor: qualTone.bg }]}>
+              <Text style={[styles.statusPillText, { color: qualTone.fg }]} numberOfLines={1}>
+                {qualifierLabel}
+              </Text>
+            </View>
+          )}
+          {isServingMode ? (
+            <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
+              <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
+                Porsiyon bazlı
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {isWriting ? (
+          <ActivityIndicator size="small" color={colors.primary} />
+        ) : (
+          <Text style={styles.kcalText}>{macros.calories} kcal</Text>
+        )}
       </View>
 
       {/* Failed Error Reason Pill */}
@@ -462,7 +491,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
       {/* Malformed quantity warning (e.g. "1,2,3") */}
       {item.clause.invalidQuantity ? (
         <Text style={styles.invalidQuantityHint}>
-          &quot;{item.clause.invalidQuantity}&quot; geçerli bir miktar değil; lütfen gram veya adet değerini kontrol et.
+          &quot;{item.clause.invalidQuantity}&quot; geçerli bir miktar değil; lütfen gram veya porsiyon değerini kontrol et.
         </Text>
       ) : null}
 
@@ -500,9 +529,14 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         </View>
       ) : null}
 
-      {/* Middle / Input Line with human serving reference next to gram field */}
+      {/* Middle / Input Line with unmistakable unit family pill next to amount */}
       <View style={styles.middleLine}>
-        <View style={styles.amountInputBox}>
+        <View
+          style={[
+            styles.amountInputBox,
+            isServingMode && styles.amountInputBoxServing,
+          ]}
+        >
           <TextInput
             ref={amountInputRef}
             style={styles.amountInput}
@@ -513,9 +547,24 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             autoFocus={shouldAutoFocus}
             selectTextOnFocus
             editable={!isWriting}
-            accessibilityLabel={`${candidate.name} miktarı, ${isWeightMode ? unitLabel : 'adet'}`}
+            accessibilityLabel={`${candidate.name} miktarı, ${unitLabel}`}
           />
-          <Text style={styles.amountUnit}>{unitLabel}</Text>
+          <View
+            style={[
+              styles.amountUnitBadge,
+              isServingMode && styles.amountUnitBadgeServing,
+            ]}
+          >
+            <Text
+              style={[
+                styles.amountUnit,
+                isServingMode && styles.amountUnitServing,
+              ]}
+              numberOfLines={1}
+            >
+              {unitLabel}
+            </Text>
+          </View>
         </View>
 
         <View style={styles.densityCol}>
@@ -527,15 +576,13 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
 
           {isExpanded ? (
             <Text style={styles.macroLine} numberOfLines={1}>
-              P {formatMacro(macros.protein)} · K {formatMacro(macros.carbs)} · Y{' '}
-              {formatMacro(macros.fat)}
+              P {formatMacro(macros.protein)} g · K {formatMacro(macros.carbs)} g · Y{' '}
+              {formatMacro(macros.fat)} g
               {countConversionHint ? ` · ${countConversionHint}` : ''}
             </Text>
           ) : (
             <Text style={styles.macroLine} numberOfLines={1}>
-              {candidate.kcalPer100g !== null
-                ? `${candidate.kcalPer100g} kcal/100g`
-                : candidate.serving.description}
+              {densityDisplay?.kcalLabel ?? localizeServingDescription(candidate.serving.description)}
               {!humanServingLabel && countConversionHint ? ` · ${countConversionHint}` : ''}
             </Text>
           )}
@@ -543,8 +590,9 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
 
         {!isNeedsReview && !isWriting ? (
           <TouchableOpacity
+            style={styles.swapBtn}
             onPress={() => setManuallyExpanded(prev => !prev)}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            activeOpacity={0.75}
             accessibilityRole="button"
             accessibilityLabel={`${candidate.name} adayını değiştir`}
           >
@@ -636,8 +684,8 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceElevated,
       borderRadius: 10,
       borderWidth: 1,
-      padding: 10,
-      gap: 7,
+      padding: 11,
+      gap: 8,
     },
     rowNormal: {
       borderColor: colors.border,
@@ -662,13 +710,28 @@ const createStyles = (colors: ThemeColors) =>
     topLine: {
       flexDirection: 'row',
       alignItems: 'center',
+      gap: 7,
+      minHeight: 32,
+    },
+    metaLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
       gap: 6,
-      minHeight: 22,
+    },
+    pillsGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 5,
+      flexShrink: 1,
     },
     foodTitle: {
       flex: 1,
-      fontSize: 13,
+      fontSize: 13.5,
       fontWeight: '700',
+      lineHeight: 18,
       color: colors.textPrimary,
     },
     strikethroughText: {
@@ -678,25 +741,28 @@ const createStyles = (colors: ThemeColors) =>
     statusPill: {
       borderRadius: 5,
       paddingHorizontal: 6,
-      paddingVertical: 2,
-      maxWidth: 140,
+      paddingVertical: 2.5,
+      maxWidth: 180,
     },
     statusPillText: {
       fontSize: 10,
       fontWeight: '700',
     },
     kcalText: {
-      fontSize: 12,
+      fontSize: 12.5,
       fontWeight: '700',
       color: colors.textPrimary,
       fontVariant: ['tabular-nums'],
     },
     removeBtn: {
-      width: 28,
-      height: 28,
+      width: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: -4,
+      marginRight: -8,
+      marginVertical: -6,
     },
     errorReasonRow: {
       flexDirection: 'row',
@@ -728,8 +794,9 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.pastel.amber,
       backgroundColor: colors.surface,
       borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 5,
+      paddingHorizontal: 10,
+      minHeight: 36,
+      paddingVertical: 6,
     },
     saveCustomBrandBtnText: {
       fontSize: 11,
@@ -739,6 +806,7 @@ const createStyles = (colors: ThemeColors) =>
     middleLine: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 8,
     },
     amountInputBox: {
@@ -748,28 +816,49 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: 1,
       borderColor: colors.borderDark,
       borderRadius: 7,
-      height: 36,
-      minWidth: 76,
-      paddingHorizontal: 8,
-      gap: 4,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: 92,
+      paddingLeft: 8,
+      paddingRight: 5,
+      gap: 5,
+    },
+    amountInputBoxServing: {
+      borderColor: colors.pastel.amber,
     },
     amountInput: {
       minWidth: 42,
       color: colors.textPrimary,
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: '700',
       fontVariant: ['tabular-nums'],
       textAlign: 'right',
       paddingVertical: 0,
     },
+    amountUnitBadge: {
+      backgroundColor: colors.surfaceSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 5,
+      paddingHorizontal: 6,
+      paddingVertical: 3,
+      maxWidth: 92,
+    },
+    amountUnitBadgeServing: {
+      backgroundColor: colors.pastel.amberBg,
+      borderColor: colors.pastel.amber,
+    },
     amountUnit: {
       fontSize: 11,
-      fontWeight: '600',
-      color: colors.textMuted,
+      fontWeight: '700',
+      color: colors.textSecondary,
+    },
+    amountUnitServing: {
+      color: colors.pastel.amber,
     },
     densityCol: {
       flex: 1,
-      gap: 1,
+      minWidth: 110,
+      gap: 2,
     },
     servingAssumptionText: {
       fontSize: 11,
@@ -782,10 +871,20 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.textSecondary,
       fontVariant: ['tabular-nums'],
     },
+    swapBtn: {
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      paddingHorizontal: 10,
+      borderRadius: 7,
+      borderWidth: 1,
+      borderColor: colors.borderDark,
+      backgroundColor: colors.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     swapLink: {
       fontSize: 11,
       fontWeight: '700',
-      color: colors.textSecondary,
+      color: colors.textPrimary,
     },
     rangeRow: {
       flexDirection: 'row',
@@ -808,8 +907,9 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.borderDark,
       backgroundColor: colors.surfaceSubtle,
       borderRadius: 6,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
+      paddingHorizontal: 9,
+      minHeight: 36,
+      justifyContent: 'center',
     },
     rangeChipSelected: {
       borderColor: colors.primary,
@@ -832,7 +932,7 @@ const createStyles = (colors: ThemeColors) =>
       backgroundColor: colors.surfaceSubtle,
       borderRadius: 6,
       paddingHorizontal: 8,
-      paddingVertical: 5,
+      paddingVertical: 6,
     },
     prepChoiceText: {
       flex: 1,
@@ -857,11 +957,12 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.borderDark,
       backgroundColor: colors.surfaceSubtle,
       borderRadius: 6,
-      paddingHorizontal: 9,
-      paddingVertical: 5,
+      paddingHorizontal: 10,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      justifyContent: 'center',
     },
     dupToggleText: {
-      fontSize: 11,
+      fontSize: 11.5,
       fontWeight: '700',
       color: colors.textPrimary,
     },
@@ -885,8 +986,8 @@ const createStyles = (colors: ThemeColors) =>
       borderWidth: 1,
       borderColor: colors.borderDark,
       borderRadius: 7,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      paddingHorizontal: 12,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
     },
     manualSearchBtnText: {
       fontSize: 12,

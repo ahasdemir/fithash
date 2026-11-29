@@ -457,6 +457,58 @@ export function removeConfirmItem(
   });
 }
 
+export interface ConfirmSheetItemsState {
+  items: ConfirmItem[];
+  pendingAutoDismiss: boolean;
+}
+
+export type ConfirmItemsAction =
+  | { type: 'RESET'; items: ConfirmItem[] }
+  | { type: 'SET'; items: ConfirmItem[] }
+  | { type: 'REMOVE_ITEM'; itemId: string }
+  | { type: 'CLEAR_AUTO_DISMISS' };
+
+/**
+ * Pure transition for removing an item from the confirm sheet.
+ * Computes `shouldDismiss` without invoking timers, callbacks, or console writes,
+ * so React StrictMode double-invocations remain strictly side-effect-free.
+ */
+export function reduceRemoveConfirmItem(
+  items: readonly ConfirmItem[],
+  itemId: string
+): { items: ConfirmItem[]; shouldDismiss: boolean } {
+  const next = removeConfirmItem(items, itemId);
+  const counts = getConfirmItemCounts(next);
+  return {
+    items: next,
+    shouldDismiss: counts.visibleCount === 0 && counts.writtenCount === 0,
+  };
+}
+
+/**
+ * Pure reducer managing confirm-sheet items and auto-dismiss intent.
+ */
+export function confirmItemsReducer(
+  state: ConfirmSheetItemsState,
+  action: ConfirmItemsAction
+): ConfirmSheetItemsState {
+  switch (action.type) {
+    case 'RESET':
+      return { items: action.items, pendingAutoDismiss: false };
+    case 'SET':
+      return { items: action.items, pendingAutoDismiss: state.pendingAutoDismiss };
+    case 'REMOVE_ITEM': {
+      const result = reduceRemoveConfirmItem(state.items, action.itemId);
+      return {
+        items: result.items,
+        pendingAutoDismiss: state.pendingAutoDismiss || result.shouldDismiss,
+      };
+    }
+    case 'CLEAR_AUTO_DISMISS':
+      return state.pendingAutoDismiss ? { ...state, pendingAutoDismiss: false } : state;
+  }
+}
+
 /**
  * Reconstructs composer text containing ONLY failed / unresolved clauses so
  * partial-failure dismissal clears written items and preserves unlogged ones.

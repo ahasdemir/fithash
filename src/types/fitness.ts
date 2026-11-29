@@ -56,6 +56,7 @@ export interface Exercise {
   // Sub-muscle taxonomy (drives substitution matching). `muscleGroup` == `category`.
   primaryMuscles?: SubMuscle[];
   secondaryMuscles?: SubMuscle[];
+  unilateral?: boolean;
   isCustom?: boolean;
   // Biomechanical & Hypertrophy Attributes (Phase 2 Spec)
   axialLoadingIndex?: 0 | 1 | 2 | 3;
@@ -263,5 +264,3 @@ export interface IntraWorkoutBackOffRecommendation {
   dropPercentage: number;
   reason: string;
 }
-
-

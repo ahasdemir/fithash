@@ -5,6 +5,7 @@ export type MovementPattern =
   | 'VERTICAL_PUSH'
   | 'HORIZONTAL_PULL'
   | 'VERTICAL_PULL'
+  | 'PULLOVER'
   | 'REAR_DELT'
   | 'FLYE'
   | 'LATERAL_RAISE'
@@ -35,6 +36,7 @@ export const MOVEMENT_PATTERN_LABELS_TR: Record<MovementPattern, string> = {
   VERTICAL_PUSH: 'Dikey İtiş',
   HORIZONTAL_PULL: 'Yatay Çekiş',
   VERTICAL_PULL: 'Dikey Çekiş',
+  PULLOVER: 'Pullover',
   REAR_DELT: 'Arka Omuz',
   FLYE: 'Göğüs Açış (Fly)',
   LATERAL_RAISE: 'Yana Açış',
@@ -236,7 +238,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
     nameKeywords: ['squat', 'leg press', /\bhack\b/, 'pendulum'],
     excludeNameKeywords: ['calf', 'kalf'],
   },
-  // 12. Tricep extension (before HORIZONTAL_PUSH so "Triceps Press" classifies as TRICEP_EXTENSION)
+  // 12. Tricep extension (before HORIZONTAL_PUSH so "Triceps Press" & "JM Press" classify as TRICEP_EXTENSION)
   {
     pattern: 'TRICEP_EXTENSION',
     nameKeywords: [
@@ -277,7 +279,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
     nameKeywords: ['curl', 'preacher', 'spider', 'bayesian'],
     excludeNameKeywords: ['leg curl', 'hamstring', 'nordic', 'wrist'],
   },
-  // 14. Chest flye (before VERTICAL_PULL for chest pullover)
+  // 14. Chest flye (before PULLOVER for chest pullover)
   {
     pattern: 'FLYE',
     nameKeywords: [/\bflye?s?\b/, 'pec deck', 'crossover', 'butterfly'],
@@ -289,7 +291,12 @@ const PATTERN_RULES: readonly PatternRule[] = [
     categoryKeywords: ['gogus'],
     requireAllGroups: true,
   },
-  // 15. Vertical pull (includes back pullover & straight-arm pulldown)
+  // 14b. Pullover (lat isolation via shoulder extension/adduction: Keenan Flap, back pullover, straight-arm pulldown)
+  {
+    pattern: 'PULLOVER',
+    nameKeywords: ['keenan flap', 'pullover', 'straight-arm', 'straight arm'],
+  },
+  // 15. Vertical pull
   {
     pattern: 'VERTICAL_PULL',
     nameKeywords: [
@@ -301,9 +308,6 @@ const PATTERN_RULES: readonly PatternRule[] = [
       'chinup',
       'chin up',
       'lat pull',
-      'straight-arm',
-      'straight arm',
-      'pullover',
       'barfiks',
     ],
   },
@@ -377,7 +381,7 @@ const PATTERN_RULES: readonly PatternRule[] = [
 ];
 
 /**
- * Classifies an exercise into one of the 18 canonical MovementPatterns
+ * Classifies an exercise into one of the canonical MovementPatterns
  * using name keywords, equipment, targetMuscle, and optional category.
  */
 export function classifyMovementPattern(input: ExerciseClassificationInput): MovementPattern {
@@ -426,6 +430,7 @@ export function classifyMovementPattern(input: ExerciseClassificationInput): Mov
  */
 const RELATED_PATTERN_PAIRS: ReadonlyArray<readonly [MovementPattern, MovementPattern]> = [
   ['HORIZONTAL_PULL', 'VERTICAL_PULL'],
+  ['PULLOVER', 'VERTICAL_PULL'],
   ['HORIZONTAL_PUSH', 'FLYE'],
   ['HINGE', 'LEG_CURL'],
   ['SQUAT', 'LUNGE'],

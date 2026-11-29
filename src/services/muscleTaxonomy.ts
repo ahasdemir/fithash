@@ -70,6 +70,16 @@ export const MUSCLE_GROUP_SUB_MUSCLES: Record<MuscleCategory, readonly SubMuscle
   Kardiyo: ['unknown'],
 };
 
+/** Reverse lookup from each sub-muscle to its parent coarse MuscleCategory. */
+export const SUB_MUSCLE_PARENT_CATEGORY: Record<SubMuscle, MuscleCategory> = (
+  Object.entries(MUSCLE_GROUP_SUB_MUSCLES) as [MuscleCategory, readonly SubMuscle[]][]
+).reduce((acc, [category, subMuscles]) => {
+  for (const sub of subMuscles) {
+    acc[sub] = category;
+  }
+  return acc;
+}, {} as Record<SubMuscle, MuscleCategory>);
+
 /**
  * Regionally adjacent sub-muscles inside the same anatomical structure.
  * Used only for a *partial* primary-overlap credit (never a full one): an incline
@@ -164,7 +174,12 @@ const SUB_MUSCLE_RULES: readonly MuscleRule[] = [
     nameKeywords: ['face pull', 'rear delt', 'reverse fly', 'reverse pec', 'rear pec', 'pull-apart', 'pull apart', 'arka omuz', 'bent-over lateral', 'bent over lateral'],
   },
 
-  // --- Traps
+  // --- Traps (Kelso Shrug is scapular retraction -> mid-traps, distinct from upper-traps shrugs)
+  {
+    primary: ['mid-traps'],
+    secondary: ['lower-traps', 'rear-delt'],
+    nameKeywords: ['kelso'],
+  },
   { primary: ['upper-traps'], secondary: ['forearms'], nameKeywords: ['shrug', 'silme'] },
   { primary: ['upper-traps', 'side-delt'], nameKeywords: ['upright row'] },
 
@@ -196,11 +211,16 @@ const SUB_MUSCLE_RULES: readonly MuscleRule[] = [
     requireAllGroups: true,
   },
 
-  // --- Arms (before press rules so "Triceps Press" never reads as a chest press)
+  // --- Arms (before press rules so "Triceps Press" & "JM Press" never read as a chest press)
+  {
+    primary: ['triceps'],
+    secondary: ['mid-pec', 'front-delt'],
+    nameKeywords: ['jm press'],
+  },
   {
     primary: ['triceps'],
     secondary: ['forearms'],
-    nameKeywords: ['pushdown', 'skullcrusher', 'skull crusher', 'tricep', 'french press', 'jm press', 'tate press', 'kickback'],
+    nameKeywords: ['pushdown', 'skullcrusher', 'skull crusher', 'tricep', 'french press', 'tate press', 'kickback'],
     excludeNameKeywords: ['glute', 'kalca'],
   },
   {
@@ -236,6 +256,13 @@ const SUB_MUSCLE_RULES: readonly MuscleRule[] = [
     nameKeywords: ['push-up', 'pushup', 'push up', 'chest dips', 'sinav'],
   },
   { primary: ['mid-pec', 'lats'], nameKeywords: ['pullover'], categoryKeywords: ['gogus'], requireAllGroups: true },
+
+  // --- Lat pullover (Keenan Flap: single-arm cable pullover in sagittal or frontal plane)
+  {
+    primary: ['lats'],
+    secondary: ['lower-traps', 'biceps'],
+    nameKeywords: ['keenan flap'],
+  },
 
   // --- Vertical pull
   {

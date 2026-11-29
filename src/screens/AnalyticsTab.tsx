@@ -19,7 +19,11 @@ import {
   RP_WEEKLY_SET_TARGET,
   WeeklyMuscleVolume,
 } from '../components/MuscleRecoveryHeatmap';
-import { calculateAllMuscleRecovery } from '../services/muscleRecoveryService';
+import {
+  calculateAllSubMuscleRecovery,
+  deriveSubMuscleSetCounts,
+  summarizeCategoryFromSubMuscles,
+} from '../services/muscleRecoveryService';
 import { calculateUserStats, getMondayOfWeek, getLocalDateString } from '../services/storage';
 import { calculateAutoregulatedE1RM } from '../utils/e1rm';
 import { FILTER_CATEGORIES, parseLocalDateString } from '../utils/exerciseHelpers';
@@ -233,9 +237,23 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     return map;
   }, [workouts, dateBounds]);
 
-  const muscleRecoveryMap = useMemo(() => {
-    return calculateAllMuscleRecovery(workouts);
+  const subMuscleRecoveryMap = useMemo(() => {
+    return calculateAllSubMuscleRecovery(workouts);
   }, [workouts]);
+
+  const weeklySubMuscleSets = useMemo(() => {
+    const currentWeekWorkouts = workouts.filter(
+      w =>
+        w.completed !== false &&
+        w.date >= dateBounds.currentMondayStr &&
+        w.date <= dateBounds.currentSundayStr
+    );
+    return deriveSubMuscleSetCounts(currentWeekWorkouts);
+  }, [workouts, dateBounds]);
+
+  const muscleRecoveryMap = useMemo(() => {
+    return summarizeCategoryFromSubMuscles(subMuscleRecoveryMap);
+  }, [subMuscleRecoveryMap]);
 
   // Top 2 recommended muscles for the Overview teaser card
   const focusTeaserMuscles = useMemo(() => {
@@ -692,7 +710,8 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         {/* TAB 2: KASLAR (Unified Recovery + RP Weekly Volume) */}
         {activeTab === 'fatigue' && (
           <MuscleRecoveryHeatmap
-            recoveryMap={muscleRecoveryMap}
+            recoveryMap={subMuscleRecoveryMap}
+            weeklySubMuscleSets={weeklySubMuscleSets}
             weeklyMuscleSets={weeklyMuscleSets}
           />
         )}

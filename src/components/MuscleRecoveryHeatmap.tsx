@@ -4,40 +4,36 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
-import { MuscleCategory } from '../types/fitness';
+import { MuscleCategory, SubMuscle } from '../types/fitness';
 import {
   MuscleRecoveryStatus,
-  MUSCLE_RECOVERY_CONFIG,
+  SubMuscleRecoveryStatus,
+  RP_WEEKLY_SET_TARGET,
+  deriveSubMuscleWeeklyTargets,
+  summarizeCategoryFromSubMuscles,
 } from '../services/muscleRecoveryService';
+import {
+  MUSCLE_GROUP_SUB_MUSCLES,
+  SUB_MUSCLE_LABELS_TR,
+} from '../services/muscleTaxonomy';
 import { formatVolumeShort } from '../utils/exerciseHelpers';
+
+export { RP_WEEKLY_SET_TARGET };
 
 export interface WeeklyMuscleVolume {
   sets: number;
   volume: number;
 }
 
-interface MuscleRecoveryHeatmapProps {
-  recoveryMap: Record<MuscleCategory, MuscleRecoveryStatus>;
+export interface MuscleRecoveryHeatmapProps {
+  recoveryMap: Record<SubMuscle, SubMuscleRecoveryStatus>;
+  weeklySubMuscleSets?: Partial<Record<SubMuscle, number>>;
   weeklyMuscleSets?: Record<string, WeeklyMuscleVolume>;
+  subMuscleTargets?: Record<SubMuscle, number>;
 }
-
-/**
- * RP Hypertrophy recommended weekly direct working set targets per muscle group.
- */
-export const RP_WEEKLY_SET_TARGET: Record<MuscleCategory, number> = {
-  'Göğüs': 14,
-  'Sırt': 14,
-  'Bacak': 14,
-  'Omuz': 12,
-  'Ön Kol': 10,
-  'Arka Kol': 10,
-  'Karın': 10,
-  'Kardiyo': 3,
-};
 
 const getStatusText = (status: MuscleRecoveryStatus['status']) => {
   switch (status) {
@@ -67,19 +63,33 @@ const formatTrainedContext = (hours: number) => {
   return `${Math.round(hours)} sa. önce`;
 };
 
+const formatSetCount = (sets: number): string => {
+  const rounded = Math.round(sets * 10) / 10;
+  return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+};
+
 const formatTargetHint = (cat: MuscleCategory, sets: number, target: number) => {
   if (cat === 'Kardiyo') {
-    return sets > 0 ? `Bu hafta ${sets} seans` : 'Opsiyonel kondisyon';
+    return sets > 0 ? `Bu hafta ${formatSetCount(sets)} seans` : 'Opsiyonel kondisyon';
   }
-  const remaining = target - sets;
-  if (remaining > 0) return `RP Hedef: +${remaining} set`;
+  const remaining = Math.round((target - sets) * 10) / 10;
+  if (remaining > 0) return `RP Hedef: +${formatSetCount(remaining)} set`;
   if (sets <= target + 6) return 'RP Hedef aralıkta';
   return 'Yüksek haftalık hacim';
 };
 
+interface SubMuscleRowData {
+  subMuscle: SubMuscle;
+  label: string;
+  setsThisWeek: number;
+  weeklyTarget: number;
+  recovery: SubMuscleRecoveryStatus;
+}
+
 interface MuscleRowCardProps {
   cat: MuscleCategory;
   item: MuscleRecoveryStatus;
+  subRows: SubMuscleRowData[];
   weeklySets: number;
   weeklyVolume: number;
   isSelected: boolean;
@@ -89,6 +99,7 @@ interface MuscleRowCardProps {
 const MuscleRowCard = React.memo(function MuscleRowCard({
   cat,
   item,
+  subRows,
   weeklySets,
   weeklyVolume,
   isSelected,
@@ -103,6 +114,8 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
       style={[styles.muscleRow, isSelected && styles.muscleRowSelected]}
       activeOpacity={0.78}
       onPress={() => onToggle(cat)}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: isSelected, selected: isSelected }}
     >
       <View style={styles.rowTop}>
         <View style={styles.rowTitleGroup}>
@@ -118,13 +131,20 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
         <View style={styles.rowBadges}>
           <View style={[styles.setPill, { backgroundColor: tone.bg }]}>
             <Text style={[styles.setPillText, { color: tone.fg }]}>
-              {cat === 'Kardiyo' ? `${weeklySets} seans` : `${weeklySets} / ${target} set`}
+              {cat === 'Kardiyo'
+                ? `${formatSetCount(weeklySets)} seans`
+                : `${formatSetCount(weeklySets)} / ${target} set`}
             </Text>
           </View>
+          <Ionicons
+            name={isSelected ? 'chevron-up' : 'chevron-down'}
+            size={14}
+            color={COLORS.textMuted}
+          />
         </View>
       </View>
 
-      {/* Recovery Progress Track */}
+      {/* Coarse Recovery Progress Track (worst sub-muscle in group) */}
       <View style={styles.barTrack}>
         <View
           style={[
@@ -138,8 +158,12 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
       </View>
 
       <View style={styles.rowBottom}>
-        <Text style={styles.rowMetaText}>
-          Toparlanma: <Text style={[styles.rowMetaStrong, { color: tone.fg }]}>%{item.recoveryPercentage}</Text> ({getStatusText(item.status)})
+        <Text style={styles.rowMetaText} numberOfLines={1}>
+          Toparlanma:{' '}
+          <Text style={[styles.rowMetaStrong, { color: tone.fg }]}>
+            %{item.recoveryPercentage}
+          </Text>{' '}
+          ({getStatusText(item.status)})
         </Text>
         <Text style={styles.rowMetaMono} numberOfLines={1}>
           {weeklyVolume > 0
@@ -147,39 +171,132 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
             : formatTargetHint(cat, weeklySets, target)}
         </Text>
       </View>
+
+      {/* Expanded Sub-Muscle Breakdown */}
+      {isSelected && subRows.length > 0 && (
+        <View style={styles.subMuscleList}>
+          {subRows.map(row => {
+            const subTone = getPastelStatusColors(row.recovery.status);
+            const unitLabel = cat === 'Kardiyo' ? 'seans' : 'set';
+            return (
+              <View key={row.subMuscle} style={styles.subMuscleRow}>
+                <View style={styles.subRowTop}>
+                  <View style={styles.subLabelGroup}>
+                    <View style={[styles.subStatusDot, { backgroundColor: subTone.fg }]} />
+                    <Text style={styles.subMuscleName} numberOfLines={1}>
+                      {row.label}
+                    </Text>
+                  </View>
+
+                  <View style={styles.subMetaRight}>
+                    <Text style={styles.subSetsText} numberOfLines={1}>
+                      {formatSetCount(row.setsThisWeek)} / {row.weeklyTarget} {unitLabel}
+                    </Text>
+                    <View style={[styles.subStateBadge, { backgroundColor: subTone.bg }]}>
+                      <Text style={[styles.subStateText, { color: subTone.fg }]} numberOfLines={1}>
+                        %{row.recovery.recoveryPercentage} {getStatusText(row.recovery.status)}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.subBarTrack}>
+                  <View
+                    style={[
+                      styles.subBarFill,
+                      {
+                        width: `${Math.max(4, row.recovery.recoveryPercentage)}%`,
+                        backgroundColor: subTone.fg,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      )}
     </TouchableOpacity>
   );
 });
 
 export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
   recoveryMap,
+  weeklySubMuscleSets,
   weeklyMuscleSets = {},
+  subMuscleTargets,
 }) => {
   useTheme();
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleCategory | null>(null);
 
-  const categories = useMemo(
-    () => Object.keys(recoveryMap) as MuscleCategory[],
+  const coarseRecoveryMap = useMemo(
+    () => summarizeCategoryFromSubMuscles(recoveryMap),
     [recoveryMap]
+  );
+
+  const resolvedSubTargets = useMemo(
+    () => subMuscleTargets ?? deriveSubMuscleWeeklyTargets(),
+    [subMuscleTargets]
+  );
+
+  const categories = useMemo(
+    () => Object.keys(coarseRecoveryMap) as MuscleCategory[],
+    [coarseRecoveryMap]
   );
 
   const handleToggleMuscle = useCallback((cat: MuscleCategory) => {
     setSelectedMuscle(prev => (prev === cat ? null : cat));
   }, []);
 
+  const weeklySetsByCategory = useMemo(() => {
+    const map = {} as Record<MuscleCategory, number>;
+    for (const cat of categories) {
+      if (weeklySubMuscleSets) {
+        const sum = MUSCLE_GROUP_SUB_MUSCLES[cat].reduce(
+          (acc, sub) => acc + (weeklySubMuscleSets[sub] ?? 0),
+          0
+        );
+        map[cat] = Math.round(sum * 10) / 10;
+      } else {
+        map[cat] = weeklyMuscleSets[cat]?.sets || 0;
+      }
+    }
+    return map;
+  }, [categories, weeklySubMuscleSets, weeklyMuscleSets]);
+
+  const subRowsByCategory = useMemo(() => {
+    const map = {} as Record<MuscleCategory, SubMuscleRowData[]>;
+    for (const cat of categories) {
+      map[cat] = MUSCLE_GROUP_SUB_MUSCLES[cat].map(sub => {
+        const rec = recoveryMap[sub];
+        const setsThisWeek = weeklySubMuscleSets
+          ? weeklySubMuscleSets[sub] ?? 0
+          : rec?.hardSetsInWindow ?? 0;
+        return {
+          subMuscle: sub,
+          label: cat === 'Kardiyo' && sub === 'unknown' ? 'Kardiyo' : SUB_MUSCLE_LABELS_TR[sub],
+          setsThisWeek,
+          weeklyTarget: resolvedSubTargets[sub] ?? 1,
+          recovery: rec,
+        };
+      });
+    }
+    return map;
+  }, [categories, recoveryMap, weeklySubMuscleSets, resolvedSubTargets]);
+
   const readyMuscles = useMemo(
-    () => categories.filter(cat => recoveryMap[cat]?.status === 'RECOVERED'),
-    [recoveryMap, categories]
+    () => categories.filter(cat => coarseRecoveryMap[cat]?.status === 'RECOVERED'),
+    [coarseRecoveryMap, categories]
   );
 
   const recoveringMuscles = useMemo(
-    () => categories.filter(cat => recoveryMap[cat]?.status === 'RECOVERING'),
-    [recoveryMap, categories]
+    () => categories.filter(cat => coarseRecoveryMap[cat]?.status === 'RECOVERING'),
+    [coarseRecoveryMap, categories]
   );
 
   const fatiguedMuscles = useMemo(
-    () => categories.filter(cat => recoveryMap[cat]?.status === 'FATIGUED'),
-    [recoveryMap, categories]
+    () => categories.filter(cat => coarseRecoveryMap[cat]?.status === 'FATIGUED'),
+    [coarseRecoveryMap, categories]
   );
 
   // Recommend muscles that are RECOVERED and have the highest weekly RP set gap
@@ -187,8 +304,8 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
     return readyMuscles
       .filter(cat => cat !== 'Kardiyo')
       .map(cat => {
-        const rec = recoveryMap[cat];
-        const done = weeklyMuscleSets[cat]?.sets || 0;
+        const rec = coarseRecoveryMap[cat];
+        const done = weeklySetsByCategory[cat] || 0;
         const target = RP_WEEKLY_SET_TARGET[cat] ?? 12;
         const gap = Math.max(0, target - done);
         return { rec, done, target, gap };
@@ -198,7 +315,7 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
         return b.rec.hoursSinceTrained - a.rec.hoursSinceTrained;
       })
       .slice(0, 3);
-  }, [readyMuscles, recoveryMap, weeklyMuscleSets]);
+  }, [readyMuscles, coarseRecoveryMap, weeklySetsByCategory]);
 
   // Unified list ordered by readiness: Ready (highest weekly gap first) -> Recovering -> Fatigued
   const orderedMuscles = useMemo(() => {
@@ -206,8 +323,8 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
       [...list].sort((a, b) => {
         if (a === 'Kardiyo') return 1;
         if (b === 'Kardiyo') return -1;
-        const gapA = (RP_WEEKLY_SET_TARGET[a] ?? 12) - (weeklyMuscleSets[a]?.sets || 0);
-        const gapB = (RP_WEEKLY_SET_TARGET[b] ?? 12) - (weeklyMuscleSets[b]?.sets || 0);
+        const gapA = (RP_WEEKLY_SET_TARGET[a] ?? 12) - (weeklySetsByCategory[a] || 0);
+        const gapB = (RP_WEEKLY_SET_TARGET[b] ?? 12) - (weeklySetsByCategory[b] || 0);
         return gapB - gapA;
       });
 
@@ -216,11 +333,7 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
       ...sortByGap(recoveringMuscles),
       ...sortByGap(fatiguedMuscles),
     ];
-  }, [readyMuscles, recoveringMuscles, fatiguedMuscles, weeklyMuscleSets]);
-
-  const activeDetail = selectedMuscle ? recoveryMap[selectedMuscle] : null;
-  const activeDetailTone = activeDetail ? getPastelStatusColors(activeDetail.status) : null;
-  const activeWeekly = selectedMuscle ? weeklyMuscleSets[selectedMuscle] : undefined;
+  }, [readyMuscles, recoveringMuscles, fatiguedMuscles, weeklySetsByCategory]);
 
   return (
     <View style={styles.container}>
@@ -264,11 +377,11 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
                 key={rec.muscleId}
                 style={styles.focusChip}
                 activeOpacity={0.78}
-                onPress={() => setSelectedMuscle(rec.muscleId)}
+                onPress={() => handleToggleMuscle(rec.muscleId)}
               >
                 <Text style={styles.focusChipName}>{rec.muscleId}</Text>
                 <Text style={[styles.focusChipMeta, { color: COLORS.pastel.green }]}>
-                  %{rec.recoveryPercentage} · {done}/{target} set
+                  %{rec.recoveryPercentage} · {formatSetCount(done)}/{target} set
                 </Text>
               </TouchableOpacity>
             ))}
@@ -283,7 +396,7 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
       {/* Unified Muscle Recovery + Weekly RP Set List */}
       <View style={styles.listHeader}>
         <Text style={styles.kicker}>TOPARLANMA &amp; HAFTALIK RP SET HEDEFİ</Text>
-        <Text style={styles.listHint}>Detay için dokun</Text>
+        <Text style={styles.listHint}>Alt kaslar için dokun</Text>
       </View>
 
       <View style={styles.list}>
@@ -291,126 +404,15 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
           <MuscleRowCard
             key={cat}
             cat={cat}
-            item={recoveryMap[cat]}
-            weeklySets={weeklyMuscleSets[cat]?.sets || 0}
+            item={coarseRecoveryMap[cat]}
+            subRows={subRowsByCategory[cat]}
+            weeklySets={weeklySetsByCategory[cat] || 0}
             weeklyVolume={weeklyMuscleSets[cat]?.volume || 0}
             isSelected={selectedMuscle === cat}
             onToggle={handleToggleMuscle}
           />
         ))}
       </View>
-
-      {/* Detail Inspection Modal */}
-      <Modal
-        visible={!!activeDetail}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedMuscle(null)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setSelectedMuscle(null)}
-        >
-          <TouchableOpacity
-            style={styles.modalContent}
-            activeOpacity={1}
-            onPress={e => e.stopPropagation()}
-          >
-            {activeDetail && activeDetailTone && (
-              <>
-                <View style={styles.detailHeader}>
-                  <View style={styles.detailTitleRow}>
-                    <View
-                      style={[styles.iconCircle, { backgroundColor: activeDetailTone.bg }]}
-                    >
-                      <Ionicons
-                        name={
-                          (MUSCLE_RECOVERY_CONFIG[activeDetail.muscleId]?.iconName as any) ||
-                          'fitness-outline'
-                        }
-                        size={16}
-                        color={activeDetailTone.fg}
-                      />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.detailTitle}>{activeDetail.muscleName}</Text>
-                      <Text style={styles.detailCategoryLabel}>
-                        Toparlanma &amp; Haftalık Hacim Analizi
-                      </Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    onPress={() => setSelectedMuscle(null)}
-                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    style={styles.closeBtn}
-                  >
-                    <Ionicons name="close" size={18} color={COLORS.textSecondary} />
-                  </TouchableOpacity>
-                </View>
-
-                <View
-                  style={[
-                    styles.statusCallout,
-                    { backgroundColor: activeDetailTone.bg },
-                  ]}
-                >
-                  <View style={styles.calloutTitleRow}>
-                    <Text style={[styles.calloutTitle, { color: activeDetailTone.fg }]}>
-                      {activeDetail.status === 'RECOVERED'
-                        ? 'Antrenmana Tam Hazır'
-                        : activeDetail.status === 'RECOVERING'
-                        ? 'Toparlanma Sürüyor'
-                        : 'Yüksek Yorgunluk — Dinlenmeli'}
-                    </Text>
-                    <Text style={[styles.calloutPct, { color: activeDetailTone.fg }]}>
-                      %{activeDetail.recoveryPercentage}
-                    </Text>
-                  </View>
-                  <Text style={styles.calloutSub}>
-                    {activeDetail.status === 'RECOVERED'
-                      ? 'Bu bölge progresif yüklenme ve verimli çalışma setleri için hazır.'
-                      : activeDetail.status === 'RECOVERING'
-                      ? 'Kas lifleri onarım aşamasında. İkincil veya kontrollü hacim uygundur.'
-                      : 'Sistemik ve lokal yorgunluk yüksek. Ek dinlenme önerilir.'}
-                  </Text>
-                </View>
-
-                <View style={styles.detailStatsGrid}>
-                  <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Son Çalışma</Text>
-                    <Text style={styles.detailStatValue}>
-                      {formatTrainedContext(activeDetail.hoursSinceTrained)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Haftalık Set</Text>
-                    <Text style={styles.detailStatValue}>
-                      {activeWeekly?.sets || 0} / {RP_WEEKLY_SET_TARGET[activeDetail.muscleId] ?? 12}
-                    </Text>
-                  </View>
-
-                  <View style={styles.detailStatBox}>
-                    <Text style={styles.detailStatLabel}>Yorgunluk</Text>
-                    <Text style={styles.detailStatValue}>
-                      {activeDetail.accumulatedFatigueMultiplier}x
-                    </Text>
-                  </View>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.actionBtn}
-                  onPress={() => setSelectedMuscle(null)}
-                  activeOpacity={0.82}
-                >
-                  <Text style={styles.actionBtnText}>Kapat</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </TouchableOpacity>
-        </TouchableOpacity>
-      </Modal>
     </View>
   );
 };
@@ -443,6 +445,7 @@ const createStyles = () =>
       width: 7,
       height: 7,
       borderRadius: 4,
+      flexShrink: 0,
     },
     focusCard: {
       backgroundColor: COLORS.surface,
@@ -585,6 +588,7 @@ const createStyles = () =>
     rowMetaText: {
       fontSize: 11,
       color: COLORS.textMuted,
+      flexShrink: 1,
     },
     rowMetaStrong: {
       fontWeight: '700',
@@ -598,115 +602,76 @@ const createStyles = () =>
       flexShrink: 1,
       textAlign: 'right',
     },
-    modalOverlay: {
-      flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.55)',
-      justifyContent: 'center',
-      alignItems: 'center',
-      padding: 20,
-    },
-    modalContent: {
-      width: '100%',
-      maxWidth: 400,
-      backgroundColor: COLORS.surface,
-      borderRadius: 10,
-      padding: 18,
-      borderWidth: 1,
-      borderColor: COLORS.border,
-      gap: 14,
-    },
-    detailHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
+    subMuscleList: {
+      marginTop: 4,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: COLORS.border,
       gap: 8,
     },
-    detailTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 10,
-      flex: 1,
-    },
-    iconCircle: {
-      width: 32,
-      height: 32,
-      borderRadius: 7,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    detailTitle: {
-      fontSize: 15,
-      fontWeight: '800',
-      color: COLORS.textPrimary,
-    },
-    detailCategoryLabel: {
-      fontSize: 11,
-      color: COLORS.textMuted,
-      marginTop: 1,
-    },
-    closeBtn: {
-      padding: 6,
-      borderRadius: 6,
+    subMuscleRow: {
       backgroundColor: COLORS.surfaceSubtle,
+      borderRadius: 7,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 6,
     },
-    statusCallout: {
-      padding: 12,
-      borderRadius: 8,
-      gap: 4,
-    },
-    calloutTitleRow: {
+    subRowTop: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
     },
-    calloutTitle: {
-      fontSize: 13,
-      fontWeight: '800',
+    subLabelGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flex: 1,
+      minWidth: 0,
     },
-    calloutPct: {
-      fontSize: 14,
-      fontWeight: '800',
-      fontVariant: ['tabular-nums'],
+    subStatusDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      flexShrink: 0,
     },
-    calloutSub: {
+    subMuscleName: {
       fontSize: 12,
-      color: COLORS.textSecondary,
-      lineHeight: 16,
-    },
-    detailStatsGrid: {
-      flexDirection: 'row',
-      gap: 8,
-    },
-    detailStatBox: {
-      flex: 1,
-      backgroundColor: COLORS.surfaceSubtle,
-      borderRadius: 7,
-      padding: 10,
-      borderWidth: 1,
-      borderColor: COLORS.border,
-      gap: 3,
-    },
-    detailStatLabel: {
-      fontSize: 10,
-      color: COLORS.textMuted,
-      fontWeight: '600',
-    },
-    detailStatValue: {
-      fontSize: 13,
-      fontWeight: '800',
+      fontWeight: '700',
       color: COLORS.textPrimary,
+      flexShrink: 1,
+    },
+    subMetaRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 0,
+    },
+    subSetsText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: COLORS.textSecondary,
       fontVariant: ['tabular-nums'],
     },
-    actionBtn: {
-      backgroundColor: COLORS.primary,
-      borderRadius: 7,
-      paddingVertical: 11,
-      alignItems: 'center',
+    subStateBadge: {
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 4,
     },
-    actionBtnText: {
-      color: COLORS.primaryText,
-      fontSize: 13,
+    subStateText: {
+      fontSize: 10,
       fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    subBarTrack: {
+      height: 4,
+      backgroundColor: COLORS.surface,
+      borderRadius: 99,
+      overflow: 'hidden',
+    },
+    subBarFill: {
+      height: '100%',
+      borderRadius: 99,
     },
   });
 

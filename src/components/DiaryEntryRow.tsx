@@ -11,7 +11,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
-import { DiaryEntry, EntryRowMutationState } from '../services/fatsecret';
+import {
+  DiaryEntry,
+  EntryRowMutationState,
+  localizeServingDescription,
+} from '../services/fatsecret';
 
 const SWIPE_ACTION_WIDTH = 76;
 const SWIPE_TRIGGER_THRESHOLD = 44;
@@ -47,6 +51,11 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
   const isBusy = status === 'siliniyor';
   const isDeletedPendingRefresh = status === 'silindi';
   const isError = status === 'hata';
+
+  const displayServing = useMemo(
+    () => localizeServingDescription(entry.servingDescription),
+    [entry.servingDescription]
+  );
 
   const translateX = useRef(new Animated.Value(0)).current;
   const isSwipeOpenRef = useRef(false);
@@ -166,7 +175,7 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
             disabled={isBusy || isDeletedPendingRefresh}
             activeOpacity={0.78}
             accessibilityRole="button"
-            accessibilityLabel={`${entry.name}, ${entry.servingDescription || ''}, ${formatKcal(entry.calories)} kalori. Düzenlemek veya silmek için dokun.`}
+            accessibilityLabel={`${entry.name}, ${displayServing || ''}, ${formatKcal(entry.calories)} kalori. Düzenlemek veya silmek için dokun.`}
             testID={`diary-row-edit-${entry.entryId}`}
           >
             <View style={styles.entryLeft}>
@@ -189,9 +198,9 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
                 ) : null}
               </View>
 
-              {entry.servingDescription ? (
+              {displayServing ? (
                 <Text style={styles.entryServing} numberOfLines={1}>
-                  {entry.servingDescription}
+                  {displayServing}
                 </Text>
               ) : null}
 

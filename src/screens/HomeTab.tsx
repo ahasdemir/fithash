@@ -12,12 +12,24 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
 import { Routine, WorkoutSession } from '../types/fitness';
 import { getLocalDateString } from '../services/storage';
-import { hasFatSecretCredentials } from '../services/fatsecret/credentials';
+import {
+  hasFatSecretCredentials,
+  subscribeFatSecretCredentials,
+} from '../services/fatsecret/credentials';
 import { getTodayDateString } from '../services/fatsecret/date';
 import { nutritionStore } from '../services/fatsecret/store';
 import { readRecentFrequentFoodsFromCache } from '../services/fatsecret/recentFoods';
+import {
+  COMPOSER_MIN_TOUCH_TARGET,
+  clearNutritionComposerAutoFocus,
+  requestNutritionComposerAutoFocus,
+} from '../services/fatsecret/nutritionViewState';
 import { DiaryDay, RecentFrequentFood } from '../services/fatsecret/types';
-import { loadUseProxyMode, resolveNutritionConnection } from '../services/settings/nutritionConnection';
+import {
+  loadUseProxyMode,
+  resolveNutritionConnection,
+  subscribeNutritionConnection,
+} from '../services/settings/nutritionConnection';
 import {
   NextWorkoutPlan,
   buildWeekPulse,
@@ -33,10 +45,10 @@ export interface HomeTabProps {
   workoutDays: number[];
   activeSession: WorkoutSession | null;
   streakDays: number;
-  /** Configured daily calorie goal (kcal). */
-  kcalTarget: number;
-  /** Configured daily protein goal (g). */
-  proteinTargetG: number;
+  /** Configured daily calorie goal (kcal), or `null` when not yet set. */
+  kcalTarget: number | null;
+  /** Configured daily protein goal (g), or `null` when not yet set. */
+  proteinTargetG: number | null;
   onOpenDiary: () => void;
   /** Opens the nutrition composer ("+ Ekle"). */
   onOpenComposer: () => void;
@@ -125,6 +137,16 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
+  const handleOpenDiary = useCallback(() => {
+    clearNutritionComposerAutoFocus();
+    onOpenDiary();
+  }, [onOpenDiary]);
+
+  const handleOpenComposer = useCallback(() => {
+    requestNutritionComposerAutoFocus();
+    onOpenComposer();
+  }, [onOpenComposer]);
+
   const [todayDate, setTodayDate] = useState<string>(() => getLocalDateString());
   const [diary, setDiary] = useState<DiaryDay | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
@@ -143,6 +165,20 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       setRefreshKey(k => k + 1);
     });
     return () => sub.remove();
+  }, []);
+
+  // Refresh when FatSecret credentials or proxy settings change in SettingsModal.
+  useEffect(() => {
+    const unsubCreds = subscribeFatSecretCredentials(() => {
+      setRefreshKey(k => k + 1);
+    });
+    const unsubConn = subscribeNutritionConnection(() => {
+      setRefreshKey(k => k + 1);
+    });
+    return () => {
+      unsubCreds();
+      unsubConn();
+    };
   }, []);
 
   useEffect(() => {
@@ -250,24 +286,31 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   const weekTarget = Math.max(1, workoutDays.length);
 
+  const isColdUnconfigured = configured === false && !diary;
+
   const nutrition = useMemo(() => {
     const unverified = !!diary && diary.verificationStatus === 'unverified';
     const totals = diary && !unverified ? diary.totals : null;
-    const calories = totals ? totals.calories : null;
-    const protein = totals ? totals.protein : null;
-    const remaining = calories !== null ? Math.round(kcalTarget - calories) : null;
+    const calories = totals ? totals.calories : isColdUnconfigured ? 0 : null;
+    const protein = totals ? totals.protein : isColdUnconfigured ? 0 : null;
+    const carbs = totals ? totals.carbs : isColdUnconfigured ? 0 : null;
+    const fat = totals ? totals.fat : isColdUnconfigured ? 0 : null;
+    const hasKcalGoal = kcalTarget !== null && kcalTarget > 0;
+    const hasProteinGoal = proteinTargetG !== null && proteinTargetG > 0;
+    const remaining =
+      calories !== null && hasKcalGoal ? Math.round(kcalTarget - calories) : null;
     return {
       calories,
       protein,
-      carbs: totals ? totals.carbs : null,
-      fat: totals ? totals.fat : null,
+      carbs,
+      fat,
       remaining,
-      kcalRatio: calories !== null && kcalTarget > 0 ? calories / kcalTarget : 0,
-      proteinRatio: protein !== null && proteinTargetG > 0 ? protein / proteinTargetG : 0,
+      kcalRatio: calories !== null && hasKcalGoal ? calories / kcalTarget : 0,
+      proteinRatio: protein !== null && hasProteinGoal ? protein / proteinTargetG : 0,
       overBudget: remaining !== null && remaining < 0,
       unverified,
     };
-  }, [diary, kcalTarget, proteinTargetG]);
+  }, [diary, kcalTarget, proteinTargetG, isColdUnconfigured]);
 
   const handleStartNext = useCallback(() => {
     if (nextPlan.routine) {
@@ -293,7 +336,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       style={styles.container}
       contentContainerStyle={[
         styles.content,
-        { paddingBottom: 120 + Math.max(insets.bottom, 16) },
+        { paddingBottom: 124 + Math.max(insets.bottom, 16) },
       ]}
       showsVerticalScrollIndicator={false}
     >
@@ -308,15 +351,19 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         >
           <View style={styles.activeLeft}>
             <View style={[styles.activeDot, { backgroundColor: colors.pastel.green }]} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.activeKicker}>DEVAM EDEN ANTRENMAN</Text>
-              <Text style={styles.activeName} numberOfLines={1}>
+            <View style={styles.activeTextCol}>
+              <Text style={styles.activeKicker} numberOfLines={1} ellipsizeMode="tail">
+                DEVAM EDEN ANTRENMAN
+              </Text>
+              <Text style={styles.activeName} numberOfLines={1} ellipsizeMode="tail">
                 {activeSession.name}
               </Text>
             </View>
           </View>
           <View style={styles.activeCta}>
-            <Text style={styles.activeCtaText}>Devam Et</Text>
+            <Text style={styles.activeCtaText} numberOfLines={1}>
+              Devam Et
+            </Text>
             <Ionicons name="chevron-forward" size={13} color={colors.primaryText} />
           </View>
         </TouchableOpacity>
@@ -325,10 +372,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       {/* ─── Nutrition summary ─────────────────────────────────────────── */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.kicker}>BESLENME</Text>
+          <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
+            BESLENME
+          </Text>
           <TouchableOpacity
             style={styles.cardLink}
-            onPress={onOpenDiary}
+            onPress={handleOpenDiary}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
             accessibilityLabel="Beslenme günlüğünü aç"
@@ -338,69 +387,94 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </TouchableOpacity>
         </View>
 
-        {configured === false && !diary ? (
-          <TouchableOpacity
-            style={styles.connectRow}
-            onPress={onOpenNutritionSettings}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="FatSecret'a bağlan"
-          >
-            <Ionicons name="link-outline" size={15} color={colors.textPrimary} />
-            <Text style={styles.connectText}>FatSecret'a Bağlan</Text>
-            <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
-          </TouchableOpacity>
+        <TouchableOpacity activeOpacity={0.85} onPress={handleOpenDiary}>
+          <View style={styles.kcalRow}>
+            <Text style={styles.kcalValue}>{renderKcalValue()}</Text>
+            <Text style={styles.kcalTarget}>
+              {kcalTarget !== null ? `/ ${formatNumber(kcalTarget)} kcal` : 'kcal'}
+            </Text>
+            {nutrition.remaining !== null ? (
+              <Text
+                style={[
+                  styles.kcalRemaining,
+                  nutrition.overBudget && { color: colors.pastel.rose },
+                ]}
+              >
+                {nutrition.overBudget
+                  ? `${formatNumber(Math.abs(nutrition.remaining))} kcal aşıldı`
+                  : `${formatNumber(nutrition.remaining)} kcal kaldı`}
+              </Text>
+            ) : kcalTarget === null ? (
+              <TouchableOpacity
+                style={styles.setTargetBtn}
+                onPress={onOpenNutritionSettings}
+                activeOpacity={0.75}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Kalori hedefi belirle, Ayarlar'ı aç"
+              >
+                <Text style={styles.setTargetLink}>Hedef belirle</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <TargetBar
+            ratio={nutrition.kcalRatio}
+            color={nutrition.overBudget ? colors.pastel.rose : colors.primary}
+            trackColor={colors.surfaceSubtle}
+          />
+
+          <View style={styles.proteinRow}>
+            <Text style={styles.proteinLabel}>Protein</Text>
+            <Text style={styles.proteinValue}>
+              {nutrition.protein === null
+                ? '—'
+                : proteinTargetG !== null
+                  ? `${Math.round(nutrition.protein)} / ${Math.round(proteinTargetG)} g`
+                  : `${Math.round(nutrition.protein)} g`}
+            </Text>
+            <View style={styles.proteinBarWrap}>
+              <TargetBar
+                ratio={nutrition.proteinRatio}
+                color={colors.pastel.green}
+                trackColor={colors.surfaceSubtle}
+                height={4}
+              />
+            </View>
+          </View>
+
+          <Text style={styles.macroLine}>
+            {nutrition.carbs === null || nutrition.fat === null
+              ? 'Karb — · Yağ —'
+              : `Karb ${Math.round(nutrition.carbs)} g · Yağ ${Math.round(nutrition.fat)} g`}
+          </Text>
+        </TouchableOpacity>
+
+        {isColdUnconfigured ? (
+          <>
+            <View style={styles.offlineRow}>
+              <Ionicons name="cloud-offline-outline" size={12} color={colors.textMuted} />
+              <Text style={styles.offlineText}>
+                Çevrimdışı · Öğün kaydetmek için FatSecret hesabını bağla
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.connectRow}
+              onPress={onOpenNutritionSettings}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="FatSecret'a bağlan"
+            >
+              <Ionicons name="link-outline" size={15} color={colors.textPrimary} />
+              <Text style={styles.connectText} numberOfLines={2} ellipsizeMode="tail">
+                FatSecret'a Bağlan
+              </Text>
+              <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
+            </TouchableOpacity>
+          </>
         ) : (
           <>
-            <TouchableOpacity activeOpacity={0.85} onPress={onOpenDiary}>
-              <View style={styles.kcalRow}>
-                <Text style={styles.kcalValue}>{renderKcalValue()}</Text>
-                <Text style={styles.kcalTarget}>/ {formatNumber(kcalTarget)} kcal</Text>
-                <View style={{ flex: 1 }} />
-                {nutrition.remaining !== null && (
-                  <Text
-                    style={[
-                      styles.kcalRemaining,
-                      nutrition.overBudget && { color: colors.pastel.rose },
-                    ]}
-                  >
-                    {nutrition.overBudget
-                      ? `${formatNumber(Math.abs(nutrition.remaining))} kcal aşıldı`
-                      : `${formatNumber(nutrition.remaining)} kcal kaldı`}
-                  </Text>
-                )}
-              </View>
-
-              <TargetBar
-                ratio={nutrition.kcalRatio}
-                color={nutrition.overBudget ? colors.pastel.rose : colors.primary}
-                trackColor={colors.surfaceSubtle}
-              />
-
-              <View style={styles.proteinRow}>
-                <Text style={styles.proteinLabel}>Protein</Text>
-                <Text style={styles.proteinValue}>
-                  {nutrition.protein === null
-                    ? '—'
-                    : `${Math.round(nutrition.protein)} / ${Math.round(proteinTargetG)} g`}
-                </Text>
-                <View style={styles.proteinBarWrap}>
-                  <TargetBar
-                    ratio={nutrition.proteinRatio}
-                    color={colors.pastel.green}
-                    trackColor={colors.surfaceSubtle}
-                    height={4}
-                  />
-                </View>
-              </View>
-
-              <Text style={styles.macroLine}>
-                {nutrition.carbs === null || nutrition.fat === null
-                  ? 'Karb — · Yağ —'
-                  : `Karb ${Math.round(nutrition.carbs)} g · Yağ ${Math.round(nutrition.fat)} g`}
-              </Text>
-            </TouchableOpacity>
-
             {nutrition.unverified && (
               <Text style={styles.unverifiedNote}>
                 Bugünün kaydı henüz doğrulanamadı. Değerler boş bırakıldı.
@@ -424,13 +498,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
             <TouchableOpacity
               style={styles.quickAddRow}
-              onPress={onOpenComposer}
+              onPress={handleOpenComposer}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel="Hızlı besin ekle"
+              testID="home-quick-add-btn"
             >
               <Ionicons name="add-circle-outline" size={16} color={colors.textPrimary} />
-              <Text style={styles.quickAddText} numberOfLines={1}>
+              <Text style={styles.quickAddText} numberOfLines={2} ellipsizeMode="tail">
                 Ekle · Hızlı besin ekle
               </Text>
               <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
@@ -442,12 +517,16 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   <TouchableOpacity
                     key={item.key}
                     style={styles.recentChip}
-                    onPress={onOpenDiary}
+                    onPress={handleOpenDiary}
                     activeOpacity={0.75}
                     accessibilityRole="button"
                     accessibilityLabel={`${item.chipLabel} — günlükte aç`}
                   >
-                    <Text style={styles.recentChipText} numberOfLines={2}>
+                    <Text
+                      style={styles.recentChipText}
+                      numberOfLines={2}
+                      ellipsizeMode="tail"
+                    >
                       {item.name} · {item.lastAmountLabel}
                     </Text>
                   </TouchableOpacity>
@@ -470,7 +549,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       {/* ─── Next planned workout ──────────────────────────────────────── */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.kicker}>SIRADAKİ ANTRENMAN</Text>
+          <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
+            SIRADAKİ ANTRENMAN
+          </Text>
           <TouchableOpacity
             style={styles.cardLink}
             onPress={onOpenRoutines}
@@ -494,7 +575,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               </View>
               {nextPlan.isRestDay && <Text style={styles.restChip}>Dinlenme günü</Text>}
             </View>
-            <Text style={styles.planName} numberOfLines={2}>
+            <Text style={styles.planName} numberOfLines={2} ellipsizeMode="tail">
               {nextPlan.completedSession.name}
             </Text>
             <Text style={styles.planMeta}>
@@ -530,7 +611,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               </View>
             )}
 
-            <Text style={styles.planName} numberOfLines={2}>
+            <Text style={styles.planName} numberOfLines={2} ellipsizeMode="tail">
               {nextPlan.kind === 'freestyle' ? 'Serbest Antrenman' : nextPlan.routine?.name}
             </Text>
 
@@ -578,34 +659,41 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       {/* ─── Weekly pulse ──────────────────────────────────────────────── */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.kicker}>BU HAFTA</Text>
-          <View style={{ flex: 1 }} />
-          <TouchableOpacity
-            style={styles.streakPill}
-            onPress={onOpenStreak}
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-            accessibilityRole="button"
-            accessibilityLabel={`${streakDays} günlük seri. Detayları aç.`}
-          >
-            <Ionicons name="flame" size={12} color={colors.pastel.amber} />
-            <Text style={styles.streakPillText}>{streakDays} gün</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.cardLink}
-            onPress={onOpenHistory}
-            hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
-            accessibilityRole="button"
-            accessibilityLabel="Antrenman geçmişini aç"
-          >
-            <Text style={styles.cardLinkText}>Geçmiş</Text>
-            <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
-          </TouchableOpacity>
+          <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
+            BU HAFTA
+          </Text>
+          <View style={styles.cardHeaderActions}>
+            <TouchableOpacity
+              style={styles.streakPill}
+              onPress={onOpenStreak}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel={`${streakDays} günlük seri. Detayları aç.`}
+            >
+              <Ionicons name="flame" size={12} color={colors.pastel.amber} />
+              <Text style={styles.streakPillText}>{streakDays} gün</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.cardLinkInline}
+              onPress={onOpenHistory}
+              hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Antrenman geçmişini aç"
+            >
+              <Text style={styles.cardLinkText}>Geçmiş</Text>
+              <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
         </View>
 
         <View style={styles.weekRow}>
           {weekCells.map(cell => (
             <View key={cell.date} style={styles.weekCell}>
-              <Text style={[styles.weekDayLabel, cell.isToday && styles.weekDayLabelToday]}>
+              <Text
+                style={[styles.weekDayLabel, cell.isToday && styles.weekDayLabelToday]}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
                 {cell.label}
               </Text>
               <View
@@ -675,9 +763,18 @@ const createStyles = (colors: ThemeColors) =>
     cardHeader: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    cardHeaderActions: {
+      marginLeft: 'auto',
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 8,
     },
     kicker: {
+      flexShrink: 1,
       fontSize: 10,
       fontWeight: '700',
       letterSpacing: 0.8,
@@ -688,6 +785,13 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 2,
+      flexShrink: 0,
+    },
+    cardLinkInline: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      flexShrink: 0,
     },
     cardLinkText: {
       fontSize: 11,
@@ -713,6 +817,10 @@ const createStyles = (colors: ThemeColors) =>
       alignItems: 'center',
       gap: 10,
     },
+    activeTextCol: {
+      flex: 1,
+      minWidth: 0,
+    },
     activeDot: {
       width: 9,
       height: 9,
@@ -732,6 +840,7 @@ const createStyles = (colors: ThemeColors) =>
     activeCta: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexShrink: 0,
       gap: 3,
       backgroundColor: colors.primary,
       paddingHorizontal: 11,
@@ -747,6 +856,7 @@ const createStyles = (colors: ThemeColors) =>
     kcalRow: {
       flexDirection: 'row',
       alignItems: 'flex-end',
+      flexWrap: 'wrap',
       gap: 5,
     },
     kcalValue: {
@@ -764,15 +874,27 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
     },
     kcalRemaining: {
+      marginLeft: 'auto',
       fontSize: 11.5,
       fontWeight: '700',
       color: colors.textSecondary,
       paddingBottom: 5,
       fontVariant: ['tabular-nums'],
     },
+    setTargetBtn: {
+      marginLeft: 'auto',
+      paddingBottom: 4,
+    },
+    setTargetLink: {
+      fontSize: 11.5,
+      fontWeight: '700',
+      color: colors.pastel.cyan,
+      textDecorationLine: 'underline',
+    },
     proteinRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 8,
       marginTop: 4,
     },
@@ -789,7 +911,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     proteinBarWrap: {
       flex: 1,
-      minWidth: 40,
+      minWidth: 48,
     },
     macroLine: {
       fontSize: 11,
@@ -804,6 +926,7 @@ const createStyles = (colors: ThemeColors) =>
     quickAddRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       gap: 8,
       marginTop: 2,
       paddingVertical: 10,
@@ -815,6 +938,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     quickAddText: {
       flex: 1,
+      minWidth: 0,
       fontSize: 12.5,
       fontWeight: '700',
       color: colors.textPrimary,
@@ -825,7 +949,7 @@ const createStyles = (colors: ThemeColors) =>
       gap: 6,
     },
     recentChip: {
-      maxWidth: '80%',
+      maxWidth: '100%',
       paddingHorizontal: 9,
       paddingVertical: 5,
       borderRadius: 6,
@@ -841,10 +965,12 @@ const createStyles = (colors: ThemeColors) =>
     offlineRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 4,
+      flexWrap: 'wrap',
+      gap: 5,
     },
     offlineText: {
-      fontSize: 10,
+      flexShrink: 1,
+      fontSize: 10.5,
       color: colors.textMuted,
       fontWeight: '600',
     },
@@ -855,8 +981,9 @@ const createStyles = (colors: ThemeColors) =>
     connectRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      minHeight: 42,
       gap: 8,
-      paddingVertical: 11,
+      paddingVertical: 10,
       paddingHorizontal: 11,
       borderRadius: 7,
       borderWidth: 1,
@@ -865,6 +992,7 @@ const createStyles = (colors: ThemeColors) =>
     },
     connectText: {
       flex: 1,
+      minWidth: 0,
       fontSize: 12.5,
       fontWeight: '700',
       color: colors.textPrimary,
@@ -892,6 +1020,8 @@ const createStyles = (colors: ThemeColors) =>
       gap: 5,
     },
     restText: {
+      flex: 1,
+      flexShrink: 1,
       fontSize: 10.5,
       fontWeight: '700',
       letterSpacing: 0.2,
@@ -908,6 +1038,7 @@ const createStyles = (colors: ThemeColors) =>
     completedRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 8,
     },
     doneBadge: {
@@ -926,13 +1057,17 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      minHeight: 42,
       gap: 6,
       marginTop: 2,
       backgroundColor: colors.primary,
       paddingVertical: 11,
+      paddingHorizontal: 12,
       borderRadius: 7,
     },
     primaryCtaText: {
+      flexShrink: 1,
+      textAlign: 'center',
       color: colors.primaryText,
       fontSize: 13,
       fontWeight: '800',
@@ -941,15 +1076,19 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      minHeight: 40,
       gap: 5,
       marginTop: 2,
       paddingVertical: 9,
+      paddingHorizontal: 12,
       borderRadius: 7,
       borderWidth: 1,
       borderColor: colors.borderDark,
       backgroundColor: colors.surfaceSubtle,
     },
     secondaryCtaText: {
+      flexShrink: 1,
+      textAlign: 'center',
       color: colors.textPrimary,
       fontSize: 12,
       fontWeight: '700',

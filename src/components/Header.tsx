@@ -37,7 +37,9 @@ export const Header: React.FC<HeaderProps> = ({
         <View style={styles.logoBadge}>
           <Ionicons name="barbell-outline" size={16} color={colors.primaryText} />
         </View>
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
+          {title}
+        </Text>
       </View>
 
       <View style={styles.rightSection}>
@@ -60,7 +62,9 @@ export const Header: React.FC<HeaderProps> = ({
           activeOpacity={0.8}
         >
           <Ionicons name="flame-outline" size={14} color={colors.textPrimary} />
-          <Text style={styles.streakText}>{`${streakDays} GÜN`}</Text>
+          <Text style={styles.streakText} numberOfLines={1} ellipsizeMode="tail">
+            {`${streakDays} GÜN`}
+          </Text>
         </TouchableOpacity>
 
         {onOpenSettings && (
@@ -92,6 +96,9 @@ const createStyles = (colors: ThemeColors) =>
       borderBottomColor: colors.border,
     },
     leftSection: {
+      flex: 1,
+      minWidth: 0,
+      marginRight: 8,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 10,
@@ -105,6 +112,7 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
     },
     title: {
+      flexShrink: 1,
       fontSize: 20,
       fontWeight: '800',
       color: colors.textPrimary,
@@ -114,6 +122,7 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
+      flexShrink: 0,
     },
     streakBadge: {
       flexDirection: 'row',
@@ -121,7 +130,8 @@ const createStyles = (colors: ThemeColors) =>
       gap: 5,
       backgroundColor: colors.surfaceSubtle,
       paddingHorizontal: 10,
-      height: 32,
+      paddingVertical: 4,
+      minHeight: 32,
       borderRadius: 6,
       borderWidth: 1,
       borderColor: colors.borderDark,

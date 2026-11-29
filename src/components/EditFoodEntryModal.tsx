@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
 import {
   COMPOSER_MEAL_ORDER,
+  COMPOSER_MIN_TOUCH_TARGET,
   DiaryDay,
   DiaryEntry,
   EditFoodEntryResponse,
@@ -27,7 +28,10 @@ import {
   editDiaryEntry,
   getNutritionStoreForClient,
   isGramBasedServing,
+  isMlBasedServing,
   mapFatSecretErrorToTurkish,
+  mlToUnits,
+  unitDisplayLabel,
 } from '../services/fatsecret';
 import { SHORT_MEAL_LABELS } from './FoodLogComposer';
 
@@ -162,19 +166,41 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
     hasChanged &&
     !isSaving;
 
+  const displayUnitLabel = useMemo(() => {
+    if (!model) return 'g';
+    if (model.inputMode === 'grams') {
+      return model.isMlOnly ? 'ml' : 'g';
+    }
+    const mapped = unitDisplayLabel(model.unitLabel);
+    if (mapped && mapped !== 'g' && mapped !== 'ml') return mapped;
+    return 'porsiyon';
+  }, [model]);
+
+  const isServingMode = model?.inputMode === 'count';
+
   const conversionHint = useMemo(() => {
-    if (
-      !model ||
-      model.inputMode !== 'grams' ||
-      model.isMlOnly ||
-      isGramBasedServing(model.serving) ||
-      preview.convertedUnits === null
-    ) {
+    if (!model || model.inputMode !== 'grams' || isGramBasedServing(model.serving)) {
       return null;
     }
-    const unitDesc = model.serving.measurementDescription || 'porsiyon';
+    const rawDesc = unitDisplayLabel(model.serving.measurementDescription);
+    const unitDesc = rawDesc && rawDesc !== 'g' && rawDesc !== 'ml' ? rawDesc : 'porsiyon';
+
+    if (model.isMlOnly) {
+      if (isMlBasedServing(model.serving) && (model.serving.metricAmount ?? 0) <= 1.01) {
+        return null;
+      }
+      if (parsedAmount <= 0) return null;
+      try {
+        const units = mlToUnits(parsedAmount, model.serving);
+        return `≈ ${formatDecimal(units)} ${unitDesc}`;
+      } catch {
+        return null;
+      }
+    }
+
+    if (preview.convertedUnits === null) return null;
     return `≈ ${formatDecimal(preview.convertedUnits)} ${unitDesc}`;
-  }, [model, preview.convertedUnits]);
+  }, [model, parsedAmount, preview.convertedUnits]);
 
   const handleAmountChange = (raw: string) => {
     const cleaned = raw.replace(/[^0-9.,]/g, '');
@@ -202,7 +228,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
       onSaved({
         edit: result.edit,
         day: result.day,
-        amountLabel: `${formatDecimal(parsedAmount)} ${model.unitLabel}`,
+        amountLabel: `${formatDecimal(parsedAmount)} ${displayUnitLabel}`,
         entryName: entry.name,
       });
     } catch (err) {
@@ -264,7 +290,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                     </View>
                   ) : null}
                   <Text style={styles.currentAmountText}>
-                    Mevcut: {formatDecimal(model.initialAmount)} {model.unitLabel}
+                    Mevcut: {formatDecimal(model.initialAmount)} {displayUnitLabel}
                   </Text>
                   {isHydrating ? (
                     <ActivityIndicator size="small" color={colors.textMuted} />
@@ -276,18 +302,19 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                 onPress={onClose}
                 disabled={isSaving}
                 style={[styles.closeBtn, isSaving && { opacity: 0.35 }]}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"
                 accessibilityLabel="Düzenleme penceresini kapat"
               >
-                <Ionicons name="close" size={18} color={colors.textSecondary} />
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             {/* Amount Input Field */}
             <View style={styles.section}>
               <Text style={styles.fieldLabel}>
-                MİKTAR ({model.unitLabel.toUpperCase()})
+                {isServingMode
+                  ? `PORSİYON / ADET (${displayUnitLabel.toLocaleUpperCase('tr-TR')})`
+                  : `MİKTAR (${displayUnitLabel.toLocaleUpperCase('tr-TR')})`}
               </Text>
               <View style={styles.amountInputRow}>
                 <TextInput
@@ -299,10 +326,22 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                   editable={!isSaving}
                   placeholder={formatDecimal(model.initialAmount)}
                   placeholderTextColor={colors.textMuted}
-                  accessibilityLabel={`Miktar, ${model.unitLabel}`}
+                  accessibilityLabel={`Miktar, ${displayUnitLabel}`}
                 />
-                <View style={styles.unitBadge}>
-                  <Text style={styles.unitBadgeText}>{model.unitLabel}</Text>
+                <View
+                  style={[
+                    styles.unitBadge,
+                    isServingMode && styles.unitBadgeServing,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.unitBadgeText,
+                      isServingMode && styles.unitBadgeTextServing,
+                    ]}
+                  >
+                    {displayUnitLabel}
+                  </Text>
                 </View>
               </View>
               {conversionHint ? (
@@ -514,8 +553,10 @@ const createStyles = (colors: ThemeColors) =>
       fontVariant: ['tabular-nums'],
     },
     closeBtn: {
-      width: 32,
-      height: 32,
+      width: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       borderRadius: 8,
       backgroundColor: colors.surfaceSubtle,
       alignItems: 'center',
@@ -538,7 +579,8 @@ const createStyles = (colors: ThemeColors) =>
       borderColor: colors.borderDark,
       borderRadius: 8,
       paddingHorizontal: 12,
-      height: 48,
+      paddingVertical: 6,
+      minHeight: 48,
       gap: 10,
     },
     amountInput: {
@@ -557,10 +599,17 @@ const createStyles = (colors: ThemeColors) =>
       paddingHorizontal: 10,
       paddingVertical: 4,
     },
+    unitBadgeServing: {
+      backgroundColor: colors.pastel.amberBg,
+      borderColor: colors.pastel.amber,
+    },
     unitBadgeText: {
       fontSize: 12,
       fontWeight: '700',
       color: colors.textSecondary,
+    },
+    unitBadgeTextServing: {
+      color: colors.pastel.amber,
     },
     conversionHint: {
       fontSize: 11,
@@ -584,6 +633,8 @@ const createStyles = (colors: ThemeColors) =>
       flexDirection: 'row',
       alignItems: 'baseline',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 6,
     },
     macroPreviewLabel: {
       fontSize: 10,
@@ -599,12 +650,15 @@ const createStyles = (colors: ThemeColors) =>
     },
     macroPillsRow: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       gap: 8,
     },
     macroPill: {
       flex: 1,
+      minWidth: 82,
       borderRadius: 6,
       paddingVertical: 6,
+      paddingHorizontal: 6,
       alignItems: 'center',
     },
     macroPillText: {
@@ -618,14 +672,16 @@ const createStyles = (colors: ThemeColors) =>
     },
     mealPill: {
       flex: 1,
-      height: 36,
+      minWidth: 0,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      paddingVertical: 6,
       borderRadius: 7,
       borderWidth: 1,
       borderColor: colors.border,
       backgroundColor: colors.surfaceSubtle,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 6,
+      paddingHorizontal: 4,
     },
     mealPillSelected: {
       backgroundColor: colors.surfaceElevated,
@@ -663,7 +719,9 @@ const createStyles = (colors: ThemeColors) =>
       marginTop: 2,
     },
     deleteBtn: {
-      height: 44,
+      minHeight: 44,
+      paddingVertical: 8,
+      paddingHorizontal: 12,
       borderRadius: 8,
       borderWidth: 1,
       borderColor: colors.pastel.rose,
@@ -680,7 +738,9 @@ const createStyles = (colors: ThemeColors) =>
     },
     cancelBtn: {
       flex: 1,
-      height: 46,
+      minHeight: 46,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
       borderRadius: 8,
       borderWidth: 1,
       borderColor: colors.border,
@@ -695,7 +755,9 @@ const createStyles = (colors: ThemeColors) =>
     },
     saveBtn: {
       flex: 2,
-      height: 46,
+      minHeight: 46,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
       borderRadius: 8,
       backgroundColor: colors.primary,
       flexDirection: 'row',

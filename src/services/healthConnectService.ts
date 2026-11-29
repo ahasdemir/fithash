@@ -25,7 +25,6 @@ const REQUIRED_PERMISSIONS: Permission[] = [
   { accessType: 'read', recordType: 'Distance' },
   { accessType: 'write', recordType: 'Distance' },
   { accessType: 'read', recordType: 'Steps' },
-  { accessType: 'write', recordType: 'Steps' },
 ];
 
 type HealthConnectRecordSuffix =

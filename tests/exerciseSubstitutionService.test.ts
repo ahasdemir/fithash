@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { getExerciseSubstitutes } from '../src/services/exerciseSubstitutionService';
 import { INITIAL_EXERCISES } from '../src/data/exerciseLibrary';
+import { getExercises } from '../src/services/storage';
 import { Exercise } from '../src/types/fitness';
 
 const byName = (name: string): Exercise => {
@@ -169,6 +170,80 @@ describe('getExerciseSubstitutes — the eight required pairs', () => {
         }
       }
     }
+  });
+});
+
+describe('getExerciseSubstitutes — new science-based library exercises', () => {
+  it('exposes all five new exercises via getExercises() (picker source) and matches search terms', async () => {
+    const all = await getExercises();
+    const expectedNames = [
+      'Keenan Flap (Sagittal)',
+      'Keenan Flap (Frontal)',
+      'Kelso Shrug',
+      'Bayesian Cable Curl',
+      'JM Press',
+    ];
+    for (const name of expectedNames) {
+      expect(all.some(ex => ex.name === name), `missing ${name} in getExercises()`).toBe(true);
+    }
+
+    const search = (q: string) =>
+      all.filter(
+        ex =>
+          ex.name.toLowerCase().includes(q) ||
+          (ex.targetMuscle && ex.targetMuscle.toLowerCase().includes(q))
+      );
+    expect(search('keenan').map(e => e.name).sort()).toEqual([
+      'Keenan Flap (Frontal)',
+      'Keenan Flap (Sagittal)',
+    ]);
+    expect(search('kelso').map(e => e.name)).toContain('Kelso Shrug');
+    expect(search('bayesian').map(e => e.name)).toContain('Bayesian Cable Curl');
+    expect(search('jm press').map(e => e.name)).toContain('JM Press');
+  });
+
+  it('supports Sagittal & Frontal Keenan Flap as substitution sources with exact PULLOVER twins and RELATED vertical pulls', () => {
+    const sagSubs = subsFor('Keenan Flap (Sagittal)');
+    expect(sagSubs[0].exercise.name).toBe('Keenan Flap (Frontal)');
+    expect(sagSubs[0].movementPattern).toBe('PULLOVER');
+    expect(sagSubs[0].patternMatch).toBe('EXACT');
+    expect(sagSubs[0].primaryOverlap).toBe('FULL');
+    expect(sagSubs[0].matchScore).toBeGreaterThanOrEqual(90);
+
+    const pulldown = sagSubs.find(c => c.exercise.name === 'Lat Pulldown');
+    expect(pulldown).toBeDefined();
+    expect(pulldown!.patternMatch).toBe('RELATED');
+    expect(pulldown!.matchScore).toBeLessThanOrEqual(60);
+
+    const frontSubs = subsFor('Keenan Flap (Frontal)');
+    expect(frontSubs[0].exercise.name).toBe('Keenan Flap (Sagittal)');
+    expect(frontSubs[0].patternMatch).toBe('EXACT');
+  });
+
+  it('supports Kelso Shrug as a source and distinguishes its mid-traps focus from upper-traps shrugs', () => {
+    const kelsoSubs = subsFor('Kelso Shrug');
+    const barbellShrug = kelsoSubs.find(c => c.exercise.name === 'Barbell Shrug');
+    expect(barbellShrug).toBeDefined();
+    expect(barbellShrug!.patternMatch).toBe('EXACT');
+    expect(barbellShrug!.primaryOverlap).toBe('PARTIAL');
+    expect(barbellShrug!.canCarryOverLoad).toBe(false);
+    expect(barbellShrug!.recommendedStartingWeight).toBe(0);
+  });
+
+  it('supports Bayesian Cable Curl and JM Press as substitution sources', () => {
+    const bayesianSubs = subsFor('Bayesian Cable Curl');
+    expect(bayesianSubs.length).toBeGreaterThan(0);
+    expect(bayesianSubs[0].movementPattern).toBe('BICEP_CURL');
+    expect(bayesianSubs[0].patternMatch).toBe('EXACT');
+    expect(bayesianSubs[0].primaryOverlap).toBe('FULL');
+    expect(bayesianSubs.some(c => c.exercise.name === 'Incline Dumbbell Curl')).toBe(true);
+
+    const jmSubs = subsFor('JM Press');
+    expect(jmSubs.length).toBeGreaterThan(0);
+    expect(jmSubs[0].movementPattern).toBe('TRICEP_EXTENSION');
+    expect(jmSubs[0].patternMatch).toBe('EXACT');
+    expect(jmSubs[0].primaryOverlap).toBe('FULL');
+    expect(jmSubs.some(c => c.exercise.name === 'EZ-Bar Skullcrusher')).toBe(true);
   });
 });
 

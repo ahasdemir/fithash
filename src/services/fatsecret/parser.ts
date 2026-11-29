@@ -20,30 +20,98 @@ import {
 
 export const MAX_MEAL_CLAUSES = 12;
 
-/** Display labels for folded unit tokens, so the UI never shows ASCII "kasik". */
+/** Display labels for folded Turkish and English FatSecret unit tokens. */
 export const CANONICAL_UNIT_LABELS: Record<string, string> = {
+  g: 'g',
+  gr: 'g',
+  gram: 'g',
+  grams: 'g',
+  ml: 'ml',
+  milliliter: 'ml',
+  milliliters: 'ml',
+  millilitre: 'ml',
+  millilitres: 'ml',
   kasik: 'yemek kaşığı',
   'yemek kasigi': 'yemek kaşığı',
+  'yemek kasik': 'yemek kaşığı',
+  tbsp: 'yemek kaşığı',
+  tablespoon: 'yemek kaşığı',
+  tablespoons: 'yemek kaşığı',
   'tatli kasigi': 'tatlı kaşığı',
+  'tatli kasik': 'tatlı kaşığı',
   'cay kasigi': 'çay kaşığı',
+  'cay kasik': 'çay kaşığı',
+  tsp: 'çay kaşığı',
+  teaspoon: 'çay kaşığı',
+  teaspoons: 'çay kaşığı',
   'su bardagi': 'su bardağı',
   'cay bardagi': 'çay bardağı',
+  'kahve fincani': 'fincan',
+  fincan: 'fincan',
+  mug: 'fincan',
+  mugs: 'fincan',
   bardak: 'bardak',
+  cup: 'bardak',
+  cups: 'bardak',
   kase: 'kase',
+  bowl: 'kase',
+  bowls: 'kase',
   dilim: 'dilim',
+  slice: 'dilim',
+  slices: 'dilim',
   adet: 'adet',
+  tane: 'adet',
+  piece: 'adet',
+  pieces: 'adet',
+  whole: 'adet',
+  unit: 'adet',
+  units: 'adet',
+  small: 'adet',
+  medium: 'adet',
+  large: 'adet',
+  'extra large': 'adet',
   porsiyon: 'porsiyon',
+  serving: 'porsiyon',
+  servings: 'porsiyon',
+  portion: 'porsiyon',
+  portions: 'porsiyon',
   avuc: 'avuç',
+  handful: 'avuç',
+  handfuls: 'avuç',
   kepce: 'kepçe',
+  ladle: 'kepçe',
+  ladles: 'kepçe',
   tabak: 'tabak',
+  plate: 'tabak',
+  plates: 'tabak',
   olcek: 'ölçek',
+  scoop: 'ölçek',
+  scoops: 'ölçek',
+  paket: 'paket',
+  pack: 'paket',
+  packs: 'paket',
+  package: 'paket',
+  packages: 'paket',
+  kutu: 'kutu',
+  can: 'kutu',
+  cans: 'kutu',
+  box: 'kutu',
+  boxes: 'kutu',
+  sise: 'şişe',
+  bottle: 'şişe',
+  bottles: 'şişe',
+  bar: 'bar',
+  bars: 'bar',
   yarim: 'yarım',
 };
 
-/** Display label for a folded unit token; falls back to the token itself. */
+/** Display label for a Turkish or English unit token; falls back to the trimmed token. */
 export function unitDisplayLabel(unit: string | null | undefined): string | null {
   if (!unit) return null;
-  return CANONICAL_UNIT_LABELS[unit] ?? unit;
+  const trimmed = unit.trim();
+  if (!trimmed) return null;
+  const folded = foldTurkishDiacritics(trimmed).replace(/\s+/g, ' ').replace(/\.$/, '');
+  return CANONICAL_UNIT_LABELS[folded] ?? CANONICAL_UNIT_LABELS[trimmed] ?? trimmed;
 }
 
 const WEIGHT_UNITS = new Map<string, { factor: number; isLiquid: boolean }>([

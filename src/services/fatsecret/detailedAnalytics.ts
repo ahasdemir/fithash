@@ -1228,9 +1228,12 @@ export function buildTopFoods30d(
       if (!cleanName) continue;
 
       const foodId = entry.foodId?.trim();
+      const normalizedName = cleanName.toLocaleLowerCase('tr-TR');
+      // Include normalized name alongside foodId so custom branded foods bound to
+      // a shared generic FatSecret foodId remain distinct in the 30-day top list.
       const key = foodId
-        ? `id:${foodId}`
-        : `name:${cleanName.toLocaleLowerCase('tr-TR')}`;
+        ? `id:${foodId}:${normalizedName}`
+        : `name:${normalizedName}`;
       const kcal = Math.max(0, safeFinite(entry.calories));
 
       const existing = acc.get(key);
@@ -1349,4 +1352,18 @@ export function buildDetailedNutritionReport(
     adherence5w: buildAdherenceStrip5w(daysByDate, canonicalEnd, DETAILED_ADHERENCE_WEEKS, failedDates),
     topFoods30d: buildTopFoods30d(daysByDate, canonicalEnd),
   };
+}
+
+/**
+ * Computes the synchronous initial inner chart width for DetailedNutritionModal
+ * from the window width (scroll padding 32 + card padding 28 + 2px border = 62px),
+ * eliminating the 296 -> actual width mount-flicker snap on 390px+ screens.
+ */
+export function computeInitialDetailedChartWidth(
+  windowWidth: number,
+  fallback = 296
+): number {
+  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return fallback;
+  const computed = Math.floor(windowWidth) - 62;
+  return computed >= 200 ? computed : fallback;
 }

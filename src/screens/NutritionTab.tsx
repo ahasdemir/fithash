@@ -10,13 +10,17 @@ import {
   ActivityIndicator,
   AppState,
   AppStateStatus,
+  InteractionManager,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Polyline, Line, Circle } from 'react-native-svg';
 import { ThemeColors, useTheme } from '../theme';
 import {
+  COMPOSER_MIN_TOUCH_TARGET,
   ConfirmItem,
   ConfirmSheetPhase,
   DEFAULT_DAILY_KCAL_TARGET,
@@ -45,6 +49,7 @@ import {
   computeMacroTotals,
   computeNutritionAnalytics,
   computeTargetProgress,
+  consumeNutritionComposerAutoFocus,
   createDiaryDayCache,
   createSessionSaveUndoRecord,
   deleteDiaryEntry,
@@ -69,6 +74,7 @@ import {
   mapFatSecretErrorToTurkish,
   parseMealInput,
   parseCalendarDateString,
+  peekNutritionComposerAutoFocus,
   readFoodPreferences,
   readOfflineQueue,
   readRecentFrequentFoodsFromCache,
@@ -112,6 +118,10 @@ export interface NutritionTabProps {
   bodyWeightKg?: number;
   /** Opens Settings scrolled directly to the "Beslenme Bağlantısı" section. */
   onOpenNutritionSettings?: () => void;
+  /** When true, focuses the free-text meal composer once the tab transition settles. */
+  autoFocusComposer?: boolean;
+  /** Optional callback invoked after `autoFocusComposer` has been handled. */
+  onAutoFocusComposerHandled?: () => void;
 }
 
 interface MealDisplayMeta {
@@ -300,6 +310,7 @@ interface ConfirmSessionState {
   error: TurkishErrorCopy | null;
   rawText: string;
   draftRecordId?: string;
+  autoFocusFirstAmount?: boolean;
 }
 
 interface UndoSnackbarState {
@@ -320,6 +331,8 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   dailyProteinTargetG,
   bodyWeightKg,
   onOpenNutritionSettings,
+  autoFocusComposer = false,
+  onAutoFocusComposerHandled,
 }) => {
   const { mode, colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -428,6 +441,42 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const quickRelogReqIdRef = useRef(0);
   const scrollViewRef = useRef<ScrollView | null>(null);
   const composerInputRef = useRef<TextInput | null>(null);
+  const quickAddInputRef = useRef<TextInput | null>(null);
+  const [isQuickAddModalOpen, setIsQuickAddModalOpen] = useState(false);
+  const pendingAutoFocusRef = useRef<boolean>(
+    Boolean(autoFocusComposer || peekNutritionComposerAutoFocus())
+  );
+
+  useEffect(() => {
+    if (autoFocusComposer || peekNutritionComposerAutoFocus()) {
+      pendingAutoFocusRef.current = true;
+    }
+  }, [autoFocusComposer]);
+
+  // Focus the meal composer after tab transition settles when navigated via Home "+ Ekle"
+  useEffect(() => {
+    if (connectionState !== 'configured') return;
+    if (!pendingAutoFocusRef.current && !autoFocusComposer && !peekNutritionComposerAutoFocus()) {
+      return;
+    }
+    pendingAutoFocusRef.current = false;
+    consumeNutritionComposerAutoFocus();
+
+    let focusTimer: ReturnType<typeof setTimeout> | null = null;
+    const interactionHandle = InteractionManager.runAfterInteractions(() => {
+      focusTimer = setTimeout(() => {
+        composerInputRef.current?.focus();
+        onAutoFocusComposerHandled?.();
+      }, 160);
+    });
+
+    return () => {
+      interactionHandle.cancel();
+      if (focusTimer !== null) {
+        clearTimeout(focusTimer);
+      }
+    };
+  }, [connectionState, autoFocusComposer, onAutoFocusComposerHandled]);
 
   // Offline queue & quiet confirmation toast state
   const [offlineQueue, setOfflineQueue] = useState<OfflineQueueRecord[]>([]);
@@ -571,37 +620,45 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       return;
     }
 
-    const [hasCreds, useProxy, resolvedProxy] = await Promise.all([
-      hasFatSecretCredentials(),
-      loadUseProxyMode(),
-      resolveNutritionConnection(),
-    ]);
+    try {
+      const [hasCreds, useProxy, resolvedProxy] = await Promise.all([
+        hasFatSecretCredentials(),
+        loadUseProxyMode(),
+        resolveNutritionConnection(),
+      ]);
 
-    let nextSig: string | null = null;
-    if (useProxy && resolvedProxy) {
-      nextSig = `proxy|${resolvedProxy.source}|${resolvedProxy.proxyUrl}|${resolvedProxy.updatedAt}`;
-    } else if (hasCreds) {
-      nextSig = 'direct|fatsecret';
-    }
+      let nextSig: string | null = null;
+      if (useProxy && resolvedProxy) {
+        nextSig = `proxy|${resolvedProxy.source}|${resolvedProxy.proxyUrl}|${resolvedProxy.updatedAt}`;
+      } else if (hasCreds) {
+        nextSig = 'direct|fatsecret';
+      }
 
-    if (!nextSig) {
+      if (!nextSig) {
+        activeConnectionSigRef.current = null;
+        setConnectionState('unconfigured');
+        setIsLoadingDiary(false);
+        setIsRefreshing(false);
+        setDiaryError(null);
+        return;
+      }
+
+      const prevSig = activeConnectionSigRef.current;
+      activeConnectionSigRef.current = nextSig;
+      setConnectionState('configured');
+
+      if (prevSig !== null && prevSig !== nextSig) {
+        store.clearMemoryCache();
+        setConnectionVersion(v => v + 1);
+      } else if (prevSig === null) {
+        setConnectionVersion(v => v + 1);
+      }
+    } catch {
       activeConnectionSigRef.current = null;
       setConnectionState('unconfigured');
       setIsLoadingDiary(false);
       setIsRefreshing(false);
       setDiaryError(null);
-      return;
-    }
-
-    const prevSig = activeConnectionSigRef.current;
-    activeConnectionSigRef.current = nextSig;
-    setConnectionState('configured');
-
-    if (prevSig !== null && prevSig !== nextSig) {
-      store.clearMemoryCache();
-      setConnectionVersion(v => v + 1);
-    } else if (prevSig === null) {
-      setConnectionVersion(v => v + 1);
     }
   }, [usesRuntimeConnection, store]);
 
@@ -1305,6 +1362,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         items: resolution.session.items,
         error: null,
         rawText: resolution.session.rawText,
+        autoFocusFirstAmount: true,
       });
     },
     [selectedMeal, store, handleSelectMeal, showToast]
@@ -1364,10 +1422,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const handleQuickAddForMeal = useCallback(
     (meal: MealType) => {
       handleSelectMeal(meal);
-      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
-      setTimeout(() => {
-        composerInputRef.current?.focus();
-      }, 180);
+      setIsQuickAddModalOpen(true);
     },
     [handleSelectMeal]
   );
@@ -1932,9 +1987,13 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 accessible={false}
                 importantForAccessibility="no"
               />
-              <Text style={styles.dateStepperText}>{dayStepperLabel.label}</Text>
+              <Text style={styles.dateStepperText} numberOfLines={1} ellipsizeMode="tail">
+                {dayStepperLabel.label}
+              </Text>
               {!dayStepperLabel.isToday ? (
-                <Text style={styles.dateStepperDate}>{dayStepperLabel.dateLabel}</Text>
+                <Text style={styles.dateStepperDate} numberOfLines={1} ellipsizeMode="tail">
+                  {dayStepperLabel.dateLabel}
+                </Text>
               ) : null}
             </TouchableOpacity>
 
@@ -1963,7 +2022,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 accessibilityRole="button"
                 accessibilityLabel="Bugüne dön"
               >
-                <Text style={styles.todayPillText}>Bugüne dön</Text>
+                <Text style={styles.todayPillText} numberOfLines={1} ellipsizeMode="tail">
+                  Bugüne dön
+                </Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -1993,9 +2054,29 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             ) : null}
           </View>
         ) : connectionState === 'checking' ? (
-          <View style={styles.stateCard}>
-            <ActivityIndicator size="small" color={colors.primary} />
-            <Text style={styles.stateTitle}>Bağlantı kontrol ediliyor...</Text>
+          <View style={styles.skeletonStack} accessibilityLabel="Beslenme verileri hazırlanıyor">
+            <View style={styles.summaryCard}>
+              <View style={[styles.skeletonBar, { width: 110, height: 11 }]} />
+              <View style={[styles.skeletonBar, { width: 165, height: 28, marginTop: 4 }]} />
+              <View style={[styles.skeletonBar, { width: '100%', height: 7, marginTop: 6 }]} />
+              <View style={styles.macroGrid}>
+                {[0, 1, 2].map(idx => (
+                  <View key={idx} style={[styles.macroBox, styles.skeletonMacroBox]}>
+                    <View style={[styles.skeletonBar, { width: '55%', height: 10 }]} />
+                    <View style={[styles.skeletonBar, { width: '72%', height: 14, marginTop: 4 }]} />
+                  </View>
+                ))}
+              </View>
+            </View>
+            <View style={styles.skeletonComposerCard}>
+              <View style={styles.skeletonPillRow}>
+                {[0, 1, 2, 3].map(idx => (
+                  <View key={idx} style={[styles.skeletonBar, { flex: 1, height: 44, borderRadius: 7 }]} />
+                ))}
+              </View>
+              <View style={[styles.skeletonBar, { width: '100%', height: 52, borderRadius: 8 }]} />
+              <View style={[styles.skeletonBar, { width: '100%', height: 48, borderRadius: 8 }]} />
+            </View>
           </View>
         ) : (
           <>
@@ -2109,8 +2190,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               {/* 3-Column Macro Grid */}
               <View style={styles.macroGrid}>
                 <View style={[styles.macroBox, { backgroundColor: colors.pastel.blueBg }]}>
-                  <Text style={[styles.macroBoxLabel, { color: colors.pastel.blue }]}>Protein</Text>
-                  <Text style={styles.macroBoxValue}>
+                  <Text
+                    style={[styles.macroBoxLabel, { color: colors.pastel.blue }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    Protein
+                  </Text>
+                  <Text style={styles.macroBoxValue} numberOfLines={2} ellipsizeMode="tail">
                     {isDiaryUnverified
                       ? '—'
                       : proteinProgress
@@ -2133,17 +2220,27 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 </View>
 
                 <View style={[styles.macroBox, { backgroundColor: colors.pastel.amberBg }]}>
-                  <Text style={[styles.macroBoxLabel, { color: colors.pastel.amber }]}>
+                  <Text
+                    style={[styles.macroBoxLabel, { color: colors.pastel.amber }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     Karbonhidrat
                   </Text>
-                  <Text style={styles.macroBoxValue}>
+                  <Text style={styles.macroBoxValue} numberOfLines={2} ellipsizeMode="tail">
                     {isDiaryUnverified ? '—' : `${formatGram(totals.carbs)} g`}
                   </Text>
                 </View>
 
                 <View style={[styles.macroBox, { backgroundColor: colors.pastel.roseBg }]}>
-                  <Text style={[styles.macroBoxLabel, { color: colors.pastel.rose }]}>Yağ</Text>
-                  <Text style={styles.macroBoxValue}>
+                  <Text
+                    style={[styles.macroBoxLabel, { color: colors.pastel.rose }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    Yağ
+                  </Text>
+                  <Text style={styles.macroBoxValue} numberOfLines={2} ellipsizeMode="tail">
                     {isDiaryUnverified ? '—' : `${formatGram(totals.fat)} g`}
                   </Text>
                 </View>
@@ -2248,10 +2345,23 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               ) : null}
 
               {isLoadingDiary && !diary ? (
-                <View style={styles.stateCard}>
-                  <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={styles.stateTitle}>Günlük veriler yükleniyor...</Text>
-                  <Text style={styles.stateSub}>FatSecret verileri alınıyor.</Text>
+                <View style={styles.mealsList} accessibilityLabel="Günlük öğünler yükleniyor">
+                  {[0, 1].map(idx => (
+                    <View key={idx} style={styles.skeletonMealCard}>
+                      <View style={styles.skeletonMealHeader}>
+                        <View style={[styles.skeletonBar, { width: 28, height: 28, borderRadius: 7 }]} />
+                        <View style={{ flex: 1, gap: 5 }}>
+                          <View style={[styles.skeletonBar, { width: idx === 0 ? '42%' : '36%', height: 13 }]} />
+                          <View style={[styles.skeletonBar, { width: '62%', height: 10 }]} />
+                        </View>
+                        <View style={[styles.skeletonBar, { width: 64, height: 26, borderRadius: 6 }]} />
+                      </View>
+                      <View style={styles.skeletonMealRow}>
+                        <View style={[styles.skeletonBar, { width: '58%', height: 12 }]} />
+                        <View style={[styles.skeletonBar, { width: 52, height: 12 }]} />
+                      </View>
+                    </View>
+                  ))}
                 </View>
               ) : isDiaryUnverified ? (
                 <View style={styles.errorCard}>
@@ -2294,6 +2404,72 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         )}
       </ScrollView>
 
+      {/* In-Place Meal Quick-Add Composer Sheet (preserves scroll position on "+ Ekle") */}
+      <Modal
+        visible={isQuickAddModalOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsQuickAddModalOpen(false)}
+      >
+        <View style={styles.quickAddScrim}>
+          <TouchableOpacity
+            style={styles.quickAddBackdrop}
+            activeOpacity={1}
+            onPress={() => setIsQuickAddModalOpen(false)}
+          />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.quickAddSheetOuter}
+          >
+            <View
+              style={[
+                styles.quickAddSheet,
+                { paddingBottom: Math.max(insets.bottom, 16) },
+              ]}
+              testID="in-place-quick-add-sheet"
+            >
+              <View style={styles.quickAddSheetHeader}>
+                <Text style={styles.quickAddSheetTitle}>
+                  {MEAL_META[selectedMeal].label} · Besin Ekle
+                </Text>
+                <TouchableOpacity
+                  style={styles.quickAddCloseBtn}
+                  onPress={() => setIsQuickAddModalOpen(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Hızlı ekleme penceresini kapat"
+                >
+                  <Ionicons name="close" size={20} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+              <FoodLogComposer
+                selectedMeal={selectedMeal}
+                onSelectMeal={handleSelectMeal}
+                text={composerText}
+                onChangeText={setComposerText}
+                onSubmit={() => {
+                  setIsQuickAddModalOpen(false);
+                  guardPastDayAdd(() => startResolveFlow(composerText));
+                }}
+                isResolving={
+                  confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING'
+                }
+                yesterdayMealEntries={yesterdaySelectedMealEntries}
+                todayMealEntryCount={todaySelectedMealCount}
+                onCopyYesterday={() => {
+                  setIsQuickAddModalOpen(false);
+                  guardPastDayAdd(() => {
+                    void handleCopyYesterday();
+                  });
+                }}
+                inputRef={quickAddInputRef}
+                autoFocus
+                activeDateLabel={dayStepperLabel.isToday ? null : dayStepperLabel.label}
+              />
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
+
       {/* Confirm-and-Log Bottom Sheet */}
       <FoodLogConfirmModal
         visible={confirmSession.visible}
@@ -2306,6 +2482,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         initialPhase={confirmSession.phase}
         initialItems={confirmSession.items}
         initialError={confirmSession.error}
+        autoFocusFirstAmount={Boolean(confirmSession.autoFocusFirstAmount)}
         client={client}
         onRetryResolve={() =>
           startResolveFlow(confirmSession.rawText, confirmSession.draftRecordId)
@@ -2327,6 +2504,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         bodyWeightKg={resolvedBodyWeightKg ?? undefined}
         hasKcalTarget={kcalTarget !== null}
         proteinTargetG={proteinTargetG ?? undefined}
+        onOpenSettings={
+          onOpenNutritionSettings
+            ? () => {
+                setShowDetailedAnalytics(false);
+                onOpenNutritionSettings();
+              }
+            : undefined
+        }
       />
 
       {/* Edit Entry Amount & Meal Bottom Sheet (single visible delete lives here) */}
@@ -2549,6 +2734,7 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
       gap: 10,
     },
     title: {
@@ -2566,6 +2752,8 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
     cachedBadge: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexShrink: 1,
+      maxWidth: '100%',
       gap: 5,
       backgroundColor: colors.pastel.amberBg,
       borderWidth: 1,
@@ -2575,6 +2763,7 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       paddingVertical: 5,
     },
     cachedBadgeText: {
+      flexShrink: 1,
       fontSize: 11,
       fontWeight: '700',
       color: colors.pastel.amber,
@@ -2680,6 +2869,7 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
     },
     dateStepperCenter: {
       flex: 1,
+      minWidth: 0,
       minHeight: 40,
       flexDirection: 'row',
       alignItems: 'center',
@@ -2690,22 +2880,27 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       borderColor: colors.border,
       backgroundColor: colors.surfaceSubtle,
       paddingHorizontal: 10,
+      paddingVertical: 6,
     },
     dateStepperText: {
+      flexShrink: 1,
       fontSize: 13,
       fontWeight: '700',
       color: colors.textPrimary,
     },
     dateStepperDate: {
+      flexShrink: 1,
       fontSize: 12,
       color: colors.textSecondary,
       fontVariant: ['tabular-nums'],
     },
     todayPill: {
       minHeight: 40,
+      flexShrink: 1,
       justifyContent: 'center',
       borderRadius: 8,
       paddingHorizontal: 10,
+      paddingVertical: 6,
       backgroundColor: colors.pastel.cyanBg,
       borderWidth: 1,
       borderColor: colors.pastel.cyan,
@@ -2827,13 +3022,15 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
     },
     dpCell: {
       width: `${100 / 7}%`,
-      height: 42,
+      minHeight: 42,
+      paddingVertical: 2,
       alignItems: 'center',
       justifyContent: 'center',
     },
     dpCellInner: {
-      width: 34,
-      height: 34,
+      minWidth: 34,
+      minHeight: 34,
+      paddingHorizontal: 4,
       borderRadius: 17,
       alignItems: 'center',
       justifyContent: 'center',
@@ -2864,7 +3061,9 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
     },
     dpFooterBtn: {
       flex: 1,
-      height: 44,
+      minHeight: 44,
+      paddingVertical: 8,
+      paddingHorizontal: 10,
       borderRadius: 8,
       alignItems: 'center',
       justifyContent: 'center',
@@ -2896,6 +3095,8 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       flexDirection: 'row',
       alignItems: 'flex-end',
       justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 10,
     },
     summaryLabel: {
       fontSize: 10,
@@ -2906,6 +3107,7 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
     calorieRow: {
       flexDirection: 'row',
       alignItems: 'baseline',
+      flexWrap: 'wrap',
       gap: 5,
       marginTop: 2,
     },
@@ -2922,6 +3124,7 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       color: colors.textSecondary,
     },
     entryCountBadge: {
+      flexShrink: 0,
       alignItems: 'flex-end',
       backgroundColor: colors.surfaceSubtle,
       borderWidth: 1,
@@ -2958,8 +3161,9 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
     },
     macroBox: {
       flex: 1,
+      minWidth: 0,
       borderRadius: 8,
-      paddingHorizontal: 10,
+      paddingHorizontal: 8,
       paddingVertical: 8,
       gap: 2,
     },
@@ -3300,12 +3504,104 @@ const createStyles = (colors: ThemeColors, mode: 'dark' | 'light') =>
       gap: 6,
     },
     mealAddBtn: {
-      borderRadius: 6,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      borderRadius: 7,
       borderWidth: 1,
       borderColor: colors.borderDark,
       backgroundColor: colors.surfaceSubtle,
-      paddingHorizontal: 7,
-      paddingVertical: 4,
+      paddingHorizontal: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    skeletonStack: {
+      gap: 12,
+    },
+    skeletonBar: {
+      borderRadius: 5,
+      backgroundColor: colors.surfaceSubtle,
+    },
+    skeletonMacroBox: {
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    skeletonComposerCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      padding: 12,
+      gap: 10,
+    },
+    skeletonPillRow: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    skeletonMealCard: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      overflow: 'hidden',
+    },
+    skeletonMealHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+      backgroundColor: colors.surfaceElevated,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      gap: 9,
+    },
+    skeletonMealRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 14,
+      paddingVertical: 14,
+    },
+    quickAddScrim: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.6)',
+      justifyContent: 'flex-end',
+    },
+    quickAddBackdrop: {
+      flex: 1,
+    },
+    quickAddSheetOuter: {
+      width: '100%',
+    },
+    quickAddSheet: {
+      backgroundColor: colors.background,
+      borderTopLeftRadius: 16,
+      borderTopRightRadius: 16,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: 14,
+      paddingTop: 12,
+      gap: 10,
+    },
+    quickAddSheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    quickAddSheetTitle: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    quickAddCloseBtn: {
+      width: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      borderRadius: 8,
+      backgroundColor: colors.surfaceSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     mealAddBtnText: {
       fontSize: 11,

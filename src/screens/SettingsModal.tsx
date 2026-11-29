@@ -989,7 +989,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChangeText={setBodyWeightInput}
                 placeholder="Protein hedefi için (isteğe bağlı)"
                 placeholderTextColor={colors.textMuted}
-                keyboardType="numeric"
+                keyboardType="decimal-pad"
                 accessibilityLabel="Vücut ağırlığı"
               />
             </View>

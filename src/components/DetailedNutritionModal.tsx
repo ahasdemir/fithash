@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  Dimensions,
   LayoutChangeEvent,
   Modal,
   RefreshControl,
@@ -15,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { ThemeColors, useTheme } from '../theme';
 import {
+  COMPOSER_MIN_TOUCH_TARGET,
   CalorieChart30dData,
   DEFAULT_DAILY_KCAL_TARGET,
   DETAILED_WINDOW_DAYS,
@@ -32,6 +34,7 @@ import {
   buildSemiCircleArcPath,
   computeCalorieChartGeometry,
   computeDonutSegments,
+  computeInitialDetailedChartWidth,
   computeMacroAreaGeometry,
   computeProteinPerKgGeometry,
   formatLocalTimeHM,
@@ -50,8 +53,10 @@ export interface DetailedNutritionModalProps {
   hasKcalTarget?: boolean;
   /** Daily protein target in grams (shown as context when bodyweight is missing). */
   proteinTargetG?: number;
-  /** Stored bodyweight in kg; when absent or <= 0, Chart 3 is hidden entirely. */
+  /** Stored bodyweight in kg; when absent or <= 0, shows a one-line Settings hint. */
   bodyWeightKg?: number;
+  /** Navigates directly to Settings (e.g. to enter bodyweight for Protein / kg). */
+  onOpenSettings?: () => void;
 }
 
 const DEFAULT_CHART_WIDTH = 296;
@@ -307,18 +312,18 @@ const CalorieBars30dCard: React.FC<{
           />
         ))}
 
-        {/* Target band label with contrasting backdrop, inset safely inside right plot edge */}
+        {/* Target band label left-aligned so it never collides with the right-aligned 7g rolling label */}
         {hasKcalTarget
           ? (() => {
-          const bandLabel = `${data.target} ±150`;
-          const pillW = Math.max(48, bandLabel.length * 5.2 + 8);
+          const bandLabel = `${data.target} ±150 kcal`;
+          const pillW = Math.max(66, bandLabel.length * 5.1 + 10);
           const pillH = 13;
-          const rightEdge = geom.plotLeft + geom.plotWidth - 4;
+          const leftEdge = geom.plotLeft + 4;
           const baselineY = Math.max(geom.plotTop + 10, geom.bandY - 4);
           return (
             <G>
               <Rect
-                x={rightEdge - pillW}
+                x={leftEdge}
                 y={baselineY - 9.5}
                 width={pillW}
                 height={pillH}
@@ -327,12 +332,12 @@ const CalorieBars30dCard: React.FC<{
                 opacity={0.92}
               />
               <SvgText
-                x={rightEdge - 4}
+                x={leftEdge + 4}
                 y={baselineY}
                 fill={colors.pastel.green}
                 fontSize={8.5}
                 fontWeight="700"
-                textAnchor="end"
+                textAnchor="start"
               >
                 {bandLabel}
               </SvgText>
@@ -551,7 +556,19 @@ const MacroArea30dCard: React.FC<{
           );
         })}
 
-        {/* Direct right-edge series labels (no separate legend clutter) */}
+        {/* Direct right-edge series labels explicitly scoped to the last logged day */}
+        {geom.directLabels.some(lbl => lbl.visible) ? (
+          <SvgText
+            x={geom.plotLeft + geom.plotWidth + 6}
+            y={Math.max(9, geom.plotTop - 2)}
+            fill={colors.textMuted}
+            fontSize={8}
+            fontWeight="600"
+            textAnchor="start"
+          >
+            Son gün
+          </SvgText>
+        ) : null}
         {geom.directLabels
           .filter(lbl => lbl.visible)
           .map(lbl => (
@@ -1198,6 +1215,7 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
   hasKcalTarget = true,
   proteinTargetG,
   bodyWeightKg,
+  onOpenSettings,
 }) => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -1206,7 +1224,9 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
   const [windowData, setWindowData] = useState<DaysWindowResult | null>(null);
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [chartWidth, setChartWidth] = useState<number>(DEFAULT_CHART_WIDTH);
+  const [chartWidth, setChartWidth] = useState<number>(() =>
+    computeInitialDetailedChartWidth(Dimensions.get('window').width, DEFAULT_CHART_WIDTH)
+  );
   const reqIdRef = useRef(0);
 
   const handleChartAreaLayout = useCallback((e: LayoutChangeEvent) => {
@@ -1315,16 +1335,6 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                   <Text style={styles.offlineChipText}>çevrimdışı veri</Text>
                 </View>
               ) : null}
-              {unverifiedSummaryText ? (
-                <View style={styles.offlineChip}>
-                  <Ionicons
-                    name="alert-circle-outline"
-                    size={11}
-                    color={colors.pastel.amber}
-                  />
-                  <Text style={styles.offlineChipText}>{unverifiedSummaryText}</Text>
-                </View>
-              ) : null}
             </View>
           </View>
 
@@ -1413,7 +1423,7 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                 styles={styles}
               />
 
-              {/* 3. Protein per kg bodyweight line (hidden entirely if bodyweight absent) */}
+              {/* 3. Protein per kg bodyweight line (one-line Settings link when bodyweight is missing) */}
               {report.proteinPerKg30d !== null ? (
                 <ProteinPerKgCard
                   data={report.proteinPerKg30d}
@@ -1422,15 +1432,40 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                   styles={styles}
                 />
               ) : (
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Protein / kg</Text>
-                  <Text style={styles.cardSubtitle}>
+                <TouchableOpacity
+                  style={styles.missingWeightHintRow}
+                  onPress={onOpenSettings}
+                  disabled={!onOpenSettings}
+                  activeOpacity={0.75}
+                  accessibilityRole={onOpenSettings ? 'button' : 'text'}
+                  accessibilityLabel="Protein bölü kilogram grafiği için vücut ağırlığını Ayarlar ekranından gir"
+                  testID="detailed-missing-weight-settings-link"
+                >
+                  <Ionicons
+                    name="scale-outline"
+                    size={15}
+                    color={colors.textMuted}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <Text style={styles.missingWeightHintText} numberOfLines={1}>
                     {typeof proteinTargetG === 'number' && proteinTargetG > 0
-                      ? `Günlük protein hedefin ${Math.round(proteinTargetG)} g. `
-                      : ''}
-                    Bu grafik için Ayarlar &gt; Beslenme Hedefleri&apos;nden vücut ağırlığını gir.
+                      ? `Protein/kg için ağırlık gir (hedef ${Math.round(proteinTargetG)} g)`
+                      : 'Protein / kg grafiği için vücut ağırlığını gir'}
                   </Text>
-                </View>
+                  {onOpenSettings ? (
+                    <View style={styles.missingWeightSettingsLink}>
+                      <Text style={styles.missingWeightSettingsLinkText}>Ayarlar</Text>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={13}
+                        color={colors.primary}
+                        accessible={false}
+                        importantForAccessibility="no"
+                      />
+                    </View>
+                  ) : null}
+                </TouchableOpacity>
               )}
 
               {/* 4. Fibre & Sodium compact gauges (7d avg vs 30 g and 2300 mg) */}
@@ -1525,14 +1560,44 @@ const createStyles = (colors: ThemeColors) =>
       gap: 6,
     },
     iconBtn: {
-      width: 34,
-      height: 34,
+      width: COMPOSER_MIN_TOUCH_TARGET,
+      height: COMPOSER_MIN_TOUCH_TARGET,
+      minWidth: COMPOSER_MIN_TOUCH_TARGET,
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
       borderRadius: 8,
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    missingWeightHintRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: COMPOSER_MIN_TOUCH_TARGET,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 8,
+    },
+    missingWeightHintText: {
+      flex: 1,
+      fontSize: 12,
+      fontWeight: '600',
+      color: colors.textSecondary,
+    },
+    missingWeightSettingsLink: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    missingWeightSettingsLinkText: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.primary,
     },
     scroll: {
       flex: 1,
