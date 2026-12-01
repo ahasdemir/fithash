@@ -95,6 +95,8 @@ export interface FoodLogConfirmModalProps {
   initialError: TurkishErrorCopy | null;
   /** Optional flag to focus & select the first item's amount input immediately (e.g. one-tap recent re-log). */
   autoFocusFirstAmount?: boolean;
+  /** Optional short Turkish info banner (e.g. AI fallback or partial auto-log summary). */
+  infoBanner?: string | null;
   client: FatSecretClient;
   onRetryResolve: () => void;
   onDiaryUpdated: (diary: DiaryDay) => void;
@@ -122,6 +124,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
   initialItems,
   initialError,
   autoFocusFirstAmount = false,
+  infoBanner = null,
   client,
   onRetryResolve,
   onDiaryUpdated,
@@ -706,6 +709,31 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
               contentContainerStyle={styles.bodyContent}
               keyboardShouldPersistTaps="handled"
             >
+              {/* Optional Info Banner (AI fallback / partial auto-log notice) */}
+              {infoBanner ? (
+                <View
+                  style={[
+                    styles.alertBanner,
+                    {
+                      backgroundColor: colors.pastel.blueBg,
+                      borderColor: colors.pastel.blue,
+                    },
+                  ]}
+                  accessibilityLiveRegion="polite"
+                >
+                  <Ionicons
+                    name="information-circle-outline"
+                    size={16}
+                    color={colors.pastel.blue}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  />
+                  <View style={styles.alertBannerTextCol}>
+                    <Text style={styles.alertBannerBody}>{infoBanner}</Text>
+                  </View>
+                </View>
+              ) : null}
+
               {/* Custom Brand Saved Notice */}
               {customSavedNotice ? (
                 <View

@@ -72,14 +72,12 @@ import {
   hydrateFoodDetailsForEntries,
   isUndoRecordActive,
   mapFatSecretErrorToTurkish,
-  parseMealInput,
   parseCalendarDateString,
   peekNutritionComposerAutoFocus,
   readFoodPreferences,
   readOfflineQueue,
   readRecentFrequentFoodsFromCache,
   removeOfflineQueueRecord,
-  resolveMealInput,
   resolveNutritionTargets,
   resolveQuickRelogFromRecentFood,
   shiftLocalDate,
@@ -88,6 +86,7 @@ import {
   undoConfirmSession,
   undoDeletedEntry,
 } from '../services/fatsecret';
+import { AutoLoggedSummary, hasAiKey, submitMealText } from '../services/ai';
 import { getAppSettings } from '../services/settings';
 import {
   loadUseProxyMode,
@@ -311,6 +310,8 @@ interface ConfirmSessionState {
   rawText: string;
   draftRecordId?: string;
   autoFocusFirstAmount?: boolean;
+  infoBanner?: string | null;
+  autoLogged?: AutoLoggedSummary | null;
 }
 
 interface UndoSnackbarState {
@@ -436,7 +437,12 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     items: [],
     error: null,
     rawText: '',
+    infoBanner: null,
+    autoLogged: null,
   });
+  const confirmSessionRef = useRef<ConfirmSessionState>(confirmSession);
+  confirmSessionRef.current = confirmSession;
+  const [isAiSubmitting, setIsAiSubmitting] = useState<boolean>(false);
   const resolveReqIdRef = useRef(0);
   const quickRelogReqIdRef = useRef(0);
   const scrollViewRef = useRef<ScrollView | null>(null);
@@ -1000,61 +1006,208 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
   // --- Resolve & Confirm-Sheet Handlers ---
 
+  const handleDiaryUpdated = useCallback(
+    (freshDiary: DiaryDay) => {
+      setDiary(freshDiary);
+      const now = Date.now();
+      setLastSyncedAt(now);
+      setIsShowingCachedDiary(false);
+      setStaleError(null);
+      setDiaryError(null);
+      dayCacheRef.current.set(targetDate, {
+        day: freshDiary,
+        lastSyncedAt: now,
+        stale: false,
+        error: null,
+      });
+      if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
+        loadAnalytics(false, false);
+      }
+    },
+    [loadAnalytics, targetDate]
+  );
+
   const startResolveFlow = useCallback(
     async (rawInput: string, draftRecordId?: string) => {
       const trimmed = rawInput.trim();
       if (trimmed.length < 2) return;
 
-      const parsed = parseMealInput(trimmed);
-      if (parsed.length === 0) return;
-
       const reqId = ++resolveReqIdRef.current;
-      const sessionKey = generateIdempotencyKey();
 
-      setConfirmSession({
-        visible: true,
-        sessionKey,
-        phase: 'PARSING_AND_RESOLVING',
-        items: [],
-        error: null,
-        rawText: trimmed,
-        draftRecordId,
-      });
+      let aiConfigured = false;
+      try {
+        aiConfigured = await hasAiKey();
+      } catch {
+        aiConfigured = false;
+      }
+      if (reqId !== resolveReqIdRef.current) return;
+
+      const pendingSessionKey = generateIdempotencyKey();
+
+      if (aiConfigured && !confirmSessionRef.current.visible) {
+        // AI path: resolve and auto-log confident items without flashing the
+        // confirm sheet; only open it if items need review or AI falls back.
+        setIsAiSubmitting(true);
+      } else {
+        setIsAiSubmitting(aiConfigured);
+        setConfirmSession({
+          visible: true,
+          sessionKey: pendingSessionKey,
+          phase: 'PARSING_AND_RESOLVING',
+          items: [],
+          error: null,
+          rawText: trimmed,
+          draftRecordId,
+          infoBanner: null,
+          autoLogged: null,
+        });
+      }
 
       try {
         const prefsMap = await readFoodPreferences();
-        const items = await resolveMealInput(trimmed, cachedClient, {
+        const result = await submitMealText({
+          text: trimmed,
+          date: targetDate,
+          meal: selectedMeal,
+          resolveClient: cachedClient,
+          writeClient: client,
           prefsMap,
         });
         if (reqId !== resolveReqIdRef.current) return;
+
+        if (result.kind === 'empty') {
+          setConfirmSession(prev =>
+            prev.visible
+              ? { ...prev, visible: false, infoBanner: null, autoLogged: null }
+              : prev
+          );
+          return;
+        }
 
         if (draftRecordId) {
           const nextQueue = await removeOfflineQueueRecord(draftRecordId);
           setOfflineQueue(nextQueue);
         }
 
+        if (result.kind === 'local_confirm') {
+          if (result.fallbackToast) {
+            showToast(result.fallbackToast);
+          }
+          setConfirmSession({
+            visible: true,
+            sessionKey: result.sessionKey,
+            phase: 'REVIEWING',
+            items: result.items,
+            error: null,
+            rawText: trimmed,
+            infoBanner: result.fallbackToast,
+            autoLogged: null,
+          });
+          return;
+        }
+
+        if (result.kind === 'ai_auto_logged') {
+          setConfirmSession(prev => ({
+            ...prev,
+            visible: false,
+            infoBanner: null,
+            autoLogged: null,
+          }));
+          setComposerText('');
+
+          if (result.diary) {
+            handleDiaryUpdated(result.diary);
+          }
+
+          if (result.writtenEntryIds.length > 0) {
+            const sessionUndoRecord = createSessionSaveUndoRecord(
+              result.writtenEntryIds,
+              targetDate
+            );
+            const msg =
+              result.skippedCount > 0
+                ? `${result.writtenCount} öğe kaydedildi · ${result.skippedCount} atlandı`
+                : `${result.writtenCount} öğe kaydedildi`;
+            showUndoSnackbar({
+              message: msg,
+              actionLabel:
+                result.writtenEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+              record: sessionUndoRecord,
+              durationMs: UNDO_SESSION_WINDOW_MS,
+            });
+          } else if (result.writtenCount > 0 && result.skippedCount > 0) {
+            showToast(
+              `${result.writtenCount} öğe kaydedildi · ${result.skippedCount} atlandı`
+            );
+          } else if (result.writtenCount > 0) {
+            showToast(`${result.writtenCount} öğe kaydedildi`);
+          } else if (result.skippedCount > 0) {
+            showToast('Seçili öğeler zaten kayıtlıydı');
+          }
+
+          if (result.writtenCount > 0) {
+            refreshRecentFoodsFromCache();
+            loadAnalytics(false, false);
+          }
+          return;
+        }
+
+        // result.kind === 'ai_needs_confirm'
+        if (result.autoLogged.diary) {
+          handleDiaryUpdated(result.autoLogged.diary);
+        }
+
+        let infoBanner: string | null = null;
+        if (result.phase === 'REVIEWING' && result.autoLogged.writtenCount > 0) {
+          infoBanner = `${result.autoLogged.writtenCount} öğe otomatik kaydedildi · kalan öğeleri kontrol et`;
+        } else if (
+          result.phase === 'REVIEWING' &&
+          result.autoLogged.skippedCount > 0
+        ) {
+          infoBanner = `${result.autoLogged.skippedCount} öğe bugün zaten kayıtlıydı · kalan öğeleri kontrol et`;
+        }
+
         setConfirmSession({
           visible: true,
-          sessionKey,
-          phase: 'REVIEWING',
-          items,
-          error: null,
+          sessionKey: result.sessionKey,
+          phase: result.phase,
+          items: result.items,
+          error: result.error,
           rawText: trimmed,
+          draftRecordId,
+          infoBanner,
+          autoLogged: result.autoLogged,
         });
       } catch (err) {
         if (reqId !== resolveReqIdRef.current) return;
         setConfirmSession({
           visible: true,
-          sessionKey,
+          sessionKey: pendingSessionKey,
           phase: 'PROXY_ERROR',
           items: [],
           error: mapFatSecretErrorToTurkish(err),
           rawText: trimmed,
           draftRecordId,
+          infoBanner: null,
+          autoLogged: null,
         });
+      } finally {
+        if (reqId === resolveReqIdRef.current) {
+          setIsAiSubmitting(false);
+        }
       }
     },
-    [cachedClient]
+    [
+      cachedClient,
+      client,
+      targetDate,
+      selectedMeal,
+      showToast,
+      showUndoSnackbar,
+      handleDiaryUpdated,
+      refreshRecentFoodsFromCache,
+      loadAnalytics,
+    ]
   );
 
   const handleCopyYesterday = useCallback(async () => {
@@ -1079,27 +1232,6 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       rawText: '',
     });
   }, [yesterdayDiary, selectedMeal, store]);
-
-  const handleDiaryUpdated = useCallback(
-    (freshDiary: DiaryDay) => {
-      setDiary(freshDiary);
-      const now = Date.now();
-      setLastSyncedAt(now);
-      setIsShowingCachedDiary(false);
-      setStaleError(null);
-      setDiaryError(null);
-      dayCacheRef.current.set(targetDate, {
-        day: freshDiary,
-        lastSyncedAt: now,
-        stale: false,
-        error: null,
-      });
-      if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
-        loadAnalytics(false, false);
-      }
-    },
-    [loadAnalytics, targetDate]
-  );
 
   const syncAfterMutation = useCallback(
     async (freshDay: DiaryDay | null) => {
@@ -1138,7 +1270,24 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       writtenEntryIds: string[];
       diary: DiaryDay | null;
     }) => {
-      setConfirmSession(prev => ({ ...prev, visible: false }));
+      const priorAutoLogged = confirmSessionRef.current.autoLogged ?? null;
+      const combinedEntryIds = Array.from(
+        new Set([
+          ...(priorAutoLogged?.writtenEntryIds ?? []),
+          ...summary.writtenEntryIds,
+        ])
+      );
+      const totalWrittenCount =
+        (priorAutoLogged?.writtenCount ?? 0) + summary.writtenCount;
+      const totalSkippedCount =
+        (priorAutoLogged?.skippedCount ?? 0) + summary.skippedCount;
+
+      setConfirmSession(prev => ({
+        ...prev,
+        visible: false,
+        infoBanner: null,
+        autoLogged: null,
+      }));
       setComposerText('');
 
       if (summary.diary) {
@@ -1156,30 +1305,30 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         });
       }
 
-      if (summary.writtenEntryIds.length > 0) {
+      if (combinedEntryIds.length > 0) {
         const sessionUndoRecord = createSessionSaveUndoRecord(
-          summary.writtenEntryIds,
+          combinedEntryIds,
           targetDate
         );
         const msg =
-          summary.skippedCount > 0
-            ? `${summary.writtenCount} öğe kaydedildi · ${summary.skippedCount} atlandı`
-            : `${summary.writtenCount} öğe kaydedildi`;
+          totalSkippedCount > 0
+            ? `${totalWrittenCount} öğe kaydedildi · ${totalSkippedCount} atlandı`
+            : `${totalWrittenCount} öğe kaydedildi`;
         showUndoSnackbar({
           message: msg,
-          actionLabel: summary.writtenEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+          actionLabel: combinedEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
           record: sessionUndoRecord,
           durationMs: UNDO_SESSION_WINDOW_MS,
         });
-      } else if (summary.writtenCount > 0 && summary.skippedCount > 0) {
-        showToast(`${summary.writtenCount} öğe kaydedildi · ${summary.skippedCount} atlandı`);
-      } else if (summary.writtenCount > 0) {
-        showToast(`${summary.writtenCount} öğe kaydedildi`);
-      } else if (summary.skippedCount > 0) {
+      } else if (totalWrittenCount > 0 && totalSkippedCount > 0) {
+        showToast(`${totalWrittenCount} öğe kaydedildi · ${totalSkippedCount} atlandı`);
+      } else if (totalWrittenCount > 0) {
+        showToast(`${totalWrittenCount} öğe kaydedildi`);
+      } else if (totalSkippedCount > 0) {
         showToast('Seçili öğeler zaten kayıtlıydı');
       }
 
-      if (summary.writtenCount > 0) {
+      if (totalWrittenCount > 0) {
         refreshRecentFoodsFromCache();
         loadAnalytics(false, false);
       }
@@ -1370,17 +1519,44 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
   const handleConfirmDismiss = useCallback(
     (remainingFailedText: string | null) => {
+      const priorAutoLogged = confirmSessionRef.current.autoLogged ?? null;
       resolveReqIdRef.current += 1;
-      setConfirmSession(prev => ({ ...prev, visible: false }));
+      setConfirmSession(prev => ({
+        ...prev,
+        visible: false,
+        infoBanner: null,
+        autoLogged: null,
+      }));
       if (remainingFailedText !== null) {
         setComposerText(remainingFailedText);
         loadDiary('refresh');
         if (isAnalyticsOpenRef.current || analyticsWindowRef.current !== null) {
           loadAnalytics(false, false);
         }
+      } else if (priorAutoLogged && priorAutoLogged.writtenCount > 0) {
+        setComposerText('');
+        refreshRecentFoodsFromCache();
+        loadAnalytics(false, false);
+      }
+      if (priorAutoLogged && priorAutoLogged.writtenEntryIds.length > 0) {
+        const sessionUndoRecord = createSessionSaveUndoRecord(
+          priorAutoLogged.writtenEntryIds,
+          targetDate
+        );
+        const msg =
+          priorAutoLogged.skippedCount > 0
+            ? `${priorAutoLogged.writtenCount} öğe kaydedildi · ${priorAutoLogged.skippedCount} atlandı`
+            : `${priorAutoLogged.writtenCount} öğe kaydedildi`;
+        showUndoSnackbar({
+          message: msg,
+          actionLabel:
+            priorAutoLogged.writtenEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+          record: sessionUndoRecord,
+          durationMs: UNDO_SESSION_WINDOW_MS,
+        });
       }
     },
-    [loadDiary, loadAnalytics]
+    [targetDate, loadDiary, loadAnalytics, refreshRecentFoodsFromCache, showUndoSnackbar]
   );
 
   const handleQueueResolved = useCallback(
@@ -2262,7 +2438,8 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               onChangeText={setComposerText}
               onSubmit={() => guardPastDayAdd(() => startResolveFlow(composerText))}
               isResolving={
-                confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING'
+                isAiSubmitting ||
+                (confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING')
               }
               yesterdayMealEntries={yesterdaySelectedMealEntries}
               todayMealEntryCount={todaySelectedMealCount}
@@ -2451,7 +2628,8 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   guardPastDayAdd(() => startResolveFlow(composerText));
                 }}
                 isResolving={
-                  confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING'
+                  isAiSubmitting ||
+                  (confirmSession.visible && confirmSession.phase === 'PARSING_AND_RESOLVING')
                 }
                 yesterdayMealEntries={yesterdaySelectedMealEntries}
                 todayMealEntryCount={todaySelectedMealCount}
@@ -2483,6 +2661,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         initialItems={confirmSession.items}
         initialError={confirmSession.error}
         autoFocusFirstAmount={Boolean(confirmSession.autoFocusFirstAmount)}
+        infoBanner={confirmSession.infoBanner}
         client={client}
         onRetryResolve={() =>
           startResolveFlow(confirmSession.rawText, confirmSession.draftRecordId)

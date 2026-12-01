@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import {
+  ActivityIndicator,
   StyleSheet,
   Text,
   TextInput,
@@ -337,13 +338,17 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
         accessibilityState={{ disabled: !canSubmit }}
         testID="food-log-composer-submit"
       >
-        <Ionicons
-          name="sparkles-outline"
-          size={15}
-          color={canSubmit ? colors.primaryText : colors.textMuted}
-          accessible={false}
-          importantForAccessibility="no"
-        />
+        {isResolving ? (
+          <ActivityIndicator size="small" color={colors.textMuted} />
+        ) : (
+          <Ionicons
+            name="sparkles-outline"
+            size={15}
+            color={canSubmit ? colors.primaryText : colors.textMuted}
+            accessible={false}
+            importantForAccessibility="no"
+          />
+        )}
         <Text
           style={[
             styles.submitBtnText,

@@ -41,6 +41,14 @@ import {
   saveFatSecretCredentials,
 } from '../services/fatsecret';
 import {
+  DEFAULT_AI_MODEL,
+  clearAiKey,
+  getAiModel,
+  hasAiKey,
+  setAiKey,
+  setAiModel,
+} from '../services/ai/keyStore';
+import {
   requestHealthConnectPermissions,
   syncAllWorkoutsToHealthConnect,
   checkHealthConnectPermissions,
@@ -133,6 +141,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   } | null>(null);
   const testReqIdRef = useRef(0);
 
+  // On-device AI Meal Logging State (key is NEVER pre-filled or read back to UI)
+  const [aiKeyConfigured, setAiKeyConfigured] = useState(false);
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [aiModelInput, setAiModelInput] = useState(DEFAULT_AI_MODEL);
+  const [aiStatus, setAiStatus] = useState<{
+    tone: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+
   // Export / Import Modals State
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportType, setExportType] = useState<'JSON' | 'CSV'>('JSON');
@@ -169,6 +187,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       hasScrolledToInitialRef.current = false;
       setShowApiKey(false);
       setShowConsumerSecret(false);
+      setAiKeyInput('');
+      setShowAiKey(false);
+      setAiStatus(null);
       setHighlightNutritionSection(false);
       testReqIdRef.current += 1;
       setIsTestingConnection(false);
@@ -190,11 +211,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, []);
 
   const loadSettings = async () => {
-    const [s, runtimeConn, hasCreds, proxyEnabled] = await Promise.all([
+    const [s, runtimeConn, hasCreds, proxyEnabled, hasAi, savedAiModel] = await Promise.all([
       getAppSettings(),
       loadNutritionConnection(),
       hasFatSecretCredentials(),
       loadUseProxyMode(),
+      hasAiKey(),
+      getAiModel(),
     ]);
     setDefaultRestSeconds(s.defaultRestSeconds ?? 90);
     setAutoStartRestTimer(s.autoStartRestTimer ?? true);
@@ -224,6 +247,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setApiKeyInput(runtimeConn?.apiKey ?? '');
     setShowApiKey(false);
     setConnectionStatus(null);
+
+    setAiKeyConfigured(hasAi);
+    setAiKeyInput('');
+    setShowAiKey(false);
+    setAiModelInput(savedAiModel);
+    setAiStatus(null);
   };
 
   const handleStartFatSecretConnect = async () => {
@@ -465,6 +494,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConnectionStatus({
         tone: 'error',
         text: 'Bağlantı ayarları temizlenemedi.',
+      });
+    }
+  };
+
+  const handleSaveAiSettings = async () => {
+    const trimmedKey = aiKeyInput.trim();
+    const nextModel = aiModelInput.trim() || DEFAULT_AI_MODEL;
+
+    if (!trimmedKey && !aiKeyConfigured) {
+      setAiStatus({
+        tone: 'error',
+        text: 'Lütfen bir API anahtarı girin.',
+      });
+      return;
+    }
+
+    try {
+      await setAiModel(nextModel);
+      if (trimmedKey) {
+        await setAiKey(trimmedKey);
+        setAiKeyConfigured(true);
+      }
+      setAiKeyInput('');
+      setShowAiKey(false);
+      setAiModelInput(nextModel);
+      setAiStatus({
+        tone: 'success',
+        text: 'AI ayarları kaydedildi.',
+      });
+    } catch {
+      setAiStatus({
+        tone: 'error',
+        text: 'AI ayarları kaydedilemedi.',
+      });
+    }
+  };
+
+  const handleClearAiSettings = async () => {
+    try {
+      await clearAiKey();
+      await setAiModel(DEFAULT_AI_MODEL);
+      setAiKeyConfigured(false);
+      setAiKeyInput('');
+      setShowAiKey(false);
+      setAiModelInput(DEFAULT_AI_MODEL);
+      setAiStatus({
+        tone: 'info',
+        text: 'AI anahtarı temizlendi.',
+      });
+    } catch {
+      setAiStatus({
+        tone: 'error',
+        text: 'AI anahtarı temizlenemedi.',
       });
     }
   };
@@ -1417,6 +1499,187 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </View>
               </View>
             ) : null}
+          </View>
+
+          {/* SECTION: AI MEAL LOGGING (ON-DEVICE GEMINI KEY) */}
+          <View style={styles.bentoSection} testID="ai-meal-logging-section">
+            <View style={styles.sectionTitleRow}>
+              <View style={styles.iconCircle}>
+                <Ionicons name="sparkles-outline" size={16} color={colors.primaryText} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>AI ile yemek kaydı</Text>
+                <Text style={styles.sectionSub}>
+                  Anahtar yalnızca bu cihazda saklanır.
+                </Text>
+              </View>
+            </View>
+
+            <View
+              style={[
+                styles.connectionStatusBox,
+                aiKeyConfigured
+                  ? {
+                      backgroundColor: colors.pastel.greenBg,
+                      borderColor: colors.pastel.green,
+                    }
+                  : {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.border,
+                    },
+              ]}
+            >
+              <Ionicons
+                name={aiKeyConfigured ? 'checkmark-circle' : 'key-outline'}
+                size={15}
+                color={aiKeyConfigured ? colors.pastel.green : colors.textMuted}
+              />
+              <Text
+                style={[
+                  styles.connectionStatusText,
+                  {
+                    color: aiKeyConfigured ? colors.pastel.green : colors.textSecondary,
+                    fontWeight: '700',
+                  },
+                ]}
+              >
+                {aiKeyConfigured ? 'Anahtar tanımlı' : 'Anahtar yok'}
+              </Text>
+            </View>
+
+            <Text style={styles.label}>API anahtarı</Text>
+            <View style={styles.secretInputRow}>
+              <TextInput
+                style={styles.secretInputField}
+                value={aiKeyInput}
+                onChangeText={text => {
+                  setAiKeyInput(text);
+                  if (aiStatus) setAiStatus(null);
+                }}
+                placeholder={
+                  aiKeyConfigured
+                    ? 'Yeni anahtar girin (değiştirmek için)'
+                    : 'Gemini API anahtarı'
+                }
+                placeholderTextColor={colors.textMuted}
+                secureTextEntry={!showAiKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel="AI API anahtarı"
+                testID="ai-key-input"
+              />
+              <TouchableOpacity
+                style={styles.secretToggleBtn}
+                onPress={() => setShowAiKey(prev => !prev)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  showAiKey ? 'API anahtarını gizle' : 'API anahtarını göster'
+                }
+              >
+                <Ionicons
+                  name={showAiKey ? 'eye-off-outline' : 'eye-outline'}
+                  size={18}
+                  color={colors.textSecondary}
+                />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.label}>Model</Text>
+            <TextInput
+              style={styles.textField}
+              value={aiModelInput}
+              onChangeText={text => {
+                setAiModelInput(text);
+                if (aiStatus) setAiStatus(null);
+              }}
+              placeholder={DEFAULT_AI_MODEL}
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="AI model adı"
+              testID="ai-model-input"
+            />
+
+            {aiStatus ? (
+              <View
+                style={[
+                  styles.connectionStatusBox,
+                  { marginTop: 10 },
+                  aiStatus.tone === 'success' && {
+                    backgroundColor: colors.pastel.greenBg,
+                    borderColor: colors.pastel.green,
+                  },
+                  aiStatus.tone === 'error' && {
+                    backgroundColor: colors.pastel.roseBg,
+                    borderColor: colors.pastel.rose,
+                  },
+                  aiStatus.tone === 'info' && {
+                    backgroundColor: colors.pastel.blueBg,
+                    borderColor: colors.pastel.blue,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    aiStatus.tone === 'success'
+                      ? 'checkmark-circle-outline'
+                      : aiStatus.tone === 'error'
+                        ? 'alert-circle-outline'
+                        : 'information-circle-outline'
+                  }
+                  size={15}
+                  color={
+                    aiStatus.tone === 'success'
+                      ? colors.pastel.green
+                      : aiStatus.tone === 'error'
+                        ? colors.pastel.rose
+                        : colors.pastel.blue
+                  }
+                />
+                <Text
+                  style={[
+                    styles.connectionStatusText,
+                    {
+                      color:
+                        aiStatus.tone === 'success'
+                          ? colors.pastel.green
+                          : aiStatus.tone === 'error'
+                            ? colors.pastel.rose
+                            : colors.pastel.blue,
+                    },
+                  ]}
+                >
+                  {aiStatus.text}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.connectionActionRow}>
+              <TouchableOpacity
+                style={styles.connectionSaveBtn}
+                onPress={handleSaveAiSettings}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="AI ayarlarını kaydet"
+                testID="ai-settings-save"
+              >
+                <Ionicons name="save-outline" size={16} color={colors.primaryText} />
+                <Text style={styles.connectionSaveBtnText}>Kaydet</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.connectionClearBtn}
+                onPress={handleClearAiSettings}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="AI anahtarını temizle"
+                testID="ai-settings-clear"
+              >
+                <Ionicons name="trash-outline" size={16} color={colors.textPrimary} />
+                <Text style={styles.connectionClearBtnText}>Temizle</Text>
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* SECTION: HEALTH CONNECT */}
