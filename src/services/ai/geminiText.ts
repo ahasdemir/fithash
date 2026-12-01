@@ -9,7 +9,7 @@
 import { getAiKey, getAiModel } from './keyStore';
 
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com';
-export const DEFAULT_AI_TIMEOUT_MS = 20_000;
+export const DEFAULT_AI_TIMEOUT_MS = 45_000;
 
 export const MIN_AI_ITEMS = 1;
 export const MAX_AI_ITEMS = 12;

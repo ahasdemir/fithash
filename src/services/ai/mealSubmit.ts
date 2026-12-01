@@ -26,10 +26,39 @@ import {
   resolveFoodClause,
   resolveMealInput,
 } from '../fatsecret';
-import { AiMealItem, parseMealText } from './geminiText';
+import {
+  AiBadOutputError,
+  AiMealItem,
+  AiNotConfiguredError,
+  AiTimeoutError,
+  AiUpstreamError,
+  parseMealText,
+} from './geminiText';
 import { hasAiKey } from './keyStore';
 
 export const AI_FALLBACK_TOAST = 'AI kullanılamadı, yerel ayrıştırma';
+
+/**
+ * Kısa, teşhis edilebilir bir düşüş mesajı üretir: kullanıcı "AI çalışmadı"
+ * yerine HTTP kodunu veya zaman aşımını görür. Anahtar yoksa sessiz kalır.
+ */
+export function buildFallbackToast(err: unknown): string {
+  if (err instanceof AiNotConfiguredError) {
+    return AI_FALLBACK_TOAST;
+  }
+  if (err instanceof AiUpstreamError) {
+    return err.status > 0
+      ? `AI hatası (HTTP ${err.status}), yerel ayrıştırma`
+      : 'AI ağ hatası, yerel ayrıştırma';
+  }
+  if (err instanceof AiTimeoutError) {
+    return 'AI zaman aşımı, yerel ayrıştırma';
+  }
+  if (err instanceof AiBadOutputError) {
+    return 'AI yanıtı okunamadı, yerel ayrıştırma';
+  }
+  return AI_FALLBACK_TOAST;
+}
 
 const RESOLVE_CONCURRENCY = 3;
 
@@ -241,8 +270,8 @@ export async function submitMealText(
   let aiItems: AiMealItem[];
   try {
     aiItems = await parseMealTextFn(trimmed, { signal });
-  } catch {
-    return runLocalFallback(AI_FALLBACK_TOAST);
+  } catch (err) {
+    return runLocalFallback(buildFallbackToast(err));
   }
 
   const { confidentItems, reviewItems } = await resolveAndPartitionAiItems(

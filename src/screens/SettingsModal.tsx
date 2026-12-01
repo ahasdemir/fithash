@@ -48,6 +48,7 @@ import {
   setAiKey,
   setAiModel,
 } from '../services/ai/keyStore';
+import { parseMealText } from '../services/ai/geminiText';
 import {
   requestHealthConnectPermissions,
   syncAllWorkoutsToHealthConnect,
@@ -548,6 +549,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         tone: 'error',
         text: 'AI anahtarı temizlenemedi.',
       });
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    if (!aiKeyConfigured) {
+      setAiStatus({ tone: 'error', text: 'Önce API anahtarını kaydedin.' });
+      return;
+    }
+    setAiStatus({ tone: 'info', text: 'Bağlantı test ediliyor…' });
+    try {
+      const items = await parseMealText('1 dilim ekmek', { timeoutMs: 15000 });
+      const model = await getAiModel();
+      setAiStatus({
+        tone: 'success',
+        text: `AI çalışıyor · ${model} · ${items.length} öğe döndü`,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Bilinmeyen hata';
+      setAiStatus({ tone: 'error', text: message.slice(0, 200) });
     }
   };
 
@@ -1680,6 +1700,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Text style={styles.connectionClearBtnText}>Temizle</Text>
               </TouchableOpacity>
             </View>
+
+            <TouchableOpacity
+              style={[styles.connectionSaveBtn, { marginTop: 10, justifyContent: 'center' }]}
+              onPress={handleTestAiConnection}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="AI bağlantısını test et"
+              testID="ai-settings-test"
+            >
+              <Ionicons name="pulse-outline" size={16} color={colors.primaryText} />
+              <Text style={styles.connectionSaveBtnText}>Bağlantıyı test et</Text>
+            </TouchableOpacity>
           </View>
 
           {/* SECTION: HEALTH CONNECT */}

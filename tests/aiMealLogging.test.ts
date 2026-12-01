@@ -287,16 +287,16 @@ describe('AI keyStore (expo-secure-store)', () => {
     expect(await hasAiKey()).toBe(false);
   });
 
-  it('defaults model to gemini-3.5-flash and persists custom models', async () => {
+  it('defaults model to gemini-3-flash-preview and persists custom models', async () => {
     expect(await getAiModel()).toBe(DEFAULT_AI_MODEL);
-    expect(DEFAULT_AI_MODEL).toBe('gemini-3.5-flash');
+    expect(DEFAULT_AI_MODEL).toBe('gemini-3-flash-preview');
 
     await setAiModel('gemini-2.5-pro');
     expect(await getAiModel()).toBe('gemini-2.5-pro');
 
     // Empty resets to default
     await setAiModel('   ');
-    expect(await getAiModel()).toBe('gemini-3.5-flash');
+    expect(await getAiModel()).toBe('gemini-3-flash-preview');
 
     // SecureStore keys satisfy expo-secure-store's strict key regex
     expect(AI_SECURE_STORE_KEYS.apiKey).toMatch(/^[\w.-]+$/);
@@ -320,7 +320,7 @@ describe('geminiText parseMealText', () => {
 
   it('happy path: calls Gemini directly and maps model JSON to AiMealItem[]', async () => {
     await setAiKey(TEST_API_KEY);
-    await setAiModel('gemini-3.5-flash');
+    await setAiModel('gemini-3-flash-preview');
 
     const fetchMock = vi.fn(async () =>
       makeGeminiResponse(
@@ -359,7 +359,7 @@ describe('geminiText parseMealText', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(TEST_API_KEY)}`
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(TEST_API_KEY)}`
     );
     expect(init.method).toBe('POST');
 
@@ -767,8 +767,7 @@ describe('submitMealText submit handler', () => {
       expect(logFood).not.toHaveBeenCalled();
       expect(result.kind).toBe('local_confirm');
       if (result.kind === 'local_confirm') {
-        expect(result.fallbackToast).toBe(AI_FALLBACK_TOAST);
-        expect(result.fallbackToast).toBe('AI kullanılamadı, yerel ayrıştırma');
+        expect(result.fallbackToast).toMatch(/^AI hatası \(HTTP 4\d\d\), yerel ayrıştırma$/);
         expect(result.items).toHaveLength(1);
       }
     }

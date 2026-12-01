@@ -10,7 +10,7 @@
 
 import * as SecureStore from 'expo-secure-store';
 
-export const DEFAULT_AI_MODEL = 'gemini-3.5-flash';
+export const DEFAULT_AI_MODEL = 'gemini-3-flash-preview';
 
 export const AI_SECURE_STORE_KEYS = {
   apiKey: 'fithash.ai.gemini_api_key',
@@ -80,7 +80,15 @@ export async function hasAiKey(
 }
 
 /**
- * Returns the stored Gemini model name, defaulting to `"gemini-3.5-flash"`.
+ * Eski sürümlerde varsayılan olarak yazılmış modeller. 2.5-flash yeni
+ * kullanıcılara kapandı, 3.5-flash ise 20-200 s arasında değişen yanıtlarla
+ * uygulamanın zaman aşımına takılıyor; ikisi de sessizce yeni varsayılana
+ * taşınır. Kullanıcının elle girdiği diğer modeller korunur.
+ */
+const LEGACY_DEFAULT_MODELS = new Set(['gemini-2.5-flash', 'gemini-3.5-flash']);
+
+/**
+ * Returns the stored Gemini model name, defaulting to `"gemini-3-flash-preview"`.
  */
 export async function getAiModel(
   backend: AiSecureStoreBackend = defaultBackend
@@ -88,7 +96,8 @@ export async function getAiModel(
   try {
     const raw = await backend.getItemAsync(AI_SECURE_STORE_KEYS.model);
     const trimmed = (raw ?? '').trim();
-    return trimmed.length > 0 ? trimmed : DEFAULT_AI_MODEL;
+    if (!trimmed) return DEFAULT_AI_MODEL;
+    return LEGACY_DEFAULT_MODELS.has(trimmed) ? DEFAULT_AI_MODEL : trimmed;
   } catch {
     return DEFAULT_AI_MODEL;
   }
