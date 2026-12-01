@@ -47,6 +47,9 @@ export function buildFallbackToast(err: unknown): string {
     return AI_FALLBACK_TOAST;
   }
   if (err instanceof AiUpstreamError) {
+    if (err.status === 429 || err.status === 503) {
+      return 'AI şu an yoğun, yerel ayrıştırma';
+    }
     return err.status > 0
       ? `AI hatası (HTTP ${err.status}), yerel ayrıştırma`
       : 'AI ağ hatası, yerel ayrıştırma';

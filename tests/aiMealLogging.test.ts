@@ -519,7 +519,7 @@ describe('geminiText parseMealText', () => {
     expect(item.serving_id).toBeUndefined();
   });
 
-  it('timeout aborts the fetch signal after 20s and throws AiTimeoutError', async () => {
+  it('timeout aborts the fetch signal and throws AiTimeoutError after retries', async () => {
     await setAiKey(TEST_API_KEY);
     vi.useFakeTimers();
 
@@ -539,7 +539,7 @@ describe('geminiText parseMealText', () => {
     const pending = parseMealText('150 g tavuk');
     const assertion = expect(pending).rejects.toBeInstanceOf(AiTimeoutError);
 
-    await vi.advanceTimersByTimeAsync(DEFAULT_AI_TIMEOUT_MS + 50);
+    await vi.advanceTimersByTimeAsync(DEFAULT_AI_TIMEOUT_MS * 7 + 10_000);
     await assertion;
     expect(capturedSignal?.aborted).toBe(true);
   });

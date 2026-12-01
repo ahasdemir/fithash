@@ -306,51 +306,30 @@ async function readResponseTextBounded(response: Response): Promise<string> {
  * Calls Gemini directly on-device to parse a free-text meal description into
  * structured `AiMealItem[]` (food names and gram estimates only).
  */
-export async function parseMealText(
-  text: string,
-  opts?: ParseMealTextOptions
+const FALLBACK_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite'];
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const OVERALL_BUDGET_MS = 60_000;
+const RETRY_BACKOFF_MS = 700;
+
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/**
+ * Tek bir model için tek bir istek atar; ağ/timeout/HTTP hatalarını tipli
+ * hatalara çevirir. Retry ve model düşürme kararı çağıran tarafta verilir.
+ */
+async function callModelOnce(
+  model: string,
+  requestBody: unknown,
+  apiKey: string,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
 ): Promise<AiMealItem[]> {
-  const apiKey = await getAiKey();
-  if (!apiKey) {
-    throw new AiNotConfiguredError();
-  }
-
-  const trimmedText = String(text ?? '').trim();
-  if (!trimmedText) {
-    throw new AiBadOutputError('Yemek açıklaması boş olamaz.');
-  }
-
-  const model = await getAiModel();
   const url = `${DEFAULT_GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const userPrompt = [
-    'Locale: tr-TR',
-    'Parse the following meal description into Turkish food names and gram estimates.',
-    'Return only the JSON object with "items" (no calories, no macros, no IDs).',
-    '',
-    `Meal description: ${trimmedText}`,
-  ].join('\n');
-
-  const requestBody = {
-    systemInstruction: {
-      parts: [{ text: AI_SYSTEM_PROMPT }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: userPrompt }],
-      },
-    ],
-    generationConfig: {
-      temperature: 0.2,
-      responseMimeType: 'application/json',
-      responseSchema: GEMINI_RESPONSE_SCHEMA,
-    },
-  };
-
-  const timeoutMs = opts?.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
   const controller = new AbortController();
   let timedOut = false;
 
@@ -358,11 +337,11 @@ export async function parseMealText(
     controller.abort();
   };
 
-  if (opts?.signal) {
-    if (opts.signal.aborted) {
+  if (externalSignal) {
+    if (externalSignal.aborted) {
       controller.abort();
     } else {
-      opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
     }
   }
 
@@ -413,8 +392,8 @@ export async function parseMealText(
     if (timer !== undefined) {
       clearTimeout(timer);
     }
-    if (opts?.signal) {
-      opts.signal.removeEventListener('abort', onExternalAbort);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -437,4 +416,83 @@ export async function parseMealText(
 
   const modelText = extractGeminiText(payload);
   return validateAndNormalizeAiItems(modelText);
+}
+
+/**
+ * Gemini'yi cihaz üzerinden çağırır: seçili model başarısız olursa (503/429/
+ * 5xx/timeout) bir kez tekrar dener, sonra yedek modellere düşer. Toplam süre
+ * OVERALL_BUDGET_MS ile sınırlıdır; aksi halde kullanıcı boşuna bekler.
+ */
+export async function parseMealText(
+  text: string,
+  opts?: ParseMealTextOptions
+): Promise<AiMealItem[]> {
+  const apiKey = await getAiKey();
+  if (!apiKey) {
+    throw new AiNotConfiguredError();
+  }
+
+  const trimmedText = String(text ?? '').trim();
+  if (!trimmedText) {
+    throw new AiBadOutputError('Yemek açıklaması boş olamaz.');
+  }
+
+  const primaryModel = await getAiModel();
+  const models = [...new Set([primaryModel, ...FALLBACK_MODELS])].filter(
+    m => typeof m === 'string' && m.trim().length > 0
+  );
+
+  const userPrompt = [
+    'Locale: tr-TR',
+    'Parse the following meal description into Turkish food names and gram estimates.',
+    'Return only the JSON object with "items" (no calories, no macros, no IDs).',
+    '',
+    `Meal description: ${trimmedText}`,
+  ].join('\n');
+
+  const requestBody = {
+    systemInstruction: {
+      parts: [{ text: AI_SYSTEM_PROMPT }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: 'application/json',
+      responseSchema: GEMINI_RESPONSE_SCHEMA,
+    },
+  };
+
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
+  const startedAt = Date.now();
+  let lastError: unknown = null;
+
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (Date.now() - startedAt > OVERALL_BUDGET_MS) {
+        throw lastError ?? new AiTimeoutError();
+      }
+
+      try {
+        return await callModelOnce(model, requestBody, apiKey, timeoutMs, opts?.signal);
+      } catch (err) {
+        lastError = err;
+        const retryable =
+          err instanceof AiTimeoutError ||
+          (err instanceof AiUpstreamError &&
+            (err.status === 0 || RETRYABLE_STATUS.has(err.status)));
+
+        if (!retryable || attempt === 1) {
+          break;
+        }
+        await delay(RETRY_BACKOFF_MS);
+      }
+    }
+  }
+
+  throw lastError ?? new AiUpstreamError(0, 'AI servisi yanıt vermedi.');
 }
