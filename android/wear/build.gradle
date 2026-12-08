@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace 'com.fithash.app.wear'
-    compileSdk rootProject.ext.compileSdkVersion
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.fithash.app'
         minSdk 30 // Wear OS 3.0+
-        targetSdk 34
+        targetSdk 36
         versionCode 3
         versionName "1.1.0"
     }

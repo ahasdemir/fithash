@@ -48,3 +48,6 @@ local.properties
 # release binaries (distribute via GitHub Releases instead)
 *.apk
 *.aab
+
+# design mockups (local only)
+.mockups/
