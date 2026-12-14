@@ -11,6 +11,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import {
+  useI18n,
+  translateCategory,
+  translateEquipment,
+  translateExerciseName,
+} from '../i18n';
 import { WorkoutSession, WorkoutExercise, ExerciseSet } from '../types/fitness';
 import { ExercisePickerModal } from './ExercisePickerModal';
 import { CustomAlertModal } from './CustomAlertModal';
@@ -37,6 +43,7 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
   onSave,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const [name, setName] = useState('');
   const [date, setDate] = useState('');
   const [durationMinutes, setDurationMinutes] = useState('');
@@ -96,13 +103,19 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
   };
 
   const handleRemoveExercise = (exerciseIndex: number) => {
-    const targetName = exercises[exerciseIndex]?.exerciseName || 'Bu egzersiz';
+    const rawName = exercises[exerciseIndex]?.exerciseName;
+    const targetName = rawName
+      ? translateExerciseName(rawName, language)
+      : pick('Bu egzersiz', 'This exercise');
     setAlertConfig({
       visible: true,
-      title: 'Egzersizi Kaldır',
-      message: `"${targetName}" antrenmandan çıkarılsın mı?`,
-      confirmText: 'Kaldır',
-      cancelText: 'İptal',
+      title: pick('Egzersizi Kaldır', 'Remove Exercise'),
+      message: pick(
+        `"${targetName}" antrenmandan çıkarılsın mı?`,
+        `Remove "${targetName}" from this workout?`
+      ),
+      confirmText: pick('Kaldır', 'Remove'),
+      cancelText: pick('İptal', 'Cancel'),
       isDestructive: true,
       onConfirm: () => {
         setExercises(prev => prev.filter((_, idx) => idx !== exerciseIndex));
@@ -141,9 +154,12 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
     if (!currentSets || currentSets.length <= 1) {
       setAlertConfig({
         visible: true,
-        title: 'Uyarı',
-        message: 'Egzersizin en az bir seti olmalıdır veya egzersizi kaldırabilirsiniz.',
-        confirmText: 'Tamam',
+        title: pick('Uyarı', 'Notice'),
+        message: pick(
+          'Egzersizin en az bir seti olmalıdır veya egzersizi kaldırabilirsiniz.',
+          'An exercise must have at least one set, or you can remove the exercise.'
+        ),
+        confirmText: pick('Tamam', 'OK'),
         onConfirm: closeAlert,
       });
       return;
@@ -236,9 +252,9 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
     if (!name.trim()) {
       setAlertConfig({
         visible: true,
-        title: 'Hata',
-        message: 'Lütfen antrenman adı girin.',
-        confirmText: 'Tamam',
+        title: pick('Hata', 'Error'),
+        message: pick('Lütfen antrenman adı girin.', 'Please enter a workout name.'),
+        confirmText: pick('Tamam', 'OK'),
         onConfirm: closeAlert,
       });
       return;
@@ -248,9 +264,12 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
     if (!isValidISODate(trimmedDate)) {
       setAlertConfig({
         visible: true,
-        title: 'Geçersiz Tarih',
-        message: 'Tarih formatı YYYY-MM-DD (örn. 2026-10-11) olmalıdır.',
-        confirmText: 'Tamam',
+        title: pick('Geçersiz Tarih', 'Invalid Date'),
+        message: pick(
+          'Tarih formatı YYYY-MM-DD (örn. 2026-10-11) olmalıdır.',
+          'Date must be in YYYY-MM-DD format (e.g. 2026-10-11).'
+        ),
+        confirmText: pick('Tamam', 'OK'),
         onConfirm: closeAlert,
       });
       return;
@@ -330,11 +349,11 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
         {/* Header */}
         <View style={styles.header}>
           <TouchableOpacity onPress={onClose} style={styles.headerBtn}>
-            <Text style={styles.cancelText}>Vazgeç</Text>
+            <Text style={styles.cancelText}>{pick('Vazgeç', 'Cancel')}</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Antrenmanı Düzenle</Text>
+          <Text style={styles.headerTitle}>{pick('Antrenmanı Düzenle', 'Edit Workout')}</Text>
           <TouchableOpacity onPress={handleSave} style={[styles.headerBtn, styles.saveBtn]}>
-            <Text style={styles.saveText}>Kaydet</Text>
+            <Text style={styles.saveText}>{pick('Kaydet', 'Save')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -345,22 +364,22 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
         >
           {/* Metadata Card */}
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>GENEL BİLGİLER</Text>
+            <Text style={styles.sectionTitle}>{pick('GENEL BİLGİLER', 'GENERAL INFO')}</Text>
 
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>Antrenman Adı</Text>
+              <Text style={styles.label}>{pick('Antrenman Adı', 'Workout Name')}</Text>
               <TextInput
                 style={styles.input}
                 value={name}
                 onChangeText={setName}
-                placeholder="Örn: İtiş A, Full Body"
+                placeholder={pick('Örn: İtiş A, Full Body', 'e.g. Push A, Full Body')}
                 placeholderTextColor={COLORS.textMuted}
               />
             </View>
 
             <View style={styles.rowTwo}>
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>Tarih (YYYY-MM-DD)</Text>
+                <Text style={styles.label}>{pick('Tarih (YYYY-MM-DD)', 'Date (YYYY-MM-DD)')}</Text>
                 <TextInput
                   style={styles.input}
                   value={date}
@@ -371,7 +390,7 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
               </View>
 
               <View style={[styles.inputGroup, { flex: 1 }]}>
-                <Text style={styles.label}>Süre (Dakika)</Text>
+                <Text style={styles.label}>{pick('Süre (Dakika)', 'Duration (Min)')}</Text>
                 <TextInput
                   style={styles.input}
                   value={durationMinutes}
@@ -384,12 +403,15 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={styles.label}>Notlar</Text>
+              <Text style={styles.label}>{pick('Notlar', 'Notes')}</Text>
               <TextInput
                 style={[styles.input, styles.notesInput]}
                 value={notes}
                 onChangeText={setNotes}
-                placeholder="Bu antrenmanla ilgili notlar..."
+                placeholder={pick(
+                  'Bu antrenmanla ilgili notlar...',
+                  'Notes about this workout...'
+                )}
                 placeholderTextColor={COLORS.textMuted}
                 multiline
               />
@@ -398,13 +420,15 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
 
           {/* Exercises */}
           <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>EGZERSİZLER ({exercises.length})</Text>
+            <Text style={styles.sectionTitle}>
+              {pick(`EGZERSİZLER (${exercises.length})`, `EXERCISES (${exercises.length})`)}
+            </Text>
             <TouchableOpacity
               style={styles.addExerciseBtn}
               onPress={() => setShowExercisePicker(true)}
             >
               <Ionicons name="add" size={16} color={COLORS.primaryText} />
-              <Text style={styles.addExerciseBtnText}>Egzersiz Ekle</Text>
+              <Text style={styles.addExerciseBtnText}>{pick('Egzersiz Ekle', 'Add Exercise')}</Text>
             </TouchableOpacity>
           </View>
 
@@ -416,9 +440,12 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
               <View key={ex.id || `ex_${exIdx}`} style={styles.exerciseCard}>
                 <View style={styles.exerciseHeader}>
                   <View style={styles.exerciseHeaderLeft}>
-                    <Text style={styles.exerciseName}>{ex.exerciseName}</Text>
+                    <Text style={styles.exerciseName}>
+                      {translateExerciseName(ex.exerciseName, language)}
+                    </Text>
                     <Text style={styles.exerciseMeta}>
-                      {ex.category} • {ex.equipment}
+                      {translateCategory(ex.category, language)} •{' '}
+                      {translateEquipment(ex.equipment, language)}
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -434,20 +461,28 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
                   <Text style={[styles.colHead, styles.colSet]}>SET</Text>
                   {isCardio ? (
                     <>
-                      <Text style={[styles.colHead, styles.colInput]}>SÜRE (DK)</Text>
-                      <Text style={[styles.colHead, styles.colInput]}>MESAFE (KM)</Text>
-                      <Text style={[styles.colHead, styles.colInput]}>KALORİ</Text>
+                      <Text style={[styles.colHead, styles.colInput]}>
+                        {pick('SÜRE (DK)', 'TIME (MIN)')}
+                      </Text>
+                      <Text style={[styles.colHead, styles.colInput]}>
+                        {pick('MESAFE (KM)', 'DIST (KM)')}
+                      </Text>
+                      <Text style={[styles.colHead, styles.colInput]}>
+                        {pick('KALORİ', 'KCAL')}
+                      </Text>
                     </>
                   ) : (
                     <>
-                      <Text style={[styles.colHead, styles.colInput]}>AĞIRLIK (KG)</Text>
                       <Text style={[styles.colHead, styles.colInput]}>
-                        {isIso ? 'SÜRE (SN)' : 'TEKRAR'}
+                        {pick('AĞIRLIK (KG)', 'WEIGHT (KG)')}
+                      </Text>
+                      <Text style={[styles.colHead, styles.colInput]}>
+                        {isIso ? pick('SÜRE (SN)', 'TIME (S)') : pick('TEKRAR', 'REPS')}
                       </Text>
                       <Text style={[styles.colHead, styles.colInput]}>RIR</Text>
                     </>
                   )}
-                  <Text style={[styles.colHead, styles.colCheck]}>TAMAM</Text>
+                  <Text style={[styles.colHead, styles.colCheck]}>{pick('TAMAM', 'DONE')}</Text>
                   <View style={styles.colDelete} />
                 </View>
 
@@ -629,7 +664,7 @@ export const EditWorkoutModal: React.FC<EditWorkoutModalProps> = ({
                   onPress={() => handleAddSet(exIdx)}
                 >
                   <Ionicons name="add" size={14} color={COLORS.primary} />
-                  <Text style={styles.addSetBtnText}>Set Ekle</Text>
+                  <Text style={styles.addSetBtnText}>{pick('Set Ekle', 'Add Set')}</Text>
                 </TouchableOpacity>
               </View>
             );

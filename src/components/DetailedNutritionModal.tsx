@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, G, Line, Path, Polyline, Rect, Text as SvgText } from 'react-native-svg';
 import { ThemeColors, useTheme } from '../theme';
+import { getWeekdaysShortMonFirst, useI18n } from '../i18n';
 import {
   COMPOSER_MIN_TOUCH_TARGET,
   CalorieChart30dData,
@@ -28,7 +29,6 @@ import {
   NutritionStore,
   ProteinPerKg30dData,
   ThresholdStatus,
-  WEEKDAY_SHORT_TR,
   AdherenceStrip5wData,
   buildDetailedNutritionReport,
   buildSemiCircleArcPath,
@@ -223,20 +223,27 @@ const CalorieBars30dCard: React.FC<{
   /** False when the user has not set a calorie target — band & judgement are hidden. */
   hasKcalTarget?: boolean;
 }> = ({ data, width, colors, styles, hasKcalTarget = true }) => {
+  const { pick, locale, language } = useI18n();
   const geom = useMemo(
     () => computeCalorieChartGeometry(data, width, CALORIE_CHART_HEIGHT),
-    [data, width]
+    [data, width, language]
   );
 
   return (
     <View style={styles.card}>
       <View style={styles.cardHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle}>30 Günlük Kalori</Text>
+          <Text style={styles.cardTitle}>{pick('30 Günlük Kalori', '30-Day Calories')}</Text>
           <Text style={styles.cardSubtitle}>
             {hasKcalTarget
-              ? `Hedef bant ${data.bandLow}–${data.bandHigh} kcal (${data.target} ±150)`
-              : 'Kalori hedefi belirlenmedi · Ayarlar > Beslenme Hedefleri'}
+              ? pick(
+                  `Hedef bant ${data.bandLow}–${data.bandHigh} kcal (${data.target} ±150)`,
+                  `Target band ${data.bandLow}–${data.bandHigh} kcal (${data.target} ±150)`
+                )
+              : pick(
+                  'Kalori hedefi belirlenmedi · Ayarlar > Beslenme Hedefleri',
+                  'No calorie goal set · Settings > Nutrition Goals'
+                )}
           </Text>
         </View>
 
@@ -244,7 +251,7 @@ const CalorieBars30dCard: React.FC<{
           <Text style={[styles.calloutBig, { color: colors.pastel.cyan }]}>
             {data.latestRollingAvg !== null ? `${data.latestRollingAvg}` : '—'}
           </Text>
-          <Text style={styles.calloutUnit}>7g ort. kcal</Text>
+          <Text style={styles.calloutUnit}>{pick('7g ort. kcal', '7d avg. kcal')}</Text>
         </View>
       </View>
 
@@ -392,7 +399,7 @@ const CalorieBars30dCard: React.FC<{
               fontWeight="700"
               textAnchor="end"
             >
-              {`7g: ${geom.latestRollingPoint.value}`}
+              {pick(`7g: ${geom.latestRollingPoint.value}`, `7d: ${geom.latestRollingPoint.value}`)}
             </SvgText>
           </G>
         ) : null}
@@ -406,7 +413,7 @@ const CalorieBars30dCard: React.FC<{
             fontSize={11}
             textAnchor="middle"
           >
-            Son 30 günde kalori kaydı yok
+            {pick('Son 30 günde kalori kaydı yok', 'No calorie logs in the last 30 days')}
           </SvgText>
         ) : null}
 
@@ -438,9 +445,10 @@ const MacroArea30dCard: React.FC<{
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
 }> = ({ data, width, colors, styles }) => {
+  const { pick, locale, language } = useI18n();
   const geom = useMemo(
     () => computeMacroAreaGeometry(data, width, MACRO_CHART_HEIGHT),
-    [data, width]
+    [data, width, language]
   );
 
   const labelColors: Record<'protein' | 'carbs' | 'fat', string> = {
@@ -453,8 +461,10 @@ const MacroArea30dCard: React.FC<{
     <View style={styles.card}>
       <View style={styles.cardHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle}>Makro Kompozisyonu</Text>
-          <Text style={styles.cardSubtitle}>Son 30 gün · enerji payı (%100)</Text>
+          <Text style={styles.cardTitle}>{pick('Makro Kompozisyonu', 'Macro Composition')}</Text>
+          <Text style={styles.cardSubtitle}>
+            {pick('Son 30 gün · enerji payı (%100)', 'Last 30 days · energy share (100%)')}
+          </Text>
         </View>
 
         {data.currentSplit.hasData ? (
@@ -462,20 +472,29 @@ const MacroArea30dCard: React.FC<{
             <Text style={styles.splitCalloutBasis}>{data.currentSplit.basisLabel}</Text>
             <Text style={styles.splitCalloutText}>
               <Text style={{ color: colors.pastel.blue, fontWeight: '800' }}>
-                P %{Math.round(data.currentSplit.proteinPct)}
+                {pick(
+                  `P %${Math.round(data.currentSplit.proteinPct)}`,
+                  `P ${Math.round(data.currentSplit.proteinPct)}%`
+                )}
               </Text>
               {' · '}
               <Text style={{ color: colors.pastel.amber, fontWeight: '800' }}>
-                K %{Math.round(data.currentSplit.carbsPct)}
+                {pick(
+                  `K %${Math.round(data.currentSplit.carbsPct)}`,
+                  `C ${Math.round(data.currentSplit.carbsPct)}%`
+                )}
               </Text>
               {' · '}
               <Text style={{ color: colors.pastel.rose, fontWeight: '800' }}>
-                Y %{Math.round(data.currentSplit.fatPct)}
+                {pick(
+                  `Y %${Math.round(data.currentSplit.fatPct)}`,
+                  `F ${Math.round(data.currentSplit.fatPct)}%`
+                )}
               </Text>
             </Text>
           </View>
         ) : (
-          <Text style={styles.emptyInlineHint}>Veri yok</Text>
+          <Text style={styles.emptyInlineHint}>{pick('Veri yok', 'No data')}</Text>
         )}
       </View>
 
@@ -566,7 +585,7 @@ const MacroArea30dCard: React.FC<{
             fontWeight="600"
             textAnchor="start"
           >
-            Son gün
+            {pick('Son gün', 'Last day')}
           </SvgText>
         ) : null}
         {geom.directLabels
@@ -594,7 +613,7 @@ const MacroArea30dCard: React.FC<{
             fontSize={11}
             textAnchor="middle"
           >
-            30 günlük makro verisi yok
+            {pick('30 günlük makro verisi yok', 'No macro data in the last 30 days')}
           </SvgText>
         ) : null}
 
@@ -627,9 +646,10 @@ const ProteinPerKgCard: React.FC<{
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
 }> = ({ data, width, colors, styles }) => {
+  const { pick, locale, language } = useI18n();
   const geom = useMemo(
     () => computeProteinPerKgGeometry(data, width, PROTEIN_CHART_HEIGHT),
-    [data, width]
+    [data, width, language]
   );
 
   const avgToneColor =
@@ -643,9 +663,12 @@ const ProteinPerKgCard: React.FC<{
     <View style={styles.card}>
       <View style={styles.cardHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle}>Kilo Başına Protein</Text>
+          <Text style={styles.cardTitle}>{pick('Kilo Başına Protein', 'Protein per kg')}</Text>
           <Text style={styles.cardSubtitle}>
-            {formatGram(data.bodyWeightKg)} kg · alt eşik {data.threshold.toFixed(1)} g/kg
+            {pick(
+              `${formatGram(data.bodyWeightKg)} kg · alt eşik ${data.threshold.toFixed(1)} g/kg`,
+              `${formatGram(data.bodyWeightKg)} kg · min threshold ${data.threshold.toFixed(1)} g/kg`
+            )}
           </Text>
         </View>
 
@@ -653,7 +676,7 @@ const ProteinPerKgCard: React.FC<{
           <Text style={[styles.calloutBig, { color: avgToneColor }]}>
             {data.avg7dGPerKg !== null ? `${data.avg7dGPerKg.toFixed(2)}` : '—'}
           </Text>
-          <Text style={styles.calloutUnit}>7g ort. g/kg</Text>
+          <Text style={styles.calloutUnit}>{pick('7g ort. g/kg', '7d avg. g/kg')}</Text>
         </View>
       </View>
 
@@ -692,7 +715,7 @@ const ProteinPerKgCard: React.FC<{
           fontWeight="700"
           textAnchor="end"
         >
-          {`${data.threshold.toFixed(1)} g/kg eşik`}
+          {pick(`${data.threshold.toFixed(1)} g/kg eşik`, `${data.threshold.toFixed(1)} g/kg min`)}
         </SvgText>
 
         {/* Line segments */}
@@ -742,7 +765,7 @@ const ProteinPerKgCard: React.FC<{
             fontSize={11}
             textAnchor="middle"
           >
-            Son 30 günde protein kaydı yok
+            {pick('Son 30 günde protein kaydı yok', 'No protein logs in the last 30 days')}
           </SvgText>
         ) : null}
 
@@ -857,34 +880,39 @@ const MicroGaugesCard: React.FC<{
   sodium: MicroGaugeData;
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
-}> = ({ fibre, sodium, colors, styles }) => (
-  <View style={styles.card}>
-    <View style={styles.cardHeaderRow}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.cardTitle}>Lif ve Sodyum</Text>
-        <Text style={styles.cardSubtitle}>Son 7 gün ortalaması</Text>
+}> = ({ fibre, sodium, colors, styles }) => {
+  const { pick, locale, language } = useI18n();
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardHeaderRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>{pick('Lif ve Sodyum', 'Fiber & Sodium')}</Text>
+          <Text style={styles.cardSubtitle}>
+            {pick('Son 7 gün ortalaması', 'Last 7-day average')}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.dualGaugeRow}>
+        <CompactSemiGauge
+          title={pick('Lif', 'Fiber')}
+          targetHint={pick(`Hedef ≥${fibre.target} g`, `Goal ≥${fibre.target} g`)}
+          gauge={fibre}
+          colors={colors}
+          styles={styles}
+        />
+        <View style={styles.gaugeDivider} />
+        <CompactSemiGauge
+          title={pick('Sodyum', 'Sodium')}
+          targetHint={pick(`Sınır ≤${sodium.target} mg`, `Limit ≤${sodium.target} mg`)}
+          gauge={sodium}
+          colors={colors}
+          styles={styles}
+        />
       </View>
     </View>
-
-    <View style={styles.dualGaugeRow}>
-      <CompactSemiGauge
-        title="Lif"
-        targetHint={`Hedef ≥${fibre.target} g`}
-        gauge={fibre}
-        colors={colors}
-        styles={styles}
-      />
-      <View style={styles.gaugeDivider} />
-      <CompactSemiGauge
-        title="Sodyum"
-        targetHint={`Sınır ≤${sodium.target} mg`}
-        gauge={sodium}
-        colors={colors}
-        styles={styles}
-      />
-    </View>
-  </View>
-);
+  );
+};
 
 // ============================================================================
 // Chart 5: Meal Distribution Donut for the Last 14 Days (Lunch / Dinner / Snack)
@@ -895,6 +923,7 @@ const MealDistributionDonutCard: React.FC<{
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
 }> = ({ data, colors, styles }) => {
+  const { pick, locale, language } = useI18n();
   const size = 112;
   const cx = size / 2;
   const cy = size / 2;
@@ -910,11 +939,15 @@ const MealDistributionDonutCard: React.FC<{
     <View style={styles.card}>
       <View style={styles.cardHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle}>Öğün Dağılımı</Text>
-          <Text style={styles.cardSubtitle}>Son 14 gün · kalori payı</Text>
+          <Text style={styles.cardTitle}>{pick('Öğün Dağılımı', 'Meal Distribution')}</Text>
+          <Text style={styles.cardSubtitle}>
+            {pick('Son 14 gün · kalori payı', 'Last 14 days · calorie share')}
+          </Text>
         </View>
         {data.hasData ? (
-          <Text style={styles.cardHeaderMeta}>{data.loggedDays} gün</Text>
+          <Text style={styles.cardHeaderMeta}>
+            {pick(`${data.loggedDays} gün`, `${data.loggedDays}d`)}
+          </Text>
         ) : null}
       </View>
 
@@ -961,7 +994,7 @@ const MealDistributionDonutCard: React.FC<{
             fontSize={9}
             textAnchor="middle"
           >
-            kcal/gün
+            {pick('kcal/gün', 'kcal/day')}
           </SvgText>
         </Svg>
 
@@ -977,7 +1010,9 @@ const MealDistributionDonutCard: React.FC<{
                 />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.donutMealLabel}>{slice.label}</Text>
-                  <Text style={styles.donutMealKcal}>{slice.avgKcalPerLoggedDay} kcal/gün</Text>
+                  <Text style={styles.donutMealKcal}>
+                    {slice.avgKcalPerLoggedDay} {pick('kcal/gün', 'kcal/day')}
+                  </Text>
                 </View>
                 <Text
                   style={[
@@ -985,12 +1020,14 @@ const MealDistributionDonutCard: React.FC<{
                     { color: colors.pastel[slice.accentKey] },
                   ]}
                 >
-                  %{Math.round(slice.pct)}
+                  {pick(`%${Math.round(slice.pct)}`, `${Math.round(slice.pct)}%`)}
                 </Text>
               </View>
             ))
           ) : (
-            <Text style={styles.emptyBlockText}>Son 14 günde öğün kaydı yok.</Text>
+            <Text style={styles.emptyBlockText}>
+              {pick('Son 14 günde öğün kaydı yok.', 'No meal entries in the last 14 days.')}
+            </Text>
           )}
         </View>
       </View>
@@ -1008,6 +1045,8 @@ const AdherenceStrip5wCard: React.FC<{
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
 }> = ({ data, width, colors, styles }) => {
+  const { pick, locale, language } = useI18n();
+  const weekdaysShort = useMemo(() => getWeekdaysShortMonFirst(language), [language]);
   const leftLabelW = 42;
   const topHeaderH = 18;
   const cols = 7;
@@ -1023,24 +1062,29 @@ const AdherenceStrip5wCard: React.FC<{
     <View style={styles.card}>
       <View style={styles.cardHeaderRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.cardTitle}>5 Haftalık Düzen</Text>
+          <Text style={styles.cardTitle}>{pick('5 Haftalık Düzen', '5-Week Consistency')}</Text>
           <Text style={styles.cardSubtitle}>
             {data.unverifiedDays > 0
-              ? 'Yeşil: kayıtlı · Gri: boş · Turuncu (?): bu gün doğrulanamadı'
-              : 'Kayıtlı günler dolu, boşluklar açık'}
+              ? pick(
+                  'Yeşil: kayıtlı · Gri: boş · Turuncu (?): bu gün doğrulanamadı',
+                  'Green: logged · Gray: empty · Amber (?): unverified day'
+                )
+              : pick('Kayıtlı günler dolu, boşluklar açık', 'Logged days filled, gaps open')}
           </Text>
         </View>
         <View style={styles.calloutRight}>
           <Text style={[styles.calloutBig, { color: data.loggedDays > 0 ? colors.pastel.green : colors.textMuted }]}>
             {data.loggedDays}/{data.eligibleDays}
           </Text>
-          <Text style={styles.calloutUnit}>gün (%{data.adherencePct})</Text>
+          <Text style={styles.calloutUnit}>
+            {pick(`gün (%${data.adherencePct})`, `days (${data.adherencePct}%)`)}
+          </Text>
         </View>
       </View>
 
       <Svg width={width} height={svgH}>
         {/* Weekday column headers */}
-        {WEEKDAY_SHORT_TR.map((dayLabel, col) => (
+        {weekdaysShort.map((dayLabel, col) => (
           <SvgText
             key={`wd_${col}`}
             x={leftLabelW + col * (cellW + gap) + cellW / 2}
@@ -1138,13 +1182,17 @@ const AdherenceStrip5wCard: React.FC<{
 
       {data.unverifiedDays > 0 ? (
         <Text style={styles.unverifiedCaption}>
-          {formatUnverifiedDaysSummary(nonFutureCount, data.unverifiedDays)} (bu gün doğrulanamadı;
-          düzene dahil edilmedi)
+          {pick(
+            `${formatUnverifiedDaysSummary(nonFutureCount, data.unverifiedDays)} (bu gün doğrulanamadı; düzene dahil edilmedi)`,
+            `${formatUnverifiedDaysSummary(nonFutureCount, data.unverifiedDays)} (unverified; excluded from consistency)`
+          )}
         </Text>
       ) : null}
 
       {data.loggedDays === 0 ? (
-        <Text style={styles.emptyCaption}>Son 5 haftada kayıtlı gün yok.</Text>
+        <Text style={styles.emptyCaption}>
+          {pick('Son 5 haftada kayıtlı gün yok.', 'No logged days in the last 5 weeks.')}
+        </Text>
       ) : null}
     </View>
   );
@@ -1158,49 +1206,63 @@ const TopFoods8Card: React.FC<{
   items: readonly DetailedTopFoodItem[];
   colors: ThemeColors;
   styles: ReturnType<typeof createStyles>;
-}> = ({ items, colors, styles }) => (
-  <View style={styles.card}>
-    <View style={styles.cardHeaderRow}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.cardTitle}>En Sık Yenen 8 Besin</Text>
-        <Text style={styles.cardSubtitle}>Son 30 gün · gün sayısı ve ort. kcal katkısı</Text>
+}> = ({ items, colors, styles }) => {
+  const { pick, locale, language } = useI18n();
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardHeaderRow}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cardTitle}>
+            {pick('En Sık Yenen 8 Besin', 'Top 8 Most Eaten Foods')}
+          </Text>
+          <Text style={styles.cardSubtitle}>
+            {pick(
+              'Son 30 gün · gün sayısı ve ort. kcal katkısı',
+              'Last 30 days · days eaten & avg. kcal'
+            )}
+          </Text>
+        </View>
       </View>
-    </View>
 
-    {items.length === 0 ? (
-      <Text style={styles.emptyBlockText}>Son 30 günde besin kaydı yok.</Text>
-    ) : (
-      <View style={styles.topFoodsList}>
-        {items.map((item, idx) => (
-          <View key={item.key} style={styles.topFoodItem}>
-            <View style={styles.topFoodTopRow}>
-              <Text style={styles.topFoodRank}>{idx + 1}.</Text>
-              <Text style={styles.topFoodName} numberOfLines={1}>
-                {item.name}
-              </Text>
-              <Text style={styles.topFoodMeta}>
-                <Text style={styles.topFoodDays}>{item.daysEaten} gün</Text>
-                {' · '}
-                <Text style={styles.topFoodKcal}>{item.avgKcalPerDayEaten} kcal</Text>
-              </Text>
+      {items.length === 0 ? (
+        <Text style={styles.emptyBlockText}>
+          {pick('Son 30 günde besin kaydı yok.', 'No food entries in the last 30 days.')}
+        </Text>
+      ) : (
+        <View style={styles.topFoodsList}>
+          {items.map((item, idx) => (
+            <View key={item.key} style={styles.topFoodItem}>
+              <View style={styles.topFoodTopRow}>
+                <Text style={styles.topFoodRank}>{idx + 1}.</Text>
+                <Text style={styles.topFoodName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={styles.topFoodMeta}>
+                  <Text style={styles.topFoodDays}>
+                    {pick(`${item.daysEaten} gün`, `${item.daysEaten}d`)}
+                  </Text>
+                  {' · '}
+                  <Text style={styles.topFoodKcal}>{item.avgKcalPerDayEaten} kcal</Text>
+                </Text>
+              </View>
+              <View style={styles.topFoodBarTrack}>
+                <View
+                  style={[
+                    styles.topFoodBarFill,
+                    {
+                      width: `${Math.max(4, Math.round(item.barRatio * 100))}%`,
+                      backgroundColor: idx < 3 ? colors.pastel.cyan : colors.pastel.blue,
+                    },
+                  ]}
+                />
+              </View>
             </View>
-            <View style={styles.topFoodBarTrack}>
-              <View
-                style={[
-                  styles.topFoodBarFill,
-                  {
-                    width: `${Math.max(4, Math.round(item.barRatio * 100))}%`,
-                    backgroundColor: idx < 3 ? colors.pastel.cyan : colors.pastel.blue,
-                  },
-                ]}
-              />
-            </View>
-          </View>
-        ))}
-      </View>
-    )}
-  </View>
-);
+          ))}
+        </View>
+      )}
+    </View>
+  );
+};
 
 // ============================================================================
 // Main Full-Screen Modal
@@ -1218,6 +1280,7 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
   onOpenSettings,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -1292,17 +1355,18 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
       totalDays: windowData.dates.length,
       todayDate: getTodayDateString(),
     });
-  }, [windowData, endDate, dailyKcalTarget, bodyWeightKg]);
+  }, [windowData, endDate, dailyKcalTarget, bodyWeightKg, language]);
 
   const unverifiedSummaryText = useMemo(() => {
     if (!report || report.unverifiedDaysCount <= 0) return null;
     return formatUnverifiedDaysSummary(report.totalDays, report.unverifiedDaysCount);
-  }, [report]);
+  }, [report, language]);
 
   const lastSyncedLabel = useMemo(() => {
     if (!windowData?.lastSyncedAt) return null;
-    return `son güncelleme ${formatLocalTimeHM(new Date(windowData.lastSyncedAt))}`;
-  }, [windowData?.lastSyncedAt]);
+    const hm = formatLocalTimeHM(new Date(windowData.lastSyncedAt));
+    return pick(`son güncelleme ${hm}`, `updated ${hm}`);
+  }, [windowData?.lastSyncedAt, pick]);
 
   return (
     <Modal
@@ -1320,10 +1384,11 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
         {/* Top Bar */}
         <View style={styles.topBar}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.modalTitle}>Detaylı Analiz</Text>
+            <Text style={styles.modalTitle}>{pick('Detaylı Analiz', 'Detailed Analytics')}</Text>
             <View style={styles.metaRow}>
               <Text style={styles.modalSubtitle}>
-                {lastSyncedLabel ?? `${endDate} · 30 günlük görünüm`}
+                {lastSyncedLabel ??
+                  pick(`${endDate} · 30 günlük görünüm`, `${endDate} · 30-day view`)}
               </Text>
               {windowData?.isOffline ? (
                 <View style={styles.offlineChip}>
@@ -1332,7 +1397,9 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                     size={11}
                     color={colors.pastel.amber}
                   />
-                  <Text style={styles.offlineChipText}>çevrimdışı veri</Text>
+                  <Text style={styles.offlineChipText}>
+                    {pick('çevrimdışı veri', 'offline data')}
+                  </Text>
                 </View>
               ) : null}
             </View>
@@ -1345,7 +1412,7 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
               disabled={isRefreshing}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel="Detaylı analizi yenile"
+              accessibilityLabel={pick('Detaylı analizi yenile', 'Refresh detailed analytics')}
             >
               <Ionicons
                 name="refresh-outline"
@@ -1358,7 +1425,7 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
               onPress={onClose}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel="Detaylı analizi kapat"
+              accessibilityLabel={pick('Detaylı analizi kapat', 'Close detailed analytics')}
             >
               <Ionicons name="close" size={20} color={colors.textPrimary} />
             </TouchableOpacity>
@@ -1399,8 +1466,10 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                   <View style={styles.unverifiedBannerTextCol}>
                     <Text style={styles.unverifiedBannerTitle}>{unverifiedSummaryText}</Text>
                     <Text style={styles.unverifiedBannerBody}>
-                      Doğrulanamayan günler (bu gün doğrulanamadı) ortalamalara dahil edilmedi.
-                      Tekrar denemek için aşağı çekin.
+                      {pick(
+                        'Doğrulanamayan günler (bu gün doğrulanamadı) ortalamalara dahil edilmedi. Tekrar denemek için aşağı çekin.',
+                        'Unverified days were excluded from averages. Pull down to retry.'
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -1438,7 +1507,10 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                   disabled={!onOpenSettings}
                   activeOpacity={0.75}
                   accessibilityRole={onOpenSettings ? 'button' : 'text'}
-                  accessibilityLabel="Protein bölü kilogram grafiği için vücut ağırlığını Ayarlar ekranından gir"
+                  accessibilityLabel={pick(
+                    'Protein bölü kilogram grafiği için vücut ağırlığını Ayarlar ekranından gir',
+                    'Enter body weight in Settings to view Protein per kg chart'
+                  )}
                   testID="detailed-missing-weight-settings-link"
                 >
                   <Ionicons
@@ -1450,12 +1522,20 @@ export const DetailedNutritionModal: React.FC<DetailedNutritionModalProps> = ({
                   />
                   <Text style={styles.missingWeightHintText} numberOfLines={1}>
                     {typeof proteinTargetG === 'number' && proteinTargetG > 0
-                      ? `Protein/kg için ağırlık gir (hedef ${Math.round(proteinTargetG)} g)`
-                      : 'Protein / kg grafiği için vücut ağırlığını gir'}
+                      ? pick(
+                          `Protein/kg için ağırlık gir (hedef ${Math.round(proteinTargetG)} g)`,
+                          `Enter weight for protein/kg (goal ${Math.round(proteinTargetG)} g)`
+                        )
+                      : pick(
+                          'Protein / kg grafiği için vücut ağırlığını gir',
+                          'Enter body weight for Protein / kg chart'
+                        )}
                   </Text>
                   {onOpenSettings ? (
                     <View style={styles.missingWeightSettingsLink}>
-                      <Text style={styles.missingWeightSettingsLinkText}>Ayarlar</Text>
+                      <Text style={styles.missingWeightSettingsLinkText}>
+                        {pick('Ayarlar', 'Settings')}
+                      </Text>
                       <Ionicons
                         name="chevron-forward"
                         size={13}

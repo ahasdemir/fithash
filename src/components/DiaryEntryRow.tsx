@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { useI18n } from '../i18n';
 import {
   DiaryEntry,
   EntryRowMutationState,
@@ -45,6 +46,7 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
   onRequestDelete,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const status = mutationState?.status ?? 'idle';
@@ -53,8 +55,11 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
   const isError = status === 'hata';
 
   const displayServing = useMemo(
-    () => localizeServingDescription(entry.servingDescription),
-    [entry.servingDescription]
+    () =>
+      language === 'tr'
+        ? localizeServingDescription(entry.servingDescription)
+        : (entry.servingDescription ?? '').trim(),
+    [entry.servingDescription, language]
   );
 
   const translateX = useRef(new Animated.Value(0)).current;
@@ -147,10 +152,13 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
             disabled={isBusy || isDeletedPendingRefresh}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={`${entry.name} kaydını sil`}
+            accessibilityLabel={pick(
+              `${entry.name} kaydını sil`,
+              `Delete ${entry.name}`
+            )}
           >
             <Ionicons name="trash-outline" size={16} color={colors.pastel.rose} />
-            <Text style={styles.swipeDeleteText}>Sil</Text>
+            <Text style={styles.swipeDeleteText}>{pick('Sil', 'Delete')}</Text>
           </TouchableOpacity>
         </View>
       ) : null}
@@ -175,7 +183,10 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
             disabled={isBusy || isDeletedPendingRefresh}
             activeOpacity={0.78}
             accessibilityRole="button"
-            accessibilityLabel={`${entry.name}, ${displayServing || ''}, ${formatKcal(entry.calories)} kalori. Düzenlemek veya silmek için dokun.`}
+            accessibilityLabel={pick(
+              `${entry.name}, ${displayServing || ''}, ${formatKcal(entry.calories)} kalori. Düzenlemek veya silmek için dokun.`,
+              `${entry.name}, ${displayServing || ''}, ${formatKcal(entry.calories)} calories. Tap to edit or delete.`
+            )}
             testID={`diary-row-edit-${entry.entryId}`}
           >
             <View style={styles.entryLeft}>
@@ -209,21 +220,22 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
                 <View style={styles.stateRow}>
                   <ActivityIndicator size="small" color={colors.pastel.amber} />
                   <Text style={[styles.stateText, { color: colors.pastel.amber }]}>
-                    Siliniyor…
+                    {pick('Siliniyor…', 'Deleting…')}
                   </Text>
                 </View>
               ) : isDeletedPendingRefresh ? (
                 <View style={styles.stateRow}>
                   <Ionicons name="checkmark-circle-outline" size={13} color={colors.pastel.green} />
                   <Text style={[styles.stateText, { color: colors.pastel.green }]}>
-                    Silindi · günlük yenilenemedi
+                    {pick('Silindi · günlük yenilenemedi', 'Deleted · diary refresh failed')}
                   </Text>
                 </View>
               ) : isError ? (
                 <View style={styles.stateRow}>
                   <Ionicons name="alert-circle-outline" size={13} color={colors.pastel.rose} />
                   <Text style={[styles.stateText, { color: colors.pastel.rose }]} numberOfLines={1}>
-                    Hata{mutationState?.errorMessage ? ` · ${mutationState.errorMessage}` : ''}
+                    {pick('Hata', 'Error')}
+                    {mutationState?.errorMessage ? ` · ${mutationState.errorMessage}` : ''}
                   </Text>
                 </View>
               ) : null}
@@ -232,8 +244,10 @@ export const DiaryEntryRow: React.FC<DiaryEntryRowProps> = ({
             <View style={styles.entryRight}>
               <Text style={styles.entryKcal}>{formatKcal(entry.calories)} kcal</Text>
               <Text style={styles.entryMacros}>
-                P {formatGram(entry.protein)} · K {formatGram(entry.carbs)} · Y{' '}
-                {formatGram(entry.fat)}
+                {pick(
+                  `P ${formatGram(entry.protein)} · K ${formatGram(entry.carbs)} · Y ${formatGram(entry.fat)}`,
+                  `P ${formatGram(entry.protein)} · C ${formatGram(entry.carbs)} · F ${formatGram(entry.fat)}`
+                )}
               </Text>
             </View>
           </TouchableOpacity>

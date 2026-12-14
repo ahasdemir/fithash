@@ -10,6 +10,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { pick } from '../../i18n/core';
 import {
   foldTurkishSearchText,
   stripTurkishSuffixes,
@@ -25,25 +26,29 @@ export const CUSTOM_FOOD_TYPE = 'Custom' as const;
 
 /** Turkish UI copy for custom branded food creation, attribution, and empty states. */
 export const CUSTOM_FOOD_UI_COPY = {
-  badgeLabel: 'Özel Kayıt',
-  boundSourcePrefix: 'Makro kaynağı',
-  createCtaLabel: 'Özel markalı ürün olarak kaydet',
-  createModalTitle: 'Özel Markalı Ürün Ekle',
-  editModalTitle: 'Özel Ürünü Düzenle',
-  brandFieldLabel: 'Marka',
-  brandPlaceholder: 'Örn. Yayla, Pınar, Sütaş',
-  nameFieldLabel: 'Ürün adı',
-  namePlaceholder: 'Örn. Yayla Chia Tohumu',
-  boundFoodFieldLabel: 'Makrolar için FatSecret genel besini',
-  saveButtonLabel: 'Kaydet',
-  deleteButtonLabel: 'Sil',
-  savedNotice: 'Özel ürün kaydedildi. Bundan sonra aramalarda en üstte görünecek.',
-  noBrandResultHint:
-    'Bu marka FatSecret veritabanında bulunamadı. Genel bir besine bağlayarak özel ürün oluşturabilirsiniz.',
-  validationEmptyName: 'Ürün adı boş olamaz.',
-  validationEmptyBrand: 'Marka adı boş olamaz.',
-  validationMissingBoundFood: 'Makrolar için bağlanacak FatSecret besini seçilmelidir.',
-} as const;
+  get badgeLabel(): string { return pick('Özel Kayıt', 'Custom'); },
+  get boundSourcePrefix(): string { return pick('Makro kaynağı', 'Macro source'); },
+  get createCtaLabel(): string { return pick('Özel markalı ürün olarak kaydet', 'Save as custom branded product'); },
+  get createModalTitle(): string { return pick('Özel Markalı Ürün Ekle', 'Add Custom Branded Product'); },
+  get editModalTitle(): string { return pick('Özel Ürünü Düzenle', 'Edit Custom Product'); },
+  get brandFieldLabel(): string { return pick('Marka', 'Brand'); },
+  get brandPlaceholder(): string { return pick('Örn. Yayla, Pınar, Sütaş', 'e.g. Yayla, Chobani, Kirkland'); },
+  get nameFieldLabel(): string { return pick('Ürün adı', 'Product name'); },
+  get namePlaceholder(): string { return pick('Örn. Yayla Chia Tohumu', 'e.g. Organic Chia Seeds'); },
+  get boundFoodFieldLabel(): string { return pick('Makrolar için FatSecret genel besini', 'FatSecret generic food for macros'); },
+  get saveButtonLabel(): string { return pick('Kaydet', 'Save'); },
+  get deleteButtonLabel(): string { return pick('Sil', 'Delete'); },
+  get savedNotice(): string { return pick('Özel ürün kaydedildi. Bundan sonra aramalarda en üstte görünecek.', 'Custom product saved. It will now appear at the top of search results.'); },
+  get noBrandResultHint(): string {
+    return pick(
+      'Bu marka FatSecret veritabanında bulunamadı. Genel bir besine bağlayarak özel ürün oluşturabilirsiniz.',
+      'This brand was not found in the FatSecret database. You can create a custom product linked to a generic food.'
+    );
+  },
+  get validationEmptyName(): string { return pick('Ürün adı boş olamaz.', 'Product name cannot be empty.'); },
+  get validationEmptyBrand(): string { return pick('Marka adı boş olamaz.', 'Brand name cannot be empty.'); },
+  get validationMissingBoundFood(): string { return pick('Makrolar için bağlanacak FatSecret besini seçilmelidir.', 'A FatSecret food must be selected for macros.'); },
+};
 
 export interface CustomBrandedFood {
   /** Local unique identifier (distinct from FatSecret numeric foodId). */

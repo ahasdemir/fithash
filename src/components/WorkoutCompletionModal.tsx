@@ -10,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import { translateCategory, useI18n } from '../i18n';
 import { MuscleCategory, SessionFeedback } from '../types/fitness';
 
 interface WorkoutCompletionModalProps {
@@ -25,7 +26,7 @@ interface WorkoutCompletionModalProps {
 
 export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
   visible,
-  workoutTitle = 'Antrenman',
+  workoutTitle,
   muscleGroups,
   totalSets,
   totalVolume,
@@ -34,6 +35,7 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
   onClose,
 }) => {
   useTheme();
+  const { pick, locale } = useI18n();
   const insets = useSafeAreaInsets();
   const [effortRating, setEffortRating] = useState<1 | 2 | 3>(2);
   const [jointComfort, setJointComfort] = useState<0 | 1 | 2>(0);
@@ -48,6 +50,7 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
   if (!visible) return null;
 
   const durationMins = Math.max(1, Math.round(durationSeconds / 60));
+  const resolvedTitle = workoutTitle || pick('Antrenman', 'Workout');
 
   const handleSaveWithFeedback = () => {
     onConfirm({
@@ -77,10 +80,10 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.title} numberOfLines={1}>
-                  Antrenmanı Tamamla
+                  {pick('Antrenmanı Tamamla', 'Complete Workout')}
                 </Text>
                 <Text style={styles.subtitle} numberOfLines={1}>
-                  {workoutTitle}
+                  {resolvedTitle}
                 </Text>
               </View>
             </View>
@@ -101,22 +104,22 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
             {/* Quick Summary Pill Row */}
             <View style={styles.statsSummaryRow}>
               <View style={styles.summaryItem}>
-                <Text style={styles.summaryValue}>{durationMins} dk</Text>
-                <Text style={styles.summaryLabel}>Süre</Text>
+                <Text style={styles.summaryValue}>{durationMins} {pick('dk', 'min')}</Text>
+                <Text style={styles.summaryLabel}>{pick('Süre', 'Duration')}</Text>
               </View>
               <View style={styles.summaryDivider} />
               <View style={styles.summaryItem}>
                 <Text style={styles.summaryValue}>{totalSets}</Text>
-                <Text style={styles.summaryLabel}>Set</Text>
+                <Text style={styles.summaryLabel}>{pick('Set', 'Sets')}</Text>
               </View>
               {totalVolume > 0 && (
                 <>
                   <View style={styles.summaryDivider} />
                   <View style={styles.summaryItem}>
                     <Text style={styles.summaryValue}>
-                      {totalVolume.toLocaleString('tr-TR')} kg
+                      {totalVolume.toLocaleString(locale)} kg
                     </Text>
-                    <Text style={styles.summaryLabel}>Hacim</Text>
+                    <Text style={styles.summaryLabel}>{pick('Hacim', 'Volume')}</Text>
                   </View>
                 </>
               )}
@@ -125,7 +128,9 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
             {/* Targeted Muscles Summary */}
             {muscleGroups.length > 0 && (
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Çalıştırılan Kas Grupları</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Çalıştırılan Kas Grupları', 'Trained Muscle Groups')}
+                </Text>
                 <View style={styles.chipsContainer}>
                   {muscleGroups.map((cat) => {
                     const tagColor = COLORS.category[cat] || COLORS.primary;
@@ -137,7 +142,7 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
                         <View
                           style={[styles.muscleDot, { backgroundColor: tagColor }]}
                         />
-                        <Text style={styles.muscleChipText}>{cat}</Text>
+                        <Text style={styles.muscleChipText}>{translateCategory(cat)}</Text>
                       </View>
                     );
                   })}
@@ -148,15 +153,31 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
             {/* 1. Effort / Fatigue Rating */}
             <View style={styles.section}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Genel Zorluk ve Efor</Text>
-                <Text style={styles.sectionHint}>Toparlanma hesaplaması için</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Genel Zorluk ve Efor', 'Overall Effort & Difficulty')}
+                </Text>
+                <Text style={styles.sectionHint}>
+                  {pick('Toparlanma hesaplaması için', 'For recovery estimate')}
+                </Text>
               </View>
               <View style={styles.pillsRow}>
                 {(
                   [
-                    { level: 1, label: 'Hafif', desc: 'Kolay geçti' },
-                    { level: 2, label: 'İdeal / Hedefte', desc: 'Tam kıvamında' },
-                    { level: 3, label: 'Çok Zor', desc: 'Tükeniş / Sınırda' },
+                    {
+                      level: 1,
+                      label: pick('Hafif', 'Easy'),
+                      desc: pick('Kolay geçti', 'Felt light'),
+                    },
+                    {
+                      level: 2,
+                      label: pick('İdeal / Hedefte', 'On Target'),
+                      desc: pick('Tam kıvamında', 'Just right'),
+                    },
+                    {
+                      level: 3,
+                      label: pick('Çok Zor', 'Very Hard'),
+                      desc: pick('Tükeniş / Sınırda', 'Near limit'),
+                    },
                   ] as const
                 ).map((item) => {
                   const isSelected = effortRating === item.level;
@@ -197,15 +218,29 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
             {/* 2. Joint / Discomfort Warning */}
             <View style={styles.section}>
               <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Eklem / Ağrı Durumu</Text>
-                <Text style={styles.sectionHint}>İsteğe bağlı</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Eklem / Ağrı Durumu', 'Joint / Pain Status')}
+                </Text>
+                <Text style={styles.sectionHint}>{pick('İsteğe bağlı', 'Optional')}</Text>
               </View>
               <View style={styles.pillsRow}>
                 {(
                   [
-                    { level: 0, label: 'Sorun Yok', icon: 'checkmark-circle-outline' as const },
-                    { level: 1, label: 'Hafif Hassasiyet', icon: 'alert-circle-outline' as const },
-                    { level: 2, label: 'Ağrı Var', icon: 'warning-outline' as const },
+                    {
+                      level: 0,
+                      label: pick('Sorun Yok', 'No Issues'),
+                      icon: 'checkmark-circle-outline' as const,
+                    },
+                    {
+                      level: 1,
+                      label: pick('Hafif Hassasiyet', 'Mild Discomfort'),
+                      icon: 'alert-circle-outline' as const,
+                    },
+                    {
+                      level: 2,
+                      label: pick('Ağrı Var', 'Painful'),
+                      icon: 'warning-outline' as const,
+                    },
                   ] as const
                 ).map((item) => {
                   const isSelected = jointComfort === item.level;
@@ -255,7 +290,9 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
               activeOpacity={0.8}
             >
               <Ionicons name="cloud-done-outline" size={18} color={COLORS.primaryText} />
-              <Text style={styles.saveBtnText}>Antrenmanı Kaydet</Text>
+              <Text style={styles.saveBtnText}>
+                {pick('Antrenmanı Kaydet', 'Save Workout')}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -264,7 +301,9 @@ export const WorkoutCompletionModal: React.FC<WorkoutCompletionModalProps> = ({
               activeOpacity={0.7}
               hitSlop={{ top: 8, bottom: 8, left: 12, right: 12 }}
             >
-              <Text style={styles.skipBtnText}>Atla ve Direkt Kaydet</Text>
+              <Text style={styles.skipBtnText}>
+                {pick('Atla ve Direkt Kaydet', 'Skip & Save Directly')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>

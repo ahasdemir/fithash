@@ -6,6 +6,8 @@
  * coordinate/path calculation can be unit-tested without NaN or rendering.
  */
 
+import { getActiveLocaleTag, pick } from '../../i18n/core';
+import { translateMealType } from '../../i18n/domain';
 import {
   DEFAULT_DAILY_KCAL_TARGET,
   FIBRE_TARGET_G,
@@ -39,6 +41,10 @@ export const FIBRE_GAUGE_MAX_G = 40;
 export const SODIUM_GAUGE_MAX_MG = 4000;
 
 export const WEEKDAY_SHORT_TR = ['Pzt', 'Sal', 'Çrş', 'Per', 'Cum', 'Cmt', 'Paz'] as const;
+export const WEEKDAY_SHORT_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+
+export const getWeekdayShortLabels = (): readonly string[] =>
+  pick<readonly string[]>(WEEKDAY_SHORT_TR, WEEKDAY_SHORT_EN);
 
 function isLoggedDay(day: DiaryDay | undefined): day is DiaryDay {
   if (!day) return false;
@@ -443,7 +449,7 @@ export function buildMacroArea30d(
         avgCarbsG: split7d.avgCarbsG,
         avgFatG: split7d.avgFatG,
         hasData: true,
-        basisLabel: '7g ort.',
+        basisLabel: pick('7g ort.', '7d avg'),
       },
     };
   }
@@ -461,7 +467,7 @@ export function buildMacroArea30d(
         avgCarbsG: splitLast.avgCarbsG,
         avgFatG: splitLast.avgFatG,
         hasData: splitLast.hasData,
-        basisLabel: 'Son kayıt',
+        basisLabel: pick('Son kayıt', 'Latest'),
       },
     };
   }
@@ -477,7 +483,7 @@ export function buildMacroArea30d(
       avgCarbsG: 0,
       avgFatG: 0,
       hasData: false,
-      basisLabel: '7g ort.',
+      basisLabel: pick('7g ort.', '7d avg'),
     },
   };
 }
@@ -584,21 +590,21 @@ export function computeMacroAreaGeometry(
     directLabels.push(
       {
         key: 'protein',
-        text: `P %${Math.round(pt.proteinPct)}`,
+        text: pick(`P %${Math.round(pt.proteinPct)}`, `P ${Math.round(pt.proteinPct)}%`),
         x: labelX,
         y: clamp(pMid, plotTop + 8, bottomY - 4),
         visible: pt.proteinPct >= 6,
       },
       {
         key: 'carbs',
-        text: `K %${Math.round(pt.carbsPct)}`,
+        text: pick(`K %${Math.round(pt.carbsPct)}`, `C ${Math.round(pt.carbsPct)}%`),
         x: labelX,
         y: clamp(cMid, plotTop + 8, bottomY - 4),
         visible: pt.carbsPct >= 6,
       },
       {
         key: 'fat',
-        text: `Y %${Math.round(pt.fatPct)}`,
+        text: pick(`Y %${Math.round(pt.fatPct)}`, `F ${Math.round(pt.fatPct)}%`),
         x: labelX,
         y: clamp(fMid, plotTop + 8, bottomY - 4),
         visible: pt.fatPct >= 6,
@@ -842,17 +848,17 @@ export interface MicroGauges7dData {
 }
 
 function getFibreStatusLabel(status: ThresholdStatus): string {
-  if (status === 'green') return 'Hedefte';
-  if (status === 'amber') return 'Hedefe yakın';
-  if (status === 'red') return 'Düşük';
-  return 'Veri yok';
+  if (status === 'green') return pick('Hedefte', 'On target');
+  if (status === 'amber') return pick('Hedefe yakın', 'Near target');
+  if (status === 'red') return pick('Düşük', 'Low');
+  return pick('Veri yok', 'No data');
 }
 
 function getSodiumStatusLabel(status: ThresholdStatus): string {
-  if (status === 'green') return 'İdeal';
-  if (status === 'amber') return 'Sınır üstü';
-  if (status === 'red') return 'Yüksek';
-  return 'Veri yok';
+  if (status === 'green') return pick('İdeal', 'Ideal');
+  if (status === 'amber') return pick('Sınır üstü', 'Above limit');
+  if (status === 'red') return pick('Yüksek', 'High');
+  return pick('Veri yok', 'No data');
 }
 
 export function buildMicroGauges7d(
@@ -1025,13 +1031,13 @@ export function buildMealDistribution14d(
     label: string;
     accentKey: MealDistributionSlice['accentKey'];
   }> = [
-    { meal: 'Lunch', label: 'Öğle', accentKey: 'green' },
-    { meal: 'Dinner', label: 'Akşam', accentKey: 'blue' },
-    { meal: 'Other', label: 'Ara Öğün', accentKey: 'lavender' },
+    { meal: 'Lunch', label: translateMealType('lunch'), accentKey: 'green' },
+    { meal: 'Dinner', label: translateMealType('dinner'), accentKey: 'blue' },
+    { meal: 'Other', label: translateMealType('other'), accentKey: 'lavender' },
   ];
 
   if (totals.Breakfast > 0) {
-    baseOrder.push({ meal: 'Breakfast', label: 'Kahvaltı', accentKey: 'amber' });
+    baseOrder.push({ meal: 'Breakfast', label: translateMealType('breakfast'), accentKey: 'amber' });
   }
 
   const slices: MealDistributionSlice[] = baseOrder.map(bucket => {
@@ -1252,6 +1258,7 @@ export function buildTopFoods30d(
     }
   }
 
+  const localeTag = getActiveLocaleTag();
   const sorted = Array.from(acc.entries())
     .map(([key, item]) => {
       const daysEaten = item.dates.size;
@@ -1271,7 +1278,7 @@ export function buildTopFoods30d(
       if (b.avgKcalPerDayEaten !== a.avgKcalPerDayEaten) {
         return b.avgKcalPerDayEaten - a.avgKcalPerDayEaten;
       }
-      return a.name.localeCompare(b.name, 'tr');
+      return a.name.localeCompare(b.name, localeTag);
     })
     .slice(0, limit);
 

@@ -14,6 +14,7 @@
  *    surface explicitly for one-tap human confirmation.
  */
 
+import { pick } from '../../i18n/core';
 import { FatSecretClient, foldTurkishDiacritics } from './client';
 import { generateIdempotencyKey } from './logQueue';
 import {
@@ -643,18 +644,22 @@ function getPreparationKindFromText(text: string): 'cooked' | 'raw' | 'dry' | nu
   return null;
 }
 
-const PREP_KIND_LABELS: Record<'cooked' | 'raw' | 'dry', string> = {
-  cooked: 'Pişmiş',
-  raw: 'Çiğ',
-  dry: 'Kuru',
-};
+function getPrepKindLabel(kind: 'cooked' | 'raw' | 'dry'): string {
+  switch (kind) {
+    case 'cooked': return pick('Pişmiş', 'Cooked');
+    case 'raw': return pick('Çiğ', 'Raw');
+    case 'dry': return pick('Kuru', 'Dry');
+  }
+}
 
-const SELECTION_REASON_LABELS: Record<CandidateSelectionReason, string> = {
-  explicit_text: 'metinde belirtildi',
-  history_preference: 'önceki tercihine göre',
-  user_selected: 'sen seçtin',
-  top_search_match: 'varsayılan eşleşme',
-};
+function getSelectionReasonLabel(reason: CandidateSelectionReason): string {
+  switch (reason) {
+    case 'explicit_text': return pick('metinde belirtildi', 'specified in text');
+    case 'history_preference': return pick('önceki tercihine göre', 'from your past choice');
+    case 'user_selected': return pick('sen seçtin', 'selected by you');
+    case 'top_search_match': return pick('varsayılan eşleşme', 'default match');
+  }
+}
 
 /**
  * Produces an honest Turkish explanation when a food has BOTH cooked and raw/dry options
@@ -708,15 +713,18 @@ export function describePreparationChoice(params: {
     return null;
   }
 
-  const chosenLabel = PREP_KIND_LABELS[chosenKind];
+  const chosenLabel = getPrepKindLabel(chosenKind);
   const alternativeLabels = [...availableKinds]
     .filter(k => k !== chosenKind)
-    .map(k => PREP_KIND_LABELS[k]);
-  const reasonLabel = SELECTION_REASON_LABELS[selectionReason];
+    .map(k => getPrepKindLabel(k));
+  const reasonLabel = getSelectionReasonLabel(selectionReason);
 
   const altSuffix =
     selectionReason === 'top_search_match' && alternativeLabels.length > 0
-      ? ` (${alternativeLabels.join('/')} seçeneği var)`
+      ? pick(
+          ` (${alternativeLabels.join('/')} seçeneği var)`,
+          ` (${alternativeLabels.join('/')} also available)`
+        )
       : '';
 
   return {
@@ -725,7 +733,10 @@ export function describePreparationChoice(params: {
     alternativeLabels,
     reasonCode: selectionReason,
     reasonLabel,
-    summary: `${chosenLabel} seçildi · ${reasonLabel}${altSuffix}`,
+    summary: pick(
+      `${chosenLabel} seçildi · ${reasonLabel}${altSuffix}`,
+      `${chosenLabel} selected · ${reasonLabel}${altSuffix}`
+    ),
   };
 }
 
@@ -744,7 +755,7 @@ export function deriveFoodQualifier(input: {
     return {
       kind: 'brand',
       label: input.brandName
-        ? `Özel · ${input.brandName}`
+        ? `${pick('Özel', 'Custom')} · ${input.brandName}`
         : CUSTOM_FOOD_UI_COPY.badgeLabel,
     };
   }
@@ -753,13 +764,13 @@ export function deriveFoodQualifier(input: {
 
   if (/\b(raw|uncooked|cig)\b/.test(combined)) {
     if (isDryGrainFood(combined)) {
-      return { kind: 'dry', label: 'Kuru' };
+      return { kind: 'dry', label: pick('Kuru', 'Dry') };
     }
-    return { kind: 'raw', label: 'Çiğ' };
+    return { kind: 'raw', label: pick('Çiğ', 'Raw') };
   }
 
   if (/\b(dry|dry weight|kuru)\b/.test(combined)) {
-    return { kind: 'dry', label: 'Kuru' };
+    return { kind: 'dry', label: pick('Kuru', 'Dry') };
   }
 
   if (
@@ -767,11 +778,11 @@ export function deriveFoodQualifier(input: {
       combined
     )
   ) {
-    return { kind: 'cooked', label: 'Pişmiş' };
+    return { kind: 'cooked', label: pick('Pişmiş', 'Cooked') };
   }
 
   if (containsAnyKeyword(combined, SAUCE_KEYWORDS)) {
-    return { kind: 'sauce', label: 'Sos' };
+    return { kind: 'sauce', label: pick('Sos', 'Sauce') };
   }
 
   // Density heuristics for high-variance staples when text omits preparation state
@@ -779,19 +790,19 @@ export function deriveFoodQualifier(input: {
     if (
       containsAnyKeyword(combined, ['chicken breast', 'turkey breast', 'tavuk gogsu', 'hindi gogsu'])
     ) {
-      if (input.kcalPer100g < 130) return { kind: 'raw', label: 'Çiğ' };
-      if (input.kcalPer100g >= 145) return { kind: 'cooked', label: 'Pişmiş' };
+      if (input.kcalPer100g < 130) return { kind: 'raw', label: pick('Çiğ', 'Raw') };
+      if (input.kcalPer100g >= 145) return { kind: 'cooked', label: pick('Pişmiş', 'Cooked') };
     } else if (isDryGrainFood(combined)) {
-      if (input.kcalPer100g > 280) return { kind: 'dry', label: 'Kuru' };
-      if (input.kcalPer100g < 180) return { kind: 'cooked', label: 'Pişmiş' };
+      if (input.kcalPer100g > 280) return { kind: 'dry', label: pick('Kuru', 'Dry') };
+      if (input.kcalPer100g < 180) return { kind: 'cooked', label: pick('Pişmiş', 'Cooked') };
     }
   }
 
   if (input.foodType === 'Brand' || input.brandName) {
-    return { kind: 'brand', label: input.brandName || 'Marka' };
+    return { kind: 'brand', label: input.brandName || pick('Marka', 'Brand') };
   }
 
-  return { kind: 'generic', label: 'Genel' };
+  return { kind: 'generic', label: pick('Genel', 'Generic') };
 }
 
 function buildCandidateFromDetail(
@@ -993,7 +1004,7 @@ export function evaluateConfidenceGates(params: {
       status: 'unresolved',
       selectedIndex: -1,
       reviewReasonCode: 'NO_MATCH',
-      reviewReasonLabel: 'Eşleşme yok',
+      reviewReasonLabel: pick('Eşleşme yok', 'No match'),
       hasDensitySpreadOver25Pct: false,
       grams: clause.grams ?? DEFAULT_FALLBACK_GRAMS,
       count: clause.count ?? 1,
@@ -1112,7 +1123,7 @@ export function evaluateConfidenceGates(params: {
     return makeDecision({
       status: 'needs_review',
       reviewReasonCode: 'VERIFY_QUANTITY',
-      reviewReasonLabel: 'Geçersiz miktar',
+      reviewReasonLabel: pick('Geçersiz miktar', 'Invalid amount'),
     });
   }
 
@@ -1135,7 +1146,7 @@ export function evaluateConfidenceGates(params: {
     return makeDecision({
       status: 'needs_review',
       reviewReasonCode: 'VERIFY_QUANTITY',
-      reviewReasonLabel: 'Miktarı doğrula',
+      reviewReasonLabel: pick('Miktarı doğrula', 'Verify amount'),
     });
   }
 
@@ -1144,7 +1155,7 @@ export function evaluateConfidenceGates(params: {
     return makeDecision({
       status: 'needs_review',
       reviewReasonCode: 'HIGH_QUANTITY',
-      reviewReasonLabel: 'Yüksek miktar',
+      reviewReasonLabel: pick('Yüksek miktar', 'High amount'),
     });
   }
 
@@ -1169,7 +1180,7 @@ export function evaluateConfidenceGates(params: {
       return makeDecision({
         status: 'needs_review',
         reviewReasonCode: 'BRAND_MISMATCH',
-        reviewReasonLabel: 'Marka eşleşmedi',
+        reviewReasonLabel: pick('Marka eşleşmedi', 'Brand mismatch'),
       });
     }
   } else if (top.foodType === 'Brand') {
@@ -1183,7 +1194,7 @@ export function evaluateConfidenceGates(params: {
       return makeDecision({
         status: 'needs_review',
         reviewReasonCode: 'BRAND_MISMATCH',
-        reviewReasonLabel: 'Marka eşleşmedi',
+        reviewReasonLabel: pick('Marka eşleşmedi', 'Brand mismatch'),
       });
     }
   }
@@ -1196,7 +1207,7 @@ export function evaluateConfidenceGates(params: {
     return makeDecision({
       status: 'needs_review',
       reviewReasonCode: isDryGrain ? 'DRY_COOKED_AMBIGUOUS' : 'COOKED_RAW_AMBIGUOUS',
-      reviewReasonLabel: isDryGrain ? 'Kuru / pişmiş?' : 'Pişmiş / çiğ?',
+      reviewReasonLabel: isDryGrain ? pick('Kuru / pişmiş?', 'Dry / cooked?') : pick('Pişmiş / çiğ?', 'Cooked / raw?'),
       hasDensitySpreadOver25Pct: true,
     });
   }
@@ -1218,7 +1229,7 @@ export function evaluateConfidenceGates(params: {
     return makeDecision({
       status: 'needs_review',
       reviewReasonCode: 'CALORIE_SPREAD',
-      reviewReasonLabel: 'Kalori farkı',
+      reviewReasonLabel: pick('Kalori farkı', 'Calorie spread'),
     });
   }
 
@@ -1231,7 +1242,7 @@ export function evaluateConfidenceGates(params: {
     return makeDecision({
       status: 'needs_review',
       reviewReasonCode: 'HIGH_QUANTITY',
-      reviewReasonLabel: 'Yüksek miktar',
+      reviewReasonLabel: pick('Yüksek miktar', 'High amount'),
     });
   }
 

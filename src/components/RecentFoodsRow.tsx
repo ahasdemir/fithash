@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { useI18n } from '../i18n';
 import {
   COMPOSER_MIN_TOUCH_TARGET,
   CUSTOM_FOOD_UI_COPY,
@@ -35,12 +36,14 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
   favoriteLimitMessage,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   if (items.length === 0) {
     return null;
   }
 
+  const customBadgeLabel = pick(CUSTOM_FOOD_UI_COPY.badgeLabel, 'Custom');
   const pinnedCount = items.filter(item => item.isFavorite).length;
   const handlePressChip = (item: RecentFrequentFood) => {
     if (onQuickRelog) {
@@ -62,8 +65,11 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
         />
         <Text style={styles.headerLabel}>
           {pinnedCount > 0
-            ? `FAVORİLER (${pinnedCount}/${MAX_FAVORITE_FOODS}) VE SIK KULLANILANLAR`
-            : 'SIK VE SON KULLANILANLAR'}
+            ? pick(
+                `FAVORİLER (${pinnedCount}/${MAX_FAVORITE_FOODS}) VE SIK KULLANILANLAR`,
+                `FAVORITES (${pinnedCount}/${MAX_FAVORITE_FOODS}) & FREQUENT`
+              )
+            : pick('SIK VE SON KULLANILANLAR', 'RECENT & FREQUENT')}
         </Text>
       </View>
 
@@ -98,8 +104,14 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
                   accessibilityRole="button"
                   accessibilityLabel={
                     isFav
-                      ? `${item.name} besinini favorilerden çıkar`
-                      : `${item.name} besinini favorilere sabitle`
+                      ? pick(
+                          `${item.name} besinini favorilerden çıkar`,
+                          `Remove ${item.name} from favorites`
+                        )
+                      : pick(
+                          `${item.name} besinini favorilere sabitle`,
+                          `Pin ${item.name} to favorites`
+                        )
                   }
                   accessibilityState={{ selected: isFav }}
                 >
@@ -131,16 +143,28 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
                 delayLongPress={350}
                 activeOpacity={0.75}
                 accessibilityRole="button"
-                accessibilityLabel={`${item.chipLabel}${isFav ? ', favori' : ''}${
-                  item.isCustom ? `, ${CUSTOM_FOOD_UI_COPY.badgeLabel}` : ''
-                }. ${
-                  onQuickRelog
-                    ? 'Tek dokunuşla onay ekranında aç.'
-                    : 'Besini yazı alanına ekle.'
-                }`}
+                accessibilityLabel={pick(
+                  `${item.chipLabel}${isFav ? ', favori' : ''}${
+                    item.isCustom ? `, ${CUSTOM_FOOD_UI_COPY.badgeLabel}` : ''
+                  }. ${
+                    onQuickRelog
+                      ? 'Tek dokunuşla onay ekranında aç.'
+                      : 'Besini yazı alanına ekle.'
+                  }`,
+                  `${item.chipLabel}${isFav ? ', favorite' : ''}${
+                    item.isCustom ? `, ${customBadgeLabel}` : ''
+                  }. ${
+                    onQuickRelog
+                      ? 'Tap to open in confirmation sheet.'
+                      : 'Tap to add to meal input.'
+                  }`
+                )}
                 accessibilityHint={
                   onQuickRelog && onSelectFood
-                    ? 'Uzun basınca miktarı yazı alanına ekler.'
+                    ? pick(
+                        'Uzun basınca miktarı yazı alanına ekler.',
+                        'Long press to insert into meal input.'
+                      )
                     : undefined
                 }
               >
@@ -153,7 +177,7 @@ export const RecentFoodsRow: React.FC<RecentFoodsRowProps> = ({
                 </Text>
                 {item.isCustom ? (
                   <View style={styles.customBadge}>
-                    <Text style={styles.customBadgeText}>{CUSTOM_FOOD_UI_COPY.badgeLabel}</Text>
+                    <Text style={styles.customBadgeText}>{customBadgeLabel}</Text>
                   </View>
                 ) : null}
               </TouchableOpacity>

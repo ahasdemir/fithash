@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Polyline, Line, Circle } from 'react-native-svg';
 import { ThemeColors, useTheme } from '../theme';
+import { AppLanguage, getMonthsShort, getWeekdaysShortMonFirst, useI18n } from '../i18n';
 import {
   COMPOSER_MIN_TOUCH_TARGET,
   ConfirmItem,
@@ -82,7 +83,6 @@ import {
   resolveQuickRelogFromRecentFood,
   shiftLocalDate,
   subscribeFatSecretCredentials,
-  TURKISH_SHORT_MONTHS,
   undoConfirmSession,
   undoDeletedEntry,
 } from '../services/fatsecret';
@@ -135,6 +135,16 @@ const MEAL_META: Record<MealType, MealDisplayMeta> = {
   Dinner: { label: 'Akşam Yemeği', icon: 'moon-outline', accentKey: 'blue' },
   Other: { label: 'Ara Öğün / Diğer', icon: 'cafe-outline', accentKey: 'lavender' },
 };
+
+function getMealMetaLabel(meal: MealType, language: AppLanguage): string {
+  if (language === 'en') {
+    if (meal === 'Breakfast') return 'Breakfast';
+    if (meal === 'Lunch') return 'Lunch';
+    if (meal === 'Dinner') return 'Dinner';
+    return 'Snack / Other';
+  }
+  return MEAL_META[meal].label;
+}
 
 const SPARKLINE_WIDTH = 116;
 const SPARKLINE_HEIGHT = 28;
@@ -319,7 +329,7 @@ interface UndoSnackbarState {
   phase: 'active' | 'undoing' | 'error';
   message: string;
   detail?: string;
-  actionLabel: 'Geri al' | 'Tümünü geri al';
+  actionLabel: string;
   record: SingleDeleteUndoRecord | SessionSaveUndoRecord;
   expiresAt: number;
   durationMs: number;
@@ -336,6 +346,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   onAutoFocusComposerHandled,
 }) => {
   const { mode, colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors, mode), [colors, mode]);
 
@@ -535,7 +546,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
   const showUndoSnackbar = useCallback(
     (params: {
       message: string;
-      actionLabel: 'Geri al' | 'Tümünü geri al';
+      actionLabel: string;
       record: SingleDeleteUndoRecord | SessionSaveUndoRecord;
       durationMs: number;
     }) => {
@@ -578,7 +589,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           ? {
               ...prev,
               phase: 'error',
-              message: 'Geri alınamadı',
+              message: pick('Geri alınamadı', 'Could not undo'),
               detail,
             }
           : prev
@@ -588,7 +599,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         undoTimerRef.current = null;
       }, 4500);
     },
-    []
+    [pick]
   );
 
   useEffect(() => {
@@ -870,7 +881,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       const result = await flushOfflineResolvedQueue(client);
       setOfflineQueue(result.remainingRecords);
       if (result.flushedEntries > 0) {
-        showToast(`Bekleyen ${result.flushedEntries} kayıt FatSecret'a gönderildi`);
+        showToast(
+          pick(
+            `Bekleyen ${result.flushedEntries} kayıt FatSecret'a gönderildi`,
+            `${result.flushedEntries} queued ${
+              result.flushedEntries === 1 ? 'entry' : 'entries'
+            } sent to FatSecret`
+          )
+        );
         if (result.affectedDates.includes(targetDate)) {
           loadDiary('refresh');
         }
@@ -881,7 +899,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     } finally {
       setIsFlushingQueue(false);
     }
-  }, [isFlushingQueue, connectionState, client, targetDate, loadDiary, loadAnalytics, showToast]);
+  }, [isFlushingQueue, connectionState, client, targetDate, loadDiary, loadAnalytics, showToast, pick]);
 
   useEffect(() => {
     if (connectionState !== 'configured') return;
@@ -1126,23 +1144,47 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             );
             const msg =
               result.skippedCount > 0
-                ? `${result.writtenCount} öğe kaydedildi · ${result.skippedCount} atlandı`
-                : `${result.writtenCount} öğe kaydedildi`;
+                ? pick(
+                    `${result.writtenCount} öğe kaydedildi · ${result.skippedCount} atlandı`,
+                    `${result.writtenCount} ${
+                      result.writtenCount === 1 ? 'item' : 'items'
+                    } logged · ${result.skippedCount} skipped`
+                  )
+                : pick(
+                    `${result.writtenCount} öğe kaydedildi`,
+                    `${result.writtenCount} ${
+                      result.writtenCount === 1 ? 'item' : 'items'
+                    } logged`
+                  );
             showUndoSnackbar({
               message: msg,
               actionLabel:
-                result.writtenEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+                result.writtenEntryIds.length >= 2
+                  ? pick('Tümünü geri al', 'Undo all')
+                  : pick('Geri al', 'Undo'),
               record: sessionUndoRecord,
               durationMs: UNDO_SESSION_WINDOW_MS,
             });
           } else if (result.writtenCount > 0 && result.skippedCount > 0) {
             showToast(
-              `${result.writtenCount} öğe kaydedildi · ${result.skippedCount} atlandı`
+              pick(
+                `${result.writtenCount} öğe kaydedildi · ${result.skippedCount} atlandı`,
+                `${result.writtenCount} ${
+                  result.writtenCount === 1 ? 'item' : 'items'
+                } logged · ${result.skippedCount} skipped`
+              )
             );
           } else if (result.writtenCount > 0) {
-            showToast(`${result.writtenCount} öğe kaydedildi`);
+            showToast(
+              pick(
+                `${result.writtenCount} öğe kaydedildi`,
+                `${result.writtenCount} ${
+                  result.writtenCount === 1 ? 'item' : 'items'
+                } logged`
+              )
+            );
           } else if (result.skippedCount > 0) {
-            showToast('Seçili öğeler zaten kayıtlıydı');
+            showToast(pick('Seçili öğeler zaten kayıtlıydı', 'Selected items were already logged'));
           }
 
           if (result.writtenCount > 0) {
@@ -1159,12 +1201,22 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
         let infoBanner: string | null = null;
         if (result.phase === 'REVIEWING' && result.autoLogged.writtenCount > 0) {
-          infoBanner = `${result.autoLogged.writtenCount} öğe otomatik kaydedildi · kalan öğeleri kontrol et`;
+          infoBanner = pick(
+            `${result.autoLogged.writtenCount} öğe otomatik kaydedildi · kalan öğeleri kontrol et`,
+            `${result.autoLogged.writtenCount} ${
+              result.autoLogged.writtenCount === 1 ? 'item' : 'items'
+            } auto-logged · review remaining items`
+          );
         } else if (
           result.phase === 'REVIEWING' &&
           result.autoLogged.skippedCount > 0
         ) {
-          infoBanner = `${result.autoLogged.skippedCount} öğe bugün zaten kayıtlıydı · kalan öğeleri kontrol et`;
+          infoBanner = pick(
+            `${result.autoLogged.skippedCount} öğe bugün zaten kayıtlıydı · kalan öğeleri kontrol et`,
+            `${result.autoLogged.skippedCount} ${
+              result.autoLogged.skippedCount === 1 ? 'item' : 'items'
+            } already logged today · review remaining items`
+          );
         }
 
         setConfirmSession({
@@ -1207,6 +1259,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       handleDiaryUpdated,
       refreshRecentFoodsFromCache,
       loadAnalytics,
+      pick,
     ]
   );
 
@@ -1312,20 +1365,43 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         );
         const msg =
           totalSkippedCount > 0
-            ? `${totalWrittenCount} öğe kaydedildi · ${totalSkippedCount} atlandı`
-            : `${totalWrittenCount} öğe kaydedildi`;
+            ? pick(
+                `${totalWrittenCount} öğe kaydedildi · ${totalSkippedCount} atlandı`,
+                `${totalWrittenCount} ${
+                  totalWrittenCount === 1 ? 'item' : 'items'
+                } logged · ${totalSkippedCount} skipped`
+              )
+            : pick(
+                `${totalWrittenCount} öğe kaydedildi`,
+                `${totalWrittenCount} ${totalWrittenCount === 1 ? 'item' : 'items'} logged`
+              );
         showUndoSnackbar({
           message: msg,
-          actionLabel: combinedEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+          actionLabel:
+            combinedEntryIds.length >= 2
+              ? pick('Tümünü geri al', 'Undo all')
+              : pick('Geri al', 'Undo'),
           record: sessionUndoRecord,
           durationMs: UNDO_SESSION_WINDOW_MS,
         });
       } else if (totalWrittenCount > 0 && totalSkippedCount > 0) {
-        showToast(`${totalWrittenCount} öğe kaydedildi · ${totalSkippedCount} atlandı`);
+        showToast(
+          pick(
+            `${totalWrittenCount} öğe kaydedildi · ${totalSkippedCount} atlandı`,
+            `${totalWrittenCount} ${
+              totalWrittenCount === 1 ? 'item' : 'items'
+            } logged · ${totalSkippedCount} skipped`
+          )
+        );
       } else if (totalWrittenCount > 0) {
-        showToast(`${totalWrittenCount} öğe kaydedildi`);
+        showToast(
+          pick(
+            `${totalWrittenCount} öğe kaydedildi`,
+            `${totalWrittenCount} ${totalWrittenCount === 1 ? 'item' : 'items'} logged`
+          )
+        );
       } else if (totalSkippedCount > 0) {
-        showToast('Seçili öğeler zaten kayıtlıydı');
+        showToast(pick('Seçili öğeler zaten kayıtlıydı', 'Selected items were already logged'));
       }
 
       if (totalWrittenCount > 0) {
@@ -1333,7 +1409,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         loadAnalytics(false, false);
       }
     },
-    [targetDate, showUndoSnackbar, showToast, refreshRecentFoodsFromCache, loadAnalytics]
+    [targetDate, showUndoSnackbar, showToast, refreshRecentFoodsFromCache, loadAnalytics, pick]
   );
 
   // --- Round 3 Handlers: Delete + Undo, Edit, Recent Chips ---
@@ -1362,7 +1438,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     });
 
     if (result.status === 'hata') {
-      showToast(result.errorCopy?.title ?? 'Kayıt silinemedi');
+      showToast(result.errorCopy?.title ?? pick('Kayıt silinemedi', 'Could not delete entry'));
       return;
     }
 
@@ -1374,19 +1450,24 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       });
       await syncAfterMutation(result.day);
     } else if (result.refreshErrorCopy) {
-      showToast(`Silindi · ${result.refreshErrorCopy.title}`);
+      showToast(
+        pick(
+          `Silindi · ${result.refreshErrorCopy.title}`,
+          `Deleted · ${result.refreshErrorCopy.title}`
+        )
+      );
       await syncAfterMutation(null);
     }
 
     if (result.undoRecord) {
       showUndoSnackbar({
-        message: `${target.name} silindi`,
-        actionLabel: 'Geri al',
+        message: pick(`${target.name} silindi`, `${target.name} deleted`),
+        actionLabel: pick('Geri al', 'Undo'),
         record: result.undoRecord,
         durationMs: UNDO_DELETE_WINDOW_MS,
       });
     }
-  }, [pendingDeleteEntry, targetDate, client, store, showToast, syncAfterMutation, showUndoSnackbar]);
+  }, [pendingDeleteEntry, targetDate, client, store, showToast, syncAfterMutation, showUndoSnackbar, pick]);
 
   const handleUndoSnackbarPress = useCallback(async () => {
     const active = undoSnackbarRef.current;
@@ -1414,7 +1495,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         if (res.status === 'restored') {
           dismissUndoSnackbar();
           await syncAfterMutation(res.day);
-          showToast('Kayıt geri alındı');
+          showToast(pick('Kayıt geri alındı', 'Entry restored'));
         } else {
           const detail =
             res.errorCopy.title && res.errorCopy.title !== 'Kayıt geri alınamadı'
@@ -1434,12 +1515,22 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       if (res.status === 'undone') {
         dismissUndoSnackbar();
         await syncAfterMutation(res.day);
-        showToast(`${res.deletedEntryIds.length} kayıt geri alındı`);
+        showToast(
+          pick(
+            `${res.deletedEntryIds.length} kayıt geri alındı`,
+            `${res.deletedEntryIds.length} ${
+              res.deletedEntryIds.length === 1 ? 'entry' : 'entries'
+            } undone`
+          )
+        );
       } else if (res.status === 'partial') {
         dismissUndoSnackbar();
         await syncAfterMutation(res.day);
         showToast(
-          `${res.deletedEntryIds.length} kayıt geri alındı · ${res.failedEntryIds.length} silinemedi`
+          pick(
+            `${res.deletedEntryIds.length} kayıt geri alındı · ${res.failedEntryIds.length} silinemedi`,
+            `${res.deletedEntryIds.length} undone · ${res.failedEntryIds.length} could not be removed`
+          )
         );
       } else {
         showUndoErrorInToast(active.id);
@@ -1447,7 +1538,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     } catch {
       showUndoErrorInToast(active.id);
     }
-  }, [client, store, dismissUndoSnackbar, showUndoErrorInToast, syncAfterMutation, showToast]);
+  }, [client, store, dismissUndoSnackbar, showUndoErrorInToast, syncAfterMutation, showToast, pick]);
 
   const handleEditEntrySaved = useCallback(
     async (result: {
@@ -1458,9 +1549,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     }) => {
       setEditingEntry(null);
       await syncAfterMutation(result.day);
-      showToast(`${result.entryName} güncellendi (${result.amountLabel})`);
+      showToast(
+        pick(
+          `${result.entryName} güncellendi (${result.amountLabel})`,
+          `${result.entryName} updated (${result.amountLabel})`
+        )
+      );
     },
-    [syncAfterMutation, showToast]
+    [syncAfterMutation, showToast, pick]
   );
 
   const handleSelectRecentFood = useCallback((item: RecentFrequentFood) => {
@@ -1545,18 +1641,30 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         );
         const msg =
           priorAutoLogged.skippedCount > 0
-            ? `${priorAutoLogged.writtenCount} öğe kaydedildi · ${priorAutoLogged.skippedCount} atlandı`
-            : `${priorAutoLogged.writtenCount} öğe kaydedildi`;
+            ? pick(
+                `${priorAutoLogged.writtenCount} öğe kaydedildi · ${priorAutoLogged.skippedCount} atlandı`,
+                `${priorAutoLogged.writtenCount} ${
+                  priorAutoLogged.writtenCount === 1 ? 'item' : 'items'
+                } logged · ${priorAutoLogged.skippedCount} skipped`
+              )
+            : pick(
+                `${priorAutoLogged.writtenCount} öğe kaydedildi`,
+                `${priorAutoLogged.writtenCount} ${
+                  priorAutoLogged.writtenCount === 1 ? 'item' : 'items'
+                } logged`
+              );
         showUndoSnackbar({
           message: msg,
           actionLabel:
-            priorAutoLogged.writtenEntryIds.length >= 2 ? 'Tümünü geri al' : 'Geri al',
+            priorAutoLogged.writtenEntryIds.length >= 2
+              ? pick('Tümünü geri al', 'Undo all')
+              : pick('Geri al', 'Undo'),
           record: sessionUndoRecord,
           durationMs: UNDO_SESSION_WINDOW_MS,
         });
       }
     },
-    [targetDate, loadDiary, loadAnalytics, refreshRecentFoodsFromCache, showUndoSnackbar]
+    [targetDate, loadDiary, loadAnalytics, refreshRecentFoodsFromCache, showUndoSnackbar, pick]
   );
 
   const handleQueueResolved = useCallback(
@@ -1565,9 +1673,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       setOfflineQueue(next);
       setConfirmSession(prev => ({ ...prev, visible: false }));
       setComposerText('');
-      showToast(`İnternet yok — ${payloads.length} öğe sıraya alındı`);
+      showToast(
+        pick(
+          `İnternet yok — ${payloads.length} öğe sıraya alındı`,
+          `Offline — ${payloads.length} ${payloads.length === 1 ? 'item' : 'items'} queued`
+        )
+      );
     },
-    [targetDate, showToast]
+    [targetDate, showToast, pick]
   );
 
   const handleSaveRawDraft = useCallback(
@@ -1576,9 +1689,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       setOfflineQueue(next);
       setConfirmSession(prev => ({ ...prev, visible: false }));
       setComposerText('');
-      showToast('İnternet yok — taslak olarak saklandı');
+      showToast(pick('İnternet yok — taslak olarak saklandı', 'Offline — saved as draft'));
     },
-    [targetDate, showToast]
+    [targetDate, showToast, pick]
   );
 
   const handleOpenDraft = useCallback(
@@ -1638,7 +1751,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
 
   const dayStepperLabel = useMemo(
     () => describeDayStepperLabel(targetDate, todayDate),
-    [targetDate, todayDate]
+    [targetDate, todayDate, language]
   );
 
   const offlineViewState = useMemo(
@@ -1649,7 +1762,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         error: staleError,
         lastSyncedAt,
       }),
-    [diary, isShowingCachedDiary, staleError, lastSyncedAt]
+    [diary, isShowingCachedDiary, staleError, lastSyncedAt, language]
   );
 
   const kcalProgress = useMemo(
@@ -1689,7 +1802,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       analytics?.kcalDeltaFromTarget === undefined
         ? null
         : analytics.kcalDeltaFromTarget === 0
-          ? 'Hedefte'
+          ? pick('Hedefte', 'On target')
           : `${analytics.kcalDeltaFromTarget > 0 ? '+' : ''}${analytics.kcalDeltaFromTarget}`;
     const unverifiedSummary =
       analytics && analytics.missingDays > 0
@@ -1705,7 +1818,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             activeOpacity={0.75}
             accessibilityRole="button"
             accessibilityState={{ expanded: isAnalyticsOpen }}
-            accessibilityLabel="14 Günlük Analiz"
+            accessibilityLabel={pick('14 Günlük Analiz', '14-Day Analytics')}
           >
             <View style={styles.analyticsHeaderLeft}>
               <Ionicons
@@ -1715,15 +1828,20 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 accessible={false}
                 importantForAccessibility="no"
               />
-              <Text style={styles.analyticsHeaderTitle}>14 Günlük Analiz</Text>
+              <Text style={styles.analyticsHeaderTitle}>
+                {pick('14 Günlük Analiz', '14-Day Analytics')}
+              </Text>
             </View>
 
             <View style={styles.analyticsHeaderRight}>
               {!isAnalyticsOpen ? (
                 <Text style={styles.analyticsCollapsedHint} numberOfLines={1}>
                   {analytics?.currentAvgKcal !== null && analytics?.currentAvgKcal !== undefined
-                    ? `7g ort. ${formatKcal(analytics.currentAvgKcal)} kcal`
-                    : 'Özet'}
+                    ? pick(
+                        `7g ort. ${formatKcal(analytics.currentAvgKcal)} kcal`,
+                        `7d avg. ${formatKcal(analytics.currentAvgKcal)} kcal`
+                      )
+                    : pick('Özet', 'Summary')}
                 </Text>
               ) : unverifiedSummary && analytics && analytics.loadedDays > 0 ? (
                 <View style={styles.missingDaysPill}>
@@ -1749,7 +1867,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               <TouchableOpacity
                 onPress={() => loadAnalytics(true, true)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityLabel="Analizi yenile"
+                accessibilityLabel={pick('Analizi yenile', 'Refresh analytics')}
               >
                 <Ionicons name="refresh-outline" size={14} color={colors.textMuted} />
               </TouchableOpacity>
@@ -1762,21 +1880,24 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             {isLoadingAnalytics && !analytics ? (
               <View style={styles.analyticsLoadingRow}>
                 <ActivityIndicator size="small" color={colors.pastel.cyan} />
-                <Text style={styles.analyticsMutedText}>14 günlük geçmiş yükleniyor...</Text>
+                <Text style={styles.analyticsMutedText}>
+                  {pick('14 günlük geçmiş yükleniyor...', 'Loading 14-day history...')}
+                </Text>
               </View>
             ) : analytics && analytics.loadedDays === 0 && analytics.missingDays > 0 ? (
               <View style={styles.analyticsErrorRow}>
                 <View style={styles.errorRow}>
                   <Ionicons name="cloud-offline-outline" size={15} color={colors.pastel.rose} />
                   <Text style={styles.analyticsErrorText}>
-                    {unverifiedSummary ?? 'Bu gün doğrulanamadı'}
+                    {unverifiedSummary ??
+                      pick('Bu gün doğrulanamadı', 'This day could not be verified')}
                   </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.retryBtnSmall}
                   onPress={() => loadAnalytics(true, true)}
                 >
-                  <Text style={styles.retryBtnSmallText}>Tekrar Dene</Text>
+                  <Text style={styles.retryBtnSmallText}>{pick('Tekrar Dene', 'Try Again')}</Text>
                 </TouchableOpacity>
               </View>
             ) : analytics ? (
@@ -1791,7 +1912,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                       importantForAccessibility="no"
                     />
                     <Text style={styles.unverifiedNoticeText}>
-                      {unverifiedSummary} · doğrulanamayan günler ortalamaya katılmadı
+                      {pick(
+                        `${unverifiedSummary} · doğrulanamayan günler ortalamaya katılmadı`,
+                        `${unverifiedSummary} · unverified days excluded from average`
+                      )}
                     </Text>
                   </View>
                 ) : null}
@@ -1800,9 +1924,12 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 <View style={styles.trendRow}>
                   <View style={styles.trendLeft}>
                     <Text style={styles.analyticsMicroLabel}>
-                      7G ORT. KALORİ
+                      {pick('7G ORT. KALORİ', '7D AVG. CALORIES')}
                       {analytics.missingDays > 0
-                        ? ` · ${analytics.loadedDays}/${analytics.totalDays} gün doğrulandı`
+                        ? pick(
+                            ` · ${analytics.loadedDays}/${analytics.totalDays} gün doğrulandı`,
+                            ` · ${analytics.loadedDays}/${analytics.totalDays} days verified`
+                          )
                         : ''}
                     </Text>
                     <View style={styles.trendValueRow}>
@@ -1816,7 +1943,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                           / {formatKcal(analyticsTarget)} kcal
                         </Text>
                       ) : (
-                        <Text style={styles.trendTargetText}>· hedef belirlenmedi</Text>
+                        <Text style={styles.trendTargetText}>
+                          {pick('· hedef belirlenmedi', '· no goal set')}
+                        </Text>
                       )}
                       {deltaLabel ? (
                         <Text style={[styles.trendDeltaText, { color: deltaColor }]}>
@@ -1880,32 +2009,46 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                       <View style={styles.analyticsMacroLegendItems}>
                         <Text style={styles.analyticsMacroLegendText}>
                           <Text style={{ color: colors.pastel.blue, fontWeight: '700' }}>
-                            P %{Math.round(analytics.macros7d.proteinPct)}
+                            {pick(
+                              `P %${Math.round(analytics.macros7d.proteinPct)}`,
+                              `P ${Math.round(analytics.macros7d.proteinPct)}%`
+                            )}
                           </Text>
                           {' '}({formatGram(analytics.macros7d.avgProteinG)}g)
                         </Text>
                         <Text style={styles.analyticsMacroLegendText}>
                           <Text style={{ color: colors.pastel.amber, fontWeight: '700' }}>
-                            K %{Math.round(analytics.macros7d.carbsPct)}
+                            {pick(
+                              `K %${Math.round(analytics.macros7d.carbsPct)}`,
+                              `C ${Math.round(analytics.macros7d.carbsPct)}%`
+                            )}
                           </Text>
                           {' '}({formatGram(analytics.macros7d.avgCarbsG)}g)
                         </Text>
                         <Text style={styles.analyticsMacroLegendText}>
                           <Text style={{ color: colors.pastel.rose, fontWeight: '700' }}>
-                            Y %{Math.round(analytics.macros7d.fatPct)}
+                            {pick(
+                              `Y %${Math.round(analytics.macros7d.fatPct)}`,
+                              `F ${Math.round(analytics.macros7d.fatPct)}%`
+                            )}
                           </Text>
                           {' '}({formatGram(analytics.macros7d.avgFatG)}g)
                         </Text>
                       </View>
                     ) : (
-                      <Text style={styles.analyticsMutedText}>7 günlük makro verisi yok</Text>
+                      <Text style={styles.analyticsMutedText}>
+                        {pick('7 günlük makro verisi yok', 'No 7-day macro data')}
+                      </Text>
                     )}
 
                     {analytics.macros7d.isProteinLow &&
                     analytics.macros7d.proteinPerKg !== null ? (
                       <View style={styles.proteinFlagChip}>
                         <Text style={styles.proteinFlagText}>
-                          P düşük ({analytics.macros7d.proteinPerKg.toFixed(1)} g/kg)
+                          {pick(
+                            `P düşük (${analytics.macros7d.proteinPerKg.toFixed(1)} g/kg)`,
+                            `Low P (${analytics.macros7d.proteinPerKg.toFixed(1)} g/kg)`
+                          )}
                         </Text>
                       </View>
                     ) : null}
@@ -1922,7 +2065,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                         style={[styles.thresholdDot, { backgroundColor: fibreTone.fg }]}
                       />
                       <Text style={[styles.thresholdLabel, { color: fibreTone.fg }]}>
-                        Lif
+                        {pick('Lif', 'Fiber')}
                       </Text>
                     </View>
                     <Text style={[styles.thresholdValue, { color: fibreTone.fg }]}>
@@ -1940,7 +2083,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                         style={[styles.thresholdDot, { backgroundColor: sodiumTone.fg }]}
                       />
                       <Text style={[styles.thresholdLabel, { color: sodiumTone.fg }]}>
-                        Sodyum
+                        {pick('Sodyum', 'Sodium')}
                       </Text>
                     </View>
                     <Text style={[styles.thresholdValue, { color: sodiumTone.fg }]}>
@@ -1954,13 +2097,15 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 {/* 4. En sık yenenler: top 5 foods by distinct days eaten */}
                 <View style={styles.topFoodsBlock}>
                   <View style={styles.topFoodsHeader}>
-                    <Text style={styles.analyticsMicroLabel}>EN SIK YENENLER</Text>
-                    <Text style={styles.topFoodsHint}>Son 14 gün</Text>
+                    <Text style={styles.analyticsMicroLabel}>
+                      {pick('EN SIK YENENLER', 'MOST EATEN')}
+                    </Text>
+                    <Text style={styles.topFoodsHint}>{pick('Son 14 gün', 'Last 14 days')}</Text>
                   </View>
 
                   {analytics.topFoods.length === 0 ? (
                     <Text style={styles.analyticsMutedText}>
-                      Son 14 günde besin kaydı yok.
+                      {pick('Son 14 günde besin kaydı yok.', 'No food entries in the last 14 days.')}
                     </Text>
                   ) : (
                     <View style={styles.topFoodsList}>
@@ -1970,7 +2115,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                           <Text style={styles.topFoodName} numberOfLines={1}>
                             {food.name}
                           </Text>
-                          <Text style={styles.topFoodDays}>{food.daysEaten} gün</Text>
+                          <Text style={styles.topFoodDays}>
+                            {pick(`${food.daysEaten} gün`, `${food.daysEaten}d`)}
+                          </Text>
                         </View>
                       ))}
                     </View>
@@ -1983,7 +2130,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   onPress={() => setShowDetailedAnalytics(true)}
                   activeOpacity={0.75}
                   accessibilityRole="button"
-                  accessibilityLabel="Detaylı analiz ekranını aç"
+                  accessibilityLabel={pick('Detaylı analiz ekranını aç', 'Open detailed analytics')}
                 >
                   <Ionicons
                     name="analytics-outline"
@@ -1992,7 +2139,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     accessible={false}
                     importantForAccessibility="no"
                   />
-                  <Text style={styles.detailedAnalyticsBtnText}>Detaylı analiz</Text>
+                  <Text style={styles.detailedAnalyticsBtnText}>
+                    {pick('Detaylı analiz', 'Detailed analytics')}
+                  </Text>
                   <Ionicons
                     name="chevron-forward"
                     size={14}
@@ -2013,6 +2162,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
     const entries: DiaryEntry[] = diary?.meals[meal] ?? [];
     const mealTotals = computeMacroTotals(entries);
     const meta = MEAL_META[meal];
+    const mealLabel = getMealMetaLabel(meal, language);
     const accentColor = colors.pastel[meta.accentKey];
     const accentBg = colors.pastel[`${meta.accentKey}Bg` as const];
 
@@ -2030,10 +2180,12 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.mealTitle}>{meta.label}</Text>
+              <Text style={styles.mealTitle}>{mealLabel}</Text>
               <Text style={styles.mealSubtitle}>
-                {entries.length} kayıt · P {formatGram(mealTotals.protein)}g · K{' '}
-                {formatGram(mealTotals.carbs)}g · Y {formatGram(mealTotals.fat)}g
+                {pick(
+                  `${entries.length} kayıt · P ${formatGram(mealTotals.protein)}g · K ${formatGram(mealTotals.carbs)}g · Y ${formatGram(mealTotals.fat)}g`,
+                  `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} · P ${formatGram(mealTotals.protein)}g · C ${formatGram(mealTotals.carbs)}g · F ${formatGram(mealTotals.fat)}g`
+                )}
               </Text>
             </View>
           </View>
@@ -2045,9 +2197,12 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               activeOpacity={0.75}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               accessibilityRole="button"
-              accessibilityLabel={`${meta.label} öğününe besin ekle`}
+              accessibilityLabel={pick(
+                `${mealLabel} öğününe besin ekle`,
+                `Add food to ${mealLabel}`
+              )}
             >
-              <Text style={styles.mealAddBtnText}>+ Ekle</Text>
+              <Text style={styles.mealAddBtnText}>{pick('+ Ekle', '+ Add')}</Text>
             </TouchableOpacity>
             <View style={styles.mealKcalPill}>
               <Text style={styles.mealKcalText}>{formatKcal(mealTotals.calories)} kcal</Text>
@@ -2098,13 +2253,16 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
         {/* Top Header + one-handed date stepper (Blocker 4) */}
         <View style={styles.headerRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>Beslenme</Text>
+            <Text style={styles.title}>{pick('Beslenme', 'Nutrition')}</Text>
             <Text style={styles.subtitle}>
               {dayStepperLabel.isToday
-                ? `Bugün · ${dayStepperLabel.dateLabel}`
+                ? pick(`Bugün · ${dayStepperLabel.dateLabel}`, `Today · ${dayStepperLabel.dateLabel}`)
                 : `${dayStepperLabel.label} · ${dayStepperLabel.dateLabel}`}
               {connectionState === 'configured' && lastSyncedAt
-                ? ` · son güncelleme ${formatLocalTimeHM(new Date(lastSyncedAt))}`
+                ? pick(
+                    ` · son güncelleme ${formatLocalTimeHM(new Date(lastSyncedAt))}`,
+                    ` · updated ${formatLocalTimeHM(new Date(lastSyncedAt))}`
+                  )
                 : ''}
             </Text>
           </View>
@@ -2116,7 +2274,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               activeOpacity={0.75}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityRole="button"
-              accessibilityLabel={`${offlineViewState.offlineLabel ?? 'Çevrimdışı veri'}. Yenilemek için dokun.`}
+              accessibilityLabel={pick(
+                `${offlineViewState.offlineLabel ?? 'Çevrimdışı veri'}. Yenilemek için dokun.`,
+                `${offlineViewState.offlineLabel ?? 'Offline data'}. Tap to refresh.`
+              )}
             >
               <Ionicons
                 name="cloud-offline-outline"
@@ -2127,10 +2288,13 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               />
               <Text style={styles.cachedBadgeText}>
                 {offlineViewState.isAuthError
-                  ? 'oturum süresi doldu'
+                  ? pick('oturum süresi doldu', 'session expired')
                   : lastSyncedAt
-                    ? `çevrimdışı · ${formatLocalTimeHM(new Date(lastSyncedAt))}`
-                    : 'çevrimdışı veri'}
+                    ? pick(
+                        `çevrimdışı · ${formatLocalTimeHM(new Date(lastSyncedAt))}`,
+                        `offline · ${formatLocalTimeHM(new Date(lastSyncedAt))}`
+                      )
+                    : pick('çevrimdışı veri', 'offline data')}
               </Text>
             </TouchableOpacity>
           ) : null}
@@ -2144,7 +2308,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               activeOpacity={0.75}
               hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
               accessibilityRole="button"
-              accessibilityLabel="Önceki gün"
+              accessibilityLabel={pick('Önceki gün', 'Previous day')}
             >
               <Ionicons name="chevron-back" size={16} color={colors.textPrimary} />
             </TouchableOpacity>
@@ -2154,7 +2318,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               onPress={() => setIsDatePickerOpen(true)}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel={`Tarih seç · ${dayStepperLabel.label} ${dayStepperLabel.dateLabel}`}
+              accessibilityLabel={pick(
+                `Tarih seç · ${dayStepperLabel.label} ${dayStepperLabel.dateLabel}`,
+                `Select date · ${dayStepperLabel.label} ${dayStepperLabel.dateLabel}`
+              )}
             >
               <Ionicons
                 name="calendar-outline"
@@ -2181,7 +2348,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
               hitSlop={{ top: 10, bottom: 10, left: 6, right: 6 }}
               accessibilityRole="button"
               accessibilityState={{ disabled: isToday }}
-              accessibilityLabel="Sonraki gün"
+              accessibilityLabel={pick('Sonraki gün', 'Next day')}
             >
               <Ionicons
                 name="chevron-forward"
@@ -2196,10 +2363,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 onPress={goToToday}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="Bugüne dön"
+                accessibilityLabel={pick('Bugüne dön', 'Back to today')}
               >
                 <Text style={styles.todayPillText} numberOfLines={1} ellipsizeMode="tail">
-                  Bugüne dön
+                  {pick('Bugüne dön', 'Today')}
                 </Text>
               </TouchableOpacity>
             ) : null}
@@ -2211,10 +2378,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             <View style={styles.emptyConnectionIconWrap}>
               <Ionicons name="link-outline" size={24} color={colors.pastel.amber} />
             </View>
-            <Text style={styles.emptyConnectionTitle}>FatSecret hesabı bağlı değil</Text>
+            <Text style={styles.emptyConnectionTitle}>
+              {pick('FatSecret hesabı bağlı değil', 'FatSecret account not connected')}
+            </Text>
             <Text style={styles.emptyConnectionSub}>
-              Günlük beslenme verilerini görüntülemek ve öğün kaydetmek için Ayarlar&apos;dan
-              FatSecret hesabınızı bağlayın.
+              {pick(
+                "Günlük beslenme verilerini görüntülemek ve öğün kaydetmek için Ayarlar'dan FatSecret hesabınızı bağlayın.",
+                'Connect your FatSecret account in Settings to view daily nutrition and log meals.'
+              )}
             </Text>
             {onOpenNutritionSettings ? (
               <TouchableOpacity
@@ -2222,15 +2393,23 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                 onPress={onOpenNutritionSettings}
                 activeOpacity={0.85}
                 accessibilityRole="button"
-                accessibilityLabel="FatSecret Hesabı ayarlarını aç"
+                accessibilityLabel={pick(
+                  'FatSecret Hesabı ayarlarını aç',
+                  'Open FatSecret Account settings'
+                )}
               >
                 <Ionicons name="settings-outline" size={14} color={colors.primaryText} />
-                <Text style={styles.retryBtnText}>FatSecret&apos;a Bağlan</Text>
+                <Text style={styles.retryBtnText}>
+                  {pick("FatSecret'a Bağlan", 'Connect FatSecret')}
+                </Text>
               </TouchableOpacity>
             ) : null}
           </View>
         ) : connectionState === 'checking' ? (
-          <View style={styles.skeletonStack} accessibilityLabel="Beslenme verileri hazırlanıyor">
+          <View
+            style={styles.skeletonStack}
+            accessibilityLabel={pick('Beslenme verileri hazırlanıyor', 'Loading nutrition data')}
+          >
             <View style={styles.summaryCard}>
               <View style={[styles.skeletonBar, { width: 110, height: 11 }]} />
               <View style={[styles.skeletonBar, { width: 165, height: 28, marginTop: 4 }]} />
@@ -2260,7 +2439,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             <View style={styles.summaryCard}>
               <View style={styles.summaryTopRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.summaryLabel}>GÜNLÜK TOPLAM</Text>
+                  <Text style={styles.summaryLabel}>{pick('GÜNLÜK TOPLAM', 'DAILY TOTAL')}</Text>
                   <View style={styles.calorieRow}>
                     <Text style={styles.calorieValue}>
                       {isDiaryUnverified ? '—' : formatKcal(totals.calories)}
@@ -2275,8 +2454,14 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   {isDiaryUnverified ? null : kcalProgress ? (
                     <Text style={styles.targetRemainingText}>
                       {kcalProgress.over > 0
-                        ? `${formatKcal(kcalProgress.over)} kcal hedefin üzerinde`
-                        : `${formatKcal(kcalProgress.remaining)} kcal kaldı`}
+                        ? pick(
+                            `${formatKcal(kcalProgress.over)} kcal hedefin üzerinde`,
+                            `${formatKcal(kcalProgress.over)} kcal over goal`
+                          )
+                        : pick(
+                            `${formatKcal(kcalProgress.remaining)} kcal kaldı`,
+                            `${formatKcal(kcalProgress.remaining)} kcal left`
+                          )}
                     </Text>
                   ) : onOpenNutritionSettings ? (
                     <TouchableOpacity
@@ -2284,12 +2469,17 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                       activeOpacity={0.7}
                       hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                       accessibilityRole="button"
-                      accessibilityLabel="Kalori hedefi belirle, Ayarlar'ı aç"
+                      accessibilityLabel={pick(
+                        "Kalori hedefi belirle, Ayarlar'ı aç",
+                        'Set calorie goal, open Settings'
+                      )}
                     >
-                      <Text style={styles.setTargetLink}>Hedef belirle</Text>
+                      <Text style={styles.setTargetLink}>{pick('Hedef belirle', 'Set goal')}</Text>
                     </TouchableOpacity>
                   ) : (
-                    <Text style={styles.targetRemainingText}>Hedef belirlenmedi</Text>
+                    <Text style={styles.targetRemainingText}>
+                      {pick('Hedef belirlenmedi', 'No goal set')}
+                    </Text>
                   )}
                 </View>
 
@@ -2298,7 +2488,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     {isDiaryUnverified ? '—' : diary?.entries.length ?? 0}
                   </Text>
                   <Text style={styles.entryCountLabel}>
-                    {isDiaryUnverified ? 'doğrulanamadı' : 'kayıt'}
+                    {isDiaryUnverified
+                      ? pick('doğrulanamadı', 'unverified')
+                      : pick('kayıt', (diary?.entries.length ?? 0) === 1 ? 'entry' : 'entries')}
                   </Text>
                 </View>
               </View>
@@ -2401,7 +2593,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     numberOfLines={1}
                     ellipsizeMode="tail"
                   >
-                    Karbonhidrat
+                    {pick('Karbonhidrat', 'Carbs')}
                   </Text>
                   <Text style={styles.macroBoxValue} numberOfLines={2} ellipsizeMode="tail">
                     {isDiaryUnverified ? '—' : `${formatGram(totals.carbs)} g`}
@@ -2414,7 +2606,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     numberOfLines={1}
                     ellipsizeMode="tail"
                   >
-                    Yağ
+                    {pick('Yağ', 'Fat')}
                   </Text>
                   <Text style={styles.macroBoxValue} numberOfLines={2} ellipsizeMode="tail">
                     {isDiaryUnverified ? '—' : `${formatGram(totals.fat)} g`}
@@ -2464,7 +2656,9 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>
-                  {isToday ? 'Bugünün Öğünleri' : `${dayStepperLabel.label} Öğünleri`}
+                  {isToday
+                    ? pick('Bugünün Öğünleri', "Today's Meals")
+                    : pick(`${dayStepperLabel.label} Öğünleri`, `${dayStepperLabel.label} Meals`)}
                 </Text>
               </View>
 
@@ -2481,10 +2675,18 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                       importantForAccessibility="no"
                     />
                     <Text style={styles.cachedNoticeText}>
-                      {offlineViewState.offlineLabel} · önbellekteki gün gösteriliyor
-                      {offlineViewState.offlineBannerText
-                        ? ` (${offlineViewState.offlineBannerText})`
-                        : ''}
+                      {pick(
+                        `${offlineViewState.offlineLabel} · önbellekteki gün gösteriliyor${
+                          offlineViewState.offlineBannerText
+                            ? ` (${offlineViewState.offlineBannerText})`
+                            : ''
+                        }`,
+                        `${offlineViewState.offlineLabel} · showing cached day${
+                          offlineViewState.offlineBannerText
+                            ? ` (${offlineViewState.offlineBannerText})`
+                            : ''
+                        }`
+                      )}
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -2516,13 +2718,19 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     importantForAccessibility="no"
                   />
                   <Text style={styles.pastDayNoticeText}>
-                    Geçmiş gün görüntüleniyor · kayıtları düzenleyebilir veya silebilirsin
+                    {pick(
+                      'Geçmiş gün görüntüleniyor · kayıtları düzenleyebilir veya silebilirsin',
+                      'Viewing a past day · you can edit or delete entries'
+                    )}
                   </Text>
                 </View>
               ) : null}
 
               {isLoadingDiary && !diary ? (
-                <View style={styles.mealsList} accessibilityLabel="Günlük öğünler yükleniyor">
+                <View
+                  style={styles.mealsList}
+                  accessibilityLabel={pick('Günlük öğünler yükleniyor', 'Loading daily meals')}
+                >
                   {[0, 1].map(idx => (
                     <View key={idx} style={styles.skeletonMealCard}>
                       <View style={styles.skeletonMealHeader}>
@@ -2545,10 +2753,15 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   <View style={styles.errorIconWrap}>
                     <Ionicons name="cloud-offline-outline" size={22} color={colors.pastel.rose} />
                   </View>
-                  <Text style={styles.errorTitle}>Bu gün doğrulanamadı</Text>
+                  <Text style={styles.errorTitle}>
+                    {pick('Bu gün doğrulanamadı', 'Could not verify this day')}
+                  </Text>
                   <Text style={styles.errorMessage}>
                     {diaryError ??
-                      'FatSecret yanıtı doğrulanamadı. Boş gün olarak kaydedilmedi; lütfen tekrar deneyin.'}
+                      pick(
+                        'FatSecret yanıtı doğrulanamadı. Boş gün olarak kaydedilmedi; lütfen tekrar deneyin.',
+                        'Could not verify FatSecret response. Not saved as an empty day; please try again.'
+                      )}
                   </Text>
                   <TouchableOpacity
                     style={styles.retryBtn}
@@ -2556,7 +2769,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                     activeOpacity={0.85}
                   >
                     <Ionicons name="refresh" size={14} color={colors.primaryText} />
-                    <Text style={styles.retryBtnText}>Tekrar Dene</Text>
+                    <Text style={styles.retryBtnText}>{pick('Tekrar Dene', 'Try Again')}</Text>
                   </TouchableOpacity>
                 </View>
               ) : nonEmptyMeals.length === 0 ? (
@@ -2564,13 +2777,22 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   <Ionicons name="restaurant-outline" size={24} color={colors.textMuted} />
                   <Text style={styles.stateTitle}>
                     {isToday
-                      ? 'Bugün henüz besin kaydı yok'
-                      : `${dayStepperLabel.label} için besin kaydı yok`}
+                      ? pick('Bugün henüz besin kaydı yok', 'No food logged today')
+                      : pick(
+                          `${dayStepperLabel.label} için besin kaydı yok`,
+                          `No food logged for ${dayStepperLabel.label}`
+                        )}
                   </Text>
                   <Text style={styles.stateSub}>
                     {isToday
-                      ? 'Yukarıya yediklerini yaz veya dünün öğününü tek dokunuşla kopyala.'
-                      : 'Geçmiş güne kayıt eklerken onay istenir; mevcut kayıtları düzenleyebilirsin.'}
+                      ? pick(
+                          'Yukarıya yediklerini yaz veya dünün öğününü tek dokunuşla kopyala.',
+                          "Type what you ate above or copy yesterday's meal with one tap."
+                        )
+                      : pick(
+                          'Geçmiş güne kayıt eklerken onay istenir; mevcut kayıtları düzenleyebilirsin.',
+                          'Adding to a past day asks for confirmation; existing entries can be edited freely.'
+                        )}
                   </Text>
                 </View>
               ) : (
@@ -2607,13 +2829,16 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
             >
               <View style={styles.quickAddSheetHeader}>
                 <Text style={styles.quickAddSheetTitle}>
-                  {MEAL_META[selectedMeal].label} · Besin Ekle
+                  {pick(
+                    `${getMealMetaLabel(selectedMeal, language)} · Besin Ekle`,
+                    `${getMealMetaLabel(selectedMeal, language)} · Add Food`
+                  )}
                 </Text>
                 <TouchableOpacity
                   style={styles.quickAddCloseBtn}
                   onPress={() => setIsQuickAddModalOpen(false)}
                   accessibilityRole="button"
-                  accessibilityLabel="Hızlı ekleme penceresini kapat"
+                  accessibilityLabel={pick('Hızlı ekleme penceresini kapat', 'Close quick-add sheet')}
                 >
                   <Ionicons name="close" size={20} color={colors.textSecondary} />
                 </TouchableOpacity>
@@ -2713,10 +2938,10 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
           <CustomAlertModal
             visible={confirmCopy !== null}
             type="danger"
-            title={confirmCopy?.title ?? 'Kaydı sil?'}
+            title={confirmCopy?.title ?? pick('Kaydı sil?', 'Delete entry?')}
             message={confirmCopy?.message}
-            confirmText="Sil"
-            cancelText="Vazgeç"
+            confirmText={pick('Sil', 'Delete')}
+            cancelText={pick('Vazgeç', 'Cancel')}
             onConfirm={handleConfirmDeleteEntry}
             onCancel={() => setPendingDeleteEntry(null)}
           />
@@ -2760,7 +2985,7 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
                   onPress={dismissUndoSnackbar}
                   activeOpacity={0.75}
                   accessibilityRole="button"
-                  accessibilityLabel="Bildirimi kapat"
+                  accessibilityLabel={pick('Bildirimi kapat', 'Dismiss notification')}
                   testID="nutrition-undo-toast-dismiss"
                 >
                   <Ionicons
@@ -2880,10 +3105,13 @@ export const NutritionTab: React.FC<NutritionTabProps> = ({
       <CustomAlertModal
         visible={pendingPastDayAdd !== null}
         type="warning"
-        title="Geçmiş güne kayıt ekle"
-        message={`${dayStepperLabel.label} (${dayStepperLabel.dateLabel}) gününe yeni kayıt eklemek üzeresin. Emin misin?`}
-        confirmText="Ekle"
-        cancelText="Vazgeç"
+        title={pick('Geçmiş güne kayıt ekle', 'Add entry to past day')}
+        message={pick(
+          `${dayStepperLabel.label} (${dayStepperLabel.dateLabel}) gününe yeni kayıt eklemek üzeresin. Emin misin?`,
+          `You are about to add an entry to ${dayStepperLabel.label} (${dayStepperLabel.dateLabel}). Continue?`
+        )}
+        confirmText={pick('Ekle', 'Add')}
+        cancelText={pick('Vazgeç', 'Cancel')}
         onConfirm={() => {
           const action = pendingPastDayAdd?.run;
           setPendingPastDayAdd(null);
@@ -4107,8 +4335,6 @@ interface DatePickerSheetProps {
   insetsBottom: number;
 }
 
-const DP_WEEKDAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'] as const;
-
 const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
   visible,
   selectedDate,
@@ -4120,6 +4346,9 @@ const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
   styles,
   insetsBottom,
 }) => {
+  const { pick, locale, language } = useI18n();
+  const weekdays = useMemo(() => getWeekdaysShortMonFirst(language), [language]);
+  const monthsShort = useMemo(() => getMonthsShort(language), [language]);
   const initialMonth = useMemo(() => {
     const parts = parseCalendarDateString(selectedDate);
     return { year: parts.year, month: parts.month };
@@ -4133,7 +4362,7 @@ const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
   if (!visible) return null;
 
   const cells = buildMonthCalendarGrid(view.year, view.month);
-  const monthLabel = `${TURKISH_SHORT_MONTHS[view.month - 1] ?? ''} ${view.year}`;
+  const monthLabel = `${monthsShort[view.month - 1] ?? ''} ${view.year}`;
 
   const stepMonth = (delta: number) => {
     setView(prev => {
@@ -4155,7 +4384,7 @@ const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
               onPress={() => stepMonth(-1)}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel="Önceki ay"
+              accessibilityLabel={pick('Önceki ay', 'Previous month')}
             >
               <Ionicons name="chevron-back" size={16} color={colors.textPrimary} />
             </TouchableOpacity>
@@ -4165,14 +4394,14 @@ const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
               onPress={() => stepMonth(1)}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel="Sonraki ay"
+              accessibilityLabel={pick('Sonraki ay', 'Next month')}
             >
               <Ionicons name="chevron-forward" size={16} color={colors.textPrimary} />
             </TouchableOpacity>
           </View>
 
           <View style={styles.dpWeekdayRow}>
-            {DP_WEEKDAYS.map(day => (
+            {weekdays.map(day => (
               <Text key={day} style={styles.dpWeekday}>
                 {day}
               </Text>
@@ -4222,14 +4451,16 @@ const DatePickerSheet: React.FC<DatePickerSheetProps> = ({
 
           <View style={styles.dpFooterRow}>
             <TouchableOpacity style={styles.dpFooterBtn} onPress={onClose} activeOpacity={0.8}>
-              <Text style={styles.dpFooterText}>Kapat</Text>
+              <Text style={styles.dpFooterText}>{pick('Kapat', 'Close')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.dpFooterBtn, styles.dpFooterBtnPrimary]}
               onPress={onToday}
               activeOpacity={0.85}
             >
-              <Text style={[styles.dpFooterText, styles.dpFooterTextPrimary]}>Bugün</Text>
+              <Text style={[styles.dpFooterText, styles.dpFooterTextPrimary]}>
+                {pick('Bugün', 'Today')}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>

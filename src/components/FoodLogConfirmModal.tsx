@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
+import { AppLanguage, translateMealType, useI18n } from '../i18n';
 import {
   COMPOSER_MEAL_ORDER,
   COMPOSER_MIN_TOUCH_TARGET,
@@ -47,18 +48,26 @@ import {
   undoCommittedConfirmItems,
   updateConfirmItemAmount,
 } from '../services/fatsecret';
-import { SHORT_MEAL_LABELS } from './FoodLogComposer';
 import { FoodLogItemRow } from './FoodLogItemRow';
 import { FoodSearchFallbackModal } from './FoodSearchFallbackModal';
 
-const FULL_MEAL_LABELS: Record<MealType, string> = {
-  Breakfast: 'Kahvaltı',
-  Lunch: 'Öğle Yemeği',
-  Dinner: 'Akşam Yemeği',
-  Other: 'Ara Öğün',
-};
+function getFullMealLabel(meal: MealType, language: AppLanguage): string {
+  if (language === 'en') {
+    if (meal === 'Breakfast') return 'Breakfast';
+    if (meal === 'Lunch') return 'Lunch';
+    if (meal === 'Dinner') return 'Dinner';
+    return 'Snack';
+  }
+  if (meal === 'Breakfast') return 'Kahvaltı';
+  if (meal === 'Lunch') return 'Öğle Yemeği';
+  if (meal === 'Dinner') return 'Akşam Yemeği';
+  return 'Ara Öğün';
+}
 
-function formatTurkishFractionCount(total: number, part: number): string {
+function formatFractionCount(total: number, part: number, language: AppLanguage): string {
+  if (language === 'en') {
+    return `${part} of ${total} items logged`;
+  }
   const lastDigit = Math.abs(part) % 10;
   let suffix = "'i";
   if (lastDigit === 2 || lastDigit === 7) suffix = "'si";
@@ -73,12 +82,12 @@ function formatMacro(value: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
 }
 
-function toDisplayTitleCase(value: string): string {
+function toDisplayTitleCase(value: string, locale: string): string {
   return value
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map(word => word.charAt(0).toLocaleUpperCase('tr-TR') + word.slice(1))
+    .map(word => word.charAt(0).toLocaleUpperCase(locale) + word.slice(1))
     .join(' ');
 }
 
@@ -134,6 +143,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
   onSaveRawDraft,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -209,7 +219,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
       getConfirmPrimaryCta(phase, items, {
         isConfigError: errorCopy?.isConfigError ?? false,
       }),
-    [phase, items, errorCopy]
+    [phase, items, errorCopy, language]
   );
 
   const isLocked =
@@ -381,9 +391,12 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
         onDismiss(null);
       } else {
         setErrorCopy({
-          title: 'Bazı kayıtlar geri alınamadı',
-          body: `${result.deletedCount} kayıt silindi, ${result.failedDeleteCount} kayıt silinemedi. Günlüğü yenileyip kontrol et.`,
-          rowBadge: 'Geri alma hatası',
+          title: pick('Bazı kayıtlar geri alınamadı', 'Some entries could not be undone'),
+          body: pick(
+            `${result.deletedCount} kayıt silindi, ${result.failedDeleteCount} kayıt silinemedi. Günlüğü yenileyip kontrol et.`,
+            `${result.deletedCount} entries deleted, ${result.failedDeleteCount} could not be deleted. Refresh the diary and check.`
+          ),
+          rowBadge: pick('Geri alma hatası', 'Undo error'),
           isAuthError: false,
           isConfigError: false,
           isRateLimited: false,
@@ -393,7 +406,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
     } finally {
       setIsUndoing(false);
     }
-  }, [isUndoing, items, date, client, onDiaryUpdated, onDismiss]);
+  }, [isUndoing, items, date, client, onDiaryUpdated, onDismiss, pick]);
 
   const handlePrimaryPress = useCallback(() => {
     Keyboard.dismiss();
@@ -492,10 +505,10 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
       const rawBrand =
         targetItem.clause.matchedBrand ||
         rawDisplay.split(/\s+/).filter(Boolean)[0] ||
-        'Özel';
+        pick('Özel', 'Custom');
 
-      const displayName = toDisplayTitleCase(rawDisplay);
-      const brandName = toDisplayTitleCase(rawBrand);
+      const displayName = toDisplayTitleCase(rawDisplay, locale);
+      const brandName = toDisplayTitleCase(rawBrand, locale);
 
       const saved = await bindCustomFoodToCandidate({
         displayName,
@@ -513,44 +526,63 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
       );
       if (hydratedCustom) {
         setItems(prev => replaceConfirmItemCandidate(prev, itemId, hydratedCustom));
-        setCustomSavedNotice(CUSTOM_FOOD_UI_COPY.savedNotice);
+        setCustomSavedNotice(pick(CUSTOM_FOOD_UI_COPY.savedNotice, 'Custom food saved.'));
       }
     },
-    [items, cachedClient]
+    [items, cachedClient, locale, pick]
   );
+
+  const mealFullLabel = getFullMealLabel(meal, language);
 
   // Duplicate warning banner copy (exact Turkish copy from UI spec §4.2)
   const duplicateBannerBody = useMemo(() => {
     if (phase !== 'DUPLICATE_WARNING') return null;
     const dupItems = visibleItems.filter(i => Boolean(i.duplicateMatch));
-    const mealName = FULL_MEAL_LABELS[meal];
+    const mealName = getFullMealLabel(meal, language);
     if (dupItems.length === visibleItems.length && dupItems.length > 0) {
-      return `Bu öğeler ${mealName} öğününde zaten kayıtlı görünüyor. Çift kayıt eklemek istiyor musun?`;
+      return pick(
+        `Bu öğeler ${mealName} öğününde zaten kayıtlı görünüyor. Çift kayıt eklemek istiyor musun?`,
+        `These items already appear logged in ${mealName}. Do you want to add duplicates?`
+      );
     }
     const first = dupItems[0];
     if (first) {
       const cand = first.candidates[first.selectedCandidateIndex];
       const name = cand?.name ?? first.clause.foodName;
       const amt = formatConfirmItemAmount(first, cand);
-      return `${mealName} öğününde "${name} (${amt})" zaten kayıtlı. İşaretli ${
-        dupItems.length === 1 ? 'öğe atlanacak' : 'öğeler atlanacak'
-      }; istersen yine de ekleyebilirsin.`;
+      return pick(
+        `${mealName} öğününde "${name} (${amt})" zaten kayıtlı. İşaretli ${
+          dupItems.length === 1 ? 'öğe atlanacak' : 'öğeler atlanacak'
+        }; istersen yine de ekleyebilirsin.`,
+        `"${name} (${amt})" is already logged in ${mealName}. Highlighted ${
+          dupItems.length === 1 ? 'item will be skipped' : 'items will be skipped'
+        }; you can still add ${dupItems.length === 1 ? 'it' : 'them'} if you want.`
+      );
     }
-    return `${mealName} öğününde benzer kayıt zaten var.`;
-  }, [phase, visibleItems, meal]);
+    return pick(
+      `${mealName} öğününde benzer kayıt zaten var.`,
+      `A similar entry already exists in ${mealName}.`
+    );
+  }, [phase, visibleItems, meal, language, pick]);
 
   const footerHint = useMemo(() => {
     if (phase === 'WRITING') {
-      return "FatSecret'a sırayla kaydediliyor…";
+      return pick("FatSecret'a sırayla kaydediliyor…", 'Saving to FatSecret…');
     }
     if (phase === 'CHECKING_DUPLICATES') {
-      return 'Günlükteki mevcut kayıtlar kontrol ediliyor…';
+      return pick(
+        'Günlükteki mevcut kayıtlar kontrol ediliyor…',
+        'Checking existing diary entries…'
+      );
     }
     if (phase === 'REVIEWING' && counts.needsReviewCount > 0) {
-      return 'Vurgulanan öğeleri kontrol et veya doğrudan kaydet.';
+      return pick(
+        'Vurgulanan öğeleri kontrol et veya doğrudan kaydet.',
+        'Review highlighted items or save directly.'
+      );
     }
     return null;
-  }, [phase, counts.needsReviewCount]);
+  }, [phase, counts.needsReviewCount, pick]);
 
   const hasResolvedQueueableItems = useMemo(
     () => buildQueuedPayloadsFromConfirmItems(items, date, meal).length > 0,
@@ -599,10 +631,13 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   activeOpacity={0.75}
                   hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
                   accessibilityRole="button"
-                  accessibilityLabel={`Öğün seçimi: ${FULL_MEAL_LABELS[meal]}`}
+                  accessibilityLabel={pick(
+                    `Öğün seçimi: ${mealFullLabel}`,
+                    `Meal selection: ${mealFullLabel}`
+                  )}
                 >
                   <Text style={styles.mealChipText} numberOfLines={1} ellipsizeMode="tail">
-                    {FULL_MEAL_LABELS[meal]} · {isToday ? 'Bugün' : date}
+                    {mealFullLabel} · {isToday ? pick('Bugün', 'Today') : date}
                   </Text>
                   {canChangeMeal ? (
                     <Ionicons
@@ -621,7 +656,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   style={[styles.closeBtn, isLocked && { opacity: 0.35 }]}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                   accessibilityRole="button"
-                  accessibilityLabel="Onay penceresini kapat"
+                  accessibilityLabel={pick('Onay penceresini kapat', 'Close review sheet')}
                 >
                   <Ionicons
                     name="close"
@@ -663,7 +698,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                           numberOfLines={1}
                           ellipsizeMode="tail"
                         >
-                          {SHORT_MEAL_LABELS[m]}
+                          {translateMealType(m.toLowerCase(), language)}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -676,7 +711,10 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                 style={styles.totalsRow}
                 accessibilityRole="summary"
                 accessibilityLiveRegion="polite"
-                accessibilityLabel={`Toplam ${totals.calories} kalori, ${formatMacro(totals.protein)} gram protein, ${formatMacro(totals.carbs)} gram karbonhidrat, ${formatMacro(totals.fat)} gram yağ`}
+                accessibilityLabel={pick(
+                  `Toplam ${totals.calories} kalori, ${formatMacro(totals.protein)} gram protein, ${formatMacro(totals.carbs)} gram karbonhidrat, ${formatMacro(totals.fat)} gram yağ`,
+                  `Total ${totals.calories} calories, ${formatMacro(totals.protein)} grams protein, ${formatMacro(totals.carbs)} grams carbs, ${formatMacro(totals.fat)} grams fat`
+                )}
               >
                 <View style={styles.totalKcalGroup}>
                   <Text style={styles.totalKcalValue}>{totals.calories}</Text>
@@ -691,12 +729,12 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   </View>
                   <View style={[styles.macroPill, { backgroundColor: colors.pastel.amberBg }]}>
                     <Text style={[styles.macroPillText, { color: colors.pastel.amber }]}>
-                      K {formatMacro(totals.carbs)}g
+                      {pick('K', 'C')} {formatMacro(totals.carbs)}g
                     </Text>
                   </View>
                   <View style={[styles.macroPill, { backgroundColor: colors.pastel.roseBg }]}>
                     <Text style={[styles.macroPillText, { color: colors.pastel.rose }]}>
-                      Y {formatMacro(totals.fat)}g
+                      {pick('Y', 'F')} {formatMacro(totals.fat)}g
                     </Text>
                   </View>
                 </View>
@@ -755,7 +793,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   />
                   <View style={styles.alertBannerTextCol}>
                     <Text style={[styles.alertBannerTitle, { color: colors.pastel.green }]}>
-                      {CUSTOM_FOOD_UI_COPY.badgeLabel}
+                      {pick(CUSTOM_FOOD_UI_COPY.badgeLabel, 'Custom')}
                     </Text>
                     <Text style={styles.alertBannerBody}>{customSavedNotice}</Text>
                   </View>
@@ -784,7 +822,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   />
                   <View style={styles.alertBannerTextCol}>
                     <Text style={[styles.alertBannerTitle, { color: colors.pastel.amber }]}>
-                      Benzer kayıt bugün zaten var
+                      {pick('Benzer kayıt bugün zaten var', 'Similar entry already logged today')}
                     </Text>
                     <Text style={styles.alertBannerBody}>{duplicateBannerBody}</Text>
                   </View>
@@ -813,15 +851,23 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   />
                   <View style={styles.alertBannerTextCol}>
                     <Text style={[styles.alertBannerTitle, { color: colors.pastel.rose }]}>
-                      {formatTurkishFractionCount(
+                      {formatFractionCount(
                         counts.writtenCount + counts.failedCount,
-                        counts.writtenCount
+                        counts.writtenCount,
+                        language
                       )}
                     </Text>
                     <Text style={styles.alertBannerBody}>
-                      {counts.failedCount} öğe FatSecret&apos;a yazılamadı. Kaydedilenler
-                      günlüğüne eklendi; yalnızca kalan{' '}
-                      {counts.failedCount === 1 ? 'öğe' : 'öğeler'} tekrar denenecek.
+                      {pick(
+                        `${counts.failedCount} öğe FatSecret'a yazılamadı. Kaydedilenler günlüğüne eklendi; yalnızca kalan ${
+                          counts.failedCount === 1 ? 'öğe' : 'öğeler'
+                        } tekrar denenecek.`,
+                        `${counts.failedCount} ${
+                          counts.failedCount === 1 ? 'item' : 'items'
+                        } could not be saved to FatSecret. Saved items are in your diary; only the remaining ${
+                          counts.failedCount === 1 ? 'item' : 'items'
+                        } will be retried.`
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -849,11 +895,13 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                   />
                   <View style={styles.alertBannerTextCol}>
                     <Text style={[styles.alertBannerTitle, { color: colors.pastel.amber }]}>
-                      Kaydedildi (günlük yenilenemedi)
+                      {pick('Kaydedildi (günlük yenilenemedi)', 'Saved (diary refresh failed)')}
                     </Text>
                     <Text style={styles.alertBannerBody}>
-                      Kayıtlar FatSecret&apos;a yazıldı ancak güncel günlük henüz okunamadı.
-                      Yenile düğmesine dokunarak son halini getirebilirsin.
+                      {pick(
+                        "Kayıtlar FatSecret'a yazıldı ancak güncel günlük henüz okunamadı. Yenile düğmesine dokunarak son halini getirebilirsin.",
+                        'Entries were saved to FatSecret, but the updated diary could not be loaded yet. Tap Refresh to fetch the latest state.'
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -890,10 +938,15 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
 
               {/* Main Content: Loading vs Item List */}
               {phase === 'PARSING_AND_RESOLVING' ? (
-                <View style={styles.skeletonWrap} accessibilityLabel="Öğün çözümleniyor">
+                <View
+                  style={styles.skeletonWrap}
+                  accessibilityLabel={pick('Öğün çözümleniyor', 'Analyzing meal')}
+                >
                   <View style={styles.skeletonStatusRow}>
                     <ActivityIndicator size="small" color={colors.primary} />
-                    <Text style={styles.loadingTitle}>Öğün çözümleniyor…</Text>
+                    <Text style={styles.loadingTitle}>
+                      {pick('Öğün çözümleniyor…', 'Analyzing meal…')}
+                    </Text>
                   </View>
                   {[0, 1].map(idx => (
                     <View key={idx} style={styles.skeletonRowCard}>
@@ -911,7 +964,10 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
               ) : visibleItems.length === 0 ? (
                 <View style={styles.loadingState}>
                   <Text style={styles.loadingSub}>
-                    Gösterilecek öğe kalmadı. Metni düzenleyip tekrar deneyebilirsin.
+                    {pick(
+                      'Gösterilecek öğe kalmadı. Metni düzenleyip tekrar deneyebilirsin.',
+                      'No items left to show. You can edit the text and try again.'
+                    )}
                   </Text>
                 </View>
               ) : (
@@ -979,7 +1035,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                       hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.ghostBtnText}>Şimdilik kapat</Text>
+                      <Text style={styles.ghostBtnText}>{pick('Şimdilik kapat', 'Close for now')}</Text>
                     </TouchableOpacity>
 
                     {counts.writtenCount > 0 ? (
@@ -991,7 +1047,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                         accessibilityRole="button"
                       >
                         <Text style={[styles.ghostBtnText, { color: colors.pastel.rose }]}>
-                          {isUndoing ? 'Geri alınıyor…' : 'Kaydedilenleri geri al'}
+                          {isUndoing ? pick('Geri alınıyor…', 'Undoing…') : pick('Kaydedilenleri geri al', 'Undo saved items')}
                         </Text>
                       </TouchableOpacity>
                     ) : null}
@@ -1004,7 +1060,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                         hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                         accessibilityRole="button"
                       >
-                        <Text style={styles.ghostBtnText}>Sıraya al</Text>
+                        <Text style={styles.ghostBtnText}>{pick('Sıraya al', 'Queue for later')}</Text>
                       </TouchableOpacity>
                     ) : null}
                   </>
@@ -1017,7 +1073,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                       hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                       accessibilityRole="button"
                     >
-                      <Text style={styles.ghostBtnText}>Vazgeç</Text>
+                      <Text style={styles.ghostBtnText}>{pick('Vazgeç', 'Cancel')}</Text>
                     </TouchableOpacity>
 
                     {errorCopy?.isNetworkOrTimeout ? (
@@ -1029,7 +1085,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                           hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                           accessibilityRole="button"
                         >
-                          <Text style={styles.ghostBtnText}>Sıraya al</Text>
+                          <Text style={styles.ghostBtnText}>{pick('Sıraya al', 'Queue for later')}</Text>
                         </TouchableOpacity>
                       ) : rawText.trim().length > 0 ? (
                         <TouchableOpacity
@@ -1039,7 +1095,9 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                           hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                           accessibilityRole="button"
                         >
-                          <Text style={styles.ghostBtnText}>Taslak olarak sakla</Text>
+                          <Text style={styles.ghostBtnText}>
+                            {pick('Taslak olarak sakla', 'Save as draft')}
+                          </Text>
                         </TouchableOpacity>
                       ) : null
                     ) : null}
@@ -1066,7 +1124,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.ghostBtnText}>Kapat</Text>
+                    <Text style={styles.ghostBtnText}>{pick('Kapat', 'Close')}</Text>
                   </TouchableOpacity>
                 ) : (
                   <TouchableOpacity
@@ -1076,7 +1134,7 @@ export const FoodLogConfirmModal: React.FC<FoodLogConfirmModalProps> = ({
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
                   >
-                    <Text style={styles.ghostBtnText}>Vazgeç</Text>
+                    <Text style={styles.ghostBtnText}>{pick('Vazgeç', 'Cancel')}</Text>
                   </TouchableOpacity>
                 )}
               </View>

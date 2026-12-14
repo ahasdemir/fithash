@@ -8,6 +8,7 @@
  * - one-shot composer auto-focus handoff when navigating from Home's "+ Ekle".
  */
 
+import { pick } from '../../i18n/core';
 import { formatLocalTimeHM } from './date';
 import { TurkishErrorCopy, mapFatSecretErrorToTurkish } from './logQueue';
 import { DiaryDay } from './types';
@@ -59,13 +60,13 @@ export interface DiaryViewState {
   isUnverified: boolean;
   /** Cached diary is displayed because the refresh failed. */
   isOffline: boolean;
-  /** Turkish copy for the failure; ALWAYS preserved when `isOffline` is true. */
+  /** Localized copy for the failure; ALWAYS preserved when `isOffline` is true. */
   errorCopy: TurkishErrorCopy | null;
   /** Auth failures need reconnection, not a plain retry. */
   isAuthError: boolean;
-  /** Compact opaque label, e.g. `Çevrimdışı · son güncelleme 14:32`. */
+  /** Compact opaque label, e.g. `Çevrimdışı · son güncelleme 14:32` / `Offline · last sync 14:32`. */
   offlineLabel: string | null;
-  /** Banner text, e.g. `FatSecret sunucusuna ulaşılamadı. ... Önbellekteki gün gösteriliyor.` */
+  /** Banner text, e.g. `FatSecret sunucusuna ulaşılamadı...`. */
   offlineBannerText: string | null;
   /** Label for the retry control. */
   retryLabel: string;
@@ -98,11 +99,16 @@ export function deriveDiaryViewState(input: DiaryViewStateInput): DiaryViewState
 
   const syncLabel =
     lastSyncedAt && lastSyncedAt > 0
-      ? `son güncelleme ${formatLocalTimeHM(new Date(lastSyncedAt))}`
-      : 'son güncelleme bilinmiyor';
+      ? pick(
+          `son güncelleme ${formatLocalTimeHM(new Date(lastSyncedAt))}`,
+          `last sync ${formatLocalTimeHM(new Date(lastSyncedAt))}`
+        )
+      : pick('son güncelleme bilinmiyor', 'last sync unknown');
 
   const isAuthError = Boolean(errorCopy?.isAuthError);
-  const offlineStateLabel = isAuthError ? 'Oturum süresi doldu' : 'Çevrimdışı';
+  const offlineStateLabel = isAuthError
+    ? pick('Oturum süresi doldu', 'Session expired')
+    : pick('Çevrimdışı', 'Offline');
 
   return {
     isUnverified,
@@ -111,7 +117,9 @@ export function deriveDiaryViewState(input: DiaryViewStateInput): DiaryViewState
     isAuthError,
     offlineLabel: isOffline ? `${offlineStateLabel} · ${syncLabel}` : null,
     offlineBannerText: isOffline && errorCopy ? errorCopy.title : null,
-    retryLabel: isAuthError ? 'Yeniden bağlan' : 'Yenile',
+    retryLabel: isAuthError
+      ? pick('Yeniden bağlan', 'Reconnect')
+      : pick('Yenile', 'Refresh'),
     retryOpensSettings: isAuthError,
   };
 }
@@ -137,7 +145,7 @@ function positiveOrNull(value: unknown): number | null {
 
 /**
  * Reads nutrition targets from app settings. Absent values stay `null` so the UI can
- * show a "Hedef belirle" affordance instead of judging the user against a guess.
+ * show a "Hedef belirle" / "Set goal" affordance instead of judging the user against a guess.
  */
 export function resolveNutritionTargets(
   settings: NutritionTargetSettings | null | undefined

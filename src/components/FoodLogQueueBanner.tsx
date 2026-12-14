@@ -8,14 +8,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { useI18n } from '../i18n';
 import { MealType, OfflineQueueRecord } from '../services/fatsecret';
-
-const FULL_MEAL_LABELS: Record<MealType, string> = {
-  Breakfast: 'Kahvaltı',
-  Lunch: 'Öğle Yemeği',
-  Dinner: 'Akşam Yemeği',
-  Other: 'Ara Öğün',
-};
 
 export interface FoodLogQueueBannerProps {
   records: readonly OfflineQueueRecord[];
@@ -33,7 +27,18 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
   onDeleteRecord,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const fullMealLabels: Record<MealType, string> = useMemo(
+    () => ({
+      Breakfast: pick('Kahvaltı', 'Breakfast'),
+      Lunch: pick('Öğle Yemeği', 'Lunch'),
+      Dinner: pick('Akşam Yemeği', 'Dinner'),
+      Other: pick('Ara Öğün', 'Snack'),
+    }),
+    [pick]
+  );
 
   if (records.length === 0) return null;
 
@@ -48,8 +53,8 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
 
   const totalResolvedItems = resolvedBatches.reduce((sum, b) => sum + b.items.length, 0);
   const primaryBatchMeal = resolvedBatches[0]
-    ? FULL_MEAL_LABELS[resolvedBatches[0].meal]
-    : 'Öğün';
+    ? fullMealLabels[resolvedBatches[0].meal]
+    : pick('Öğün', 'Meal');
 
   return (
     <View style={styles.stack}>
@@ -67,10 +72,18 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
             </View>
             <View style={styles.textCol}>
               <Text style={styles.title}>
-                Gönderilmeyi bekleyen {totalResolvedItems} kayıt var
+                {pick(
+                  `Gönderilmeyi bekleyen ${totalResolvedItems} kayıt var`,
+                  totalResolvedItems === 1
+                    ? '1 entry pending sync'
+                    : `${totalResolvedItems} entries pending sync`
+                )}
               </Text>
               <Text style={styles.subtitle}>
-                Bağlantı gelince {primaryBatchMeal} olarak otomatik gönderilecek.
+                {pick(
+                  `Bağlantı gelince ${primaryBatchMeal} olarak otomatik gönderilecek.`,
+                  `Will auto-sync to ${primaryBatchMeal} once back online.`
+                )}
               </Text>
             </View>
           </View>
@@ -82,12 +95,15 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
               disabled={isFlushing}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel="Bekleyen kayıtları şimdi göndermeyi dene"
+              accessibilityLabel={pick(
+                'Bekleyen kayıtları şimdi göndermeyi dene',
+                'Try syncing pending entries now'
+              )}
             >
               {isFlushing ? (
                 <ActivityIndicator size="small" color={colors.textPrimary} />
               ) : (
-                <Text style={styles.actionBtnText}>Şimdi dene</Text>
+                <Text style={styles.actionBtnText}>{pick('Şimdi dene', 'Try now')}</Text>
               )}
             </TouchableOpacity>
 
@@ -99,9 +115,9 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
               disabled={isFlushing}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityRole="button"
-              accessibilityLabel="Bekleyen kayıtları sil"
+              accessibilityLabel={pick('Bekleyen kayıtları sil', 'Delete pending entries')}
             >
-              <Text style={styles.ghostDeleteText}>Sil</Text>
+              <Text style={styles.ghostDeleteText}>{pick('Sil', 'Delete')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -125,9 +141,14 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
                 />
               </View>
               <View style={styles.textCol}>
-                <Text style={styles.title}>Çevrimdışı taslak bekliyor</Text>
+                <Text style={styles.title}>
+                  {pick('Çevrimdışı taslak bekliyor', 'Offline draft pending')}
+                </Text>
                 <Text style={styles.subtitle} numberOfLines={2}>
-                  &quot;{snippet}&quot; · Bağlantı gelince onaylayıp kaydedebilirsin.
+                  {pick(
+                    `"${snippet}" · Bağlantı gelince onaylayıp kaydedebilirsin.`,
+                    `"${snippet}" · Review and log once back online.`
+                  )}
                 </Text>
               </View>
             </View>
@@ -138,9 +159,9 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
                 onPress={() => onOpenDraft(draft)}
                 activeOpacity={0.75}
                 accessibilityRole="button"
-                accessibilityLabel="Çevrimdışı taslağı onayla"
+                accessibilityLabel={pick('Çevrimdışı taslağı onayla', 'Review offline draft')}
               >
-                <Text style={styles.actionBtnText}>Onayla</Text>
+                <Text style={styles.actionBtnText}>{pick('Onayla', 'Review')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -148,9 +169,9 @@ export const FoodLogQueueBanner: React.FC<FoodLogQueueBannerProps> = ({
                 onPress={() => onDeleteRecord(draft.id)}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
-                accessibilityLabel="Taslağı sil"
+                accessibilityLabel={pick('Taslağı sil', 'Delete draft')}
               >
-                <Text style={styles.ghostDeleteText}>Sil</Text>
+                <Text style={styles.ghostDeleteText}>{pick('Sil', 'Delete')}</Text>
               </TouchableOpacity>
             </View>
           </View>

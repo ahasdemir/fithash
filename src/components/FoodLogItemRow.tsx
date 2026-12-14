@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { AppLanguage, useI18n } from '../i18n';
 import {
   COMPOSER_MIN_TOUCH_TARGET,
   CUSTOM_FOOD_TYPE,
@@ -25,7 +26,11 @@ import {
   resolveConfirmRangeBoundValue,
   unitDisplayLabel,
 } from '../services/fatsecret';
-import { FoodCandidateChips, getQualifierColors } from './FoodCandidateChips';
+import {
+  FoodCandidateChips,
+  getQualifierColors,
+  localizeQualifierLabel,
+} from './FoodCandidateChips';
 
 export interface FoodLogItemRowProps {
   item: ConfirmItem;
@@ -55,6 +60,26 @@ function formatMacro(value: number): string {
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
 }
 
+const REVIEW_REASON_EN_MAP: Record<string, string> = {
+  'Eşleşme yok': 'No match',
+  'Geçersiz miktar': 'Invalid amount',
+  'Miktarı doğrula': 'Verify amount',
+  'Yüksek miktar': 'High amount',
+  'Marka eşleşmedi': 'Brand mismatch',
+  'Kuru / pişmiş?': 'Dry or cooked?',
+  'Pişmiş / çiğ?': 'Cooked or raw?',
+  'Kalori farkı': 'Calorie mismatch',
+  'Porsiyon bilgisi eksik': 'Missing serving',
+};
+
+function localizeReviewReasonLabel(
+  label: string | undefined,
+  language: AppLanguage
+): string | undefined {
+  if (!label || language === 'tr') return label;
+  return REVIEW_REASON_EN_MAP[label] ?? label;
+}
+
 export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
   item,
   isDuplicatePhase = false,
@@ -68,6 +93,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
   onSaveCustomBrand,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const candidate = item.candidates[item.selectedCandidateIndex];
@@ -116,8 +142,9 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
 
   const humanServingLabel = useMemo(() => {
     const raw = formatResolvedServingHumanLabel(candidate, item.servingAssumption);
-    return raw ? localizeServingDescription(raw) : null;
-  }, [candidate, item.servingAssumption]);
+    if (!raw) return null;
+    return language === 'tr' ? localizeServingDescription(raw) : raw;
+  }, [candidate, item.servingAssumption, language]);
 
   const countConversionHint = useMemo(
     () => formatConfirmItemConversionHint(item, candidate),
@@ -137,7 +164,9 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         ? item.clause.isLiquid || (candidate?.isMlBased && !candidate.supportsGrams)
           ? 'ml'
           : 'g'
-        : unitDisplayLabel(item.servingAssumption?.unitLabel || item.clause.unit) || 'porsiyon';
+        : language === 'tr'
+          ? unitDisplayLabel(item.servingAssumption?.unitLabel || item.clause.unit) || 'porsiyon'
+          : item.servingAssumption?.unitLabel || item.clause.unit || 'serving';
 
     const bounds: Array<{
       bound: 'min' | 'midpoint' | 'max';
@@ -155,11 +184,14 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         bound,
         rawValue,
         resolvedAmount,
-        label: bound === 'midpoint' ? `${baseLabel} (orta)` : baseLabel,
+        label:
+          bound === 'midpoint'
+            ? pick(`${baseLabel} (orta)`, `${baseLabel} (mid)`)
+            : baseLabel,
       });
     }
     return bounds.length >= 2 ? bounds : null;
-  }, [item, candidate]);
+  }, [item, candidate, language, pick]);
 
   if (item.status === 'removed') {
     return null;
@@ -211,13 +243,13 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             {isCustomWritten ? (
               <View style={[styles.statusPill, { backgroundColor: colors.pastel.lavenderBg }]}>
                 <Text style={[styles.statusPillText, { color: colors.pastel.lavender }]}>
-                  {CUSTOM_FOOD_UI_COPY.badgeLabel}
+                  {pick(CUSTOM_FOOD_UI_COPY.badgeLabel, 'Custom')}
                 </Text>
               </View>
             ) : null}
             <View style={[styles.statusPill, { backgroundColor: colors.pastel.greenBg }]}>
               <Text style={[styles.statusPillText, { color: colors.pastel.green }]}>
-                Kaydedildi
+                {pick('Kaydedildi', 'Logged')}
               </Text>
             </View>
           </View>
@@ -225,8 +257,8 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         </View>
         <View style={styles.writtenMetaRow}>
           <Text style={styles.mutedMeta}>
-            P {formatMacro(macros.protein)} g · K {formatMacro(macros.carbs)} g · Y{' '}
-            {formatMacro(macros.fat)} g
+            P {formatMacro(macros.protein)} g · {pick('K', 'C')} {formatMacro(macros.carbs)} g ·{' '}
+            {pick('Y', 'F')} {formatMacro(macros.fat)} g
           </Text>
         </View>
       </View>
@@ -237,7 +269,9 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
   if (item.duplicateMatch && (isDuplicatePhase || item.status === 'skipped_duplicate')) {
     const isSkipped = item.status === 'skipped_duplicate';
     const existingServingLabel =
-      localizeServingDescription(item.duplicateMatch.existingServingDescription) || unitLabel;
+      (language === 'tr'
+        ? localizeServingDescription(item.duplicateMatch.existingServingDescription)
+        : (item.duplicateMatch.existingServingDescription ?? '').trim()) || unitLabel;
     return (
       <View
         style={[
@@ -264,7 +298,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         <View style={styles.metaLine}>
           <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
             <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
-              {isSkipped ? 'Zaten kayıtlı' : 'Yine de ekle'}
+              {isSkipped ? pick('Zaten kayıtlı', 'Already logged') : pick('Yine de ekle', 'Add anyway')}
             </Text>
           </View>
           <Text style={styles.kcalText}>{macros.calories} kcal</Text>
@@ -272,7 +306,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
 
         <View style={styles.dupFooterRow}>
           <Text style={styles.mutedMeta} numberOfLines={2}>
-            Günlükte mevcut ({formatMacro(item.duplicateMatch.existingUnits)} × {existingServingLabel})
+            {pick(
+              `Günlükte mevcut (${formatMacro(item.duplicateMatch.existingUnits)} × ${existingServingLabel})`,
+              `Already in diary (${formatMacro(item.duplicateMatch.existingUnits)} × ${existingServingLabel})`
+            )}
           </Text>
           {onToggleSkipDuplicate && isDuplicatePhase ? (
             <TouchableOpacity
@@ -280,15 +317,17 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
               onPress={() => onToggleSkipDuplicate(item.id)}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel={isSkipped ? 'Yine de ekle' : 'Atla'}
+              accessibilityLabel={isSkipped ? pick('Yine de ekle', 'Add anyway') : pick('Atla', 'Skip')}
             >
               <Text style={styles.dupToggleText}>
-                {isSkipped ? 'Yine de ekle' : 'Atla'}
+                {isSkipped ? pick('Yine de ekle', 'Add anyway') : pick('Atla', 'Skip')}
               </Text>
             </TouchableOpacity>
           ) : (
             <View style={[styles.statusPill, { backgroundColor: colors.surfaceSubtle }]}>
-              <Text style={[styles.statusPillText, { color: colors.textMuted }]}>Atlandı</Text>
+              <Text style={[styles.statusPillText, { color: colors.textMuted }]}>
+                {pick('Atlandı', 'Skipped')}
+              </Text>
             </View>
           )}
         </View>
@@ -315,7 +354,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             onPress={() => onRemoveItem(item.id)}
             style={styles.removeBtn}
             accessibilityRole="button"
-            accessibilityLabel={`${item.clause.foodName || item.clause.raw} öğesini listeden çıkar`}
+            accessibilityLabel={pick(
+              `${item.clause.foodName || item.clause.raw} öğesini listeden çıkar`,
+              `Remove ${item.clause.foodName || item.clause.raw} from list`
+            )}
           >
             <Ionicons
               name="close"
@@ -330,21 +372,25 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
         <View style={styles.metaLine}>
           <View style={[styles.statusPill, { backgroundColor: colors.pastel.roseBg }]}>
             <Text style={[styles.statusPillText, { color: colors.pastel.rose }]}>
-              Eşleşme yok
+              {pick('Eşleşme yok', 'No match')}
             </Text>
           </View>
         </View>
 
         <View style={styles.unresolvedActionsRow}>
           <Text style={styles.mutedMeta}>
-            {item.noBrandMatchHint ?? 'FatSecret aramasında uygun besin bulunamadı.'}
+            {language === 'tr'
+              ? item.noBrandMatchHint ?? 'FatSecret aramasında uygun besin bulunamadı.'
+              : item.noBrandMatchHint
+                ? 'No exact brand match found in FatSecret.'
+                : 'No matching food found in FatSecret search.'}
           </Text>
           <TouchableOpacity
             style={styles.manualSearchBtn}
             onPress={() => onOpenManualSearch(item.id)}
             activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityLabel="Başka besin ara"
+            accessibilityLabel={pick('Başka besin ara', 'Search another food')}
           >
             <Ionicons
               name="search-outline"
@@ -353,7 +399,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
               accessible={false}
               importantForAccessibility="no"
             />
-            <Text style={styles.manualSearchBtnText}>Başka ara…</Text>
+            <Text style={styles.manualSearchBtnText}>{pick('Başka ara…', 'Search more…')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -371,8 +417,8 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
     ? { fg: colors.pastel.lavender, bg: colors.pastel.lavenderBg }
     : getQualifierColors(candidate.qualifier.kind, colors);
   const qualifierLabel = isCustomCandidate
-    ? CUSTOM_FOOD_UI_COPY.badgeLabel
-    : candidate.qualifier.label;
+    ? pick(CUSTOM_FOOD_UI_COPY.badgeLabel, 'Custom')
+    : localizeQualifierLabel(candidate.qualifier, language);
 
   const showNoBrandCustomCta =
     !isCustomCandidate &&
@@ -432,7 +478,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             onPress={() => onRemoveItem(item.id)}
             style={styles.removeBtn}
             accessibilityRole="button"
-            accessibilityLabel={`${candidate.name} öğesini listeden çıkar`}
+            accessibilityLabel={pick(
+              `${candidate.name} öğesini listeden çıkar`,
+              `Remove ${candidate.name} from list`
+            )}
           >
             <Ionicons
               name="close"
@@ -451,7 +500,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
           {isNeedsReview && item.reviewReasonLabel ? (
             <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
               <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
-                {item.reviewReasonLabel}
+                {localizeReviewReasonLabel(item.reviewReasonLabel, language)}
               </Text>
             </View>
           ) : (
@@ -464,7 +513,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
           {isServingMode ? (
             <View style={[styles.statusPill, { backgroundColor: colors.pastel.amberBg }]}>
               <Text style={[styles.statusPillText, { color: colors.pastel.amber }]}>
-                Porsiyon bazlı
+                {pick('Porsiyon bazlı', 'Serving-based')}
               </Text>
             </View>
           ) : null}
@@ -491,7 +540,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
       {/* Malformed quantity warning (e.g. "1,2,3") */}
       {item.clause.invalidQuantity ? (
         <Text style={styles.invalidQuantityHint}>
-          &quot;{item.clause.invalidQuantity}&quot; geçerli bir miktar değil; lütfen gram veya porsiyon değerini kontrol et.
+          {pick(
+            `"${item.clause.invalidQuantity}" geçerli bir miktar değil; lütfen gram veya porsiyon değerini kontrol et.`,
+            `"${item.clause.invalidQuantity}" is not a valid amount; please check the gram or serving value.`
+          )}
         </Text>
       ) : null}
 
@@ -499,7 +551,9 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
       {showNoBrandCustomCta ? (
         <View style={styles.noBrandRowBox}>
           <Text style={styles.noBrandRowText}>
-            {item.noBrandMatchHint ?? CUSTOM_FOOD_UI_COPY.noBrandResultHint}
+            {language === 'tr'
+              ? item.noBrandMatchHint ?? CUSTOM_FOOD_UI_COPY.noBrandResultHint
+              : 'Exact brand not found in FatSecret. Showing a similar generic match — you can save it as a custom brand.'}
           </Text>
           {onSaveCustomBrand ? (
             <TouchableOpacity
@@ -508,7 +562,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
               disabled={isSavingCustomBrand}
               activeOpacity={0.75}
               accessibilityRole="button"
-              accessibilityLabel={CUSTOM_FOOD_UI_COPY.createCtaLabel}
+              accessibilityLabel={pick(
+                CUSTOM_FOOD_UI_COPY.createCtaLabel,
+                'Save as custom brand'
+              )}
             >
               {isSavingCustomBrand ? (
                 <ActivityIndicator size="small" color={colors.pastel.amber} />
@@ -522,7 +579,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
                 />
               )}
               <Text style={styles.saveCustomBrandBtnText}>
-                {CUSTOM_FOOD_UI_COPY.createCtaLabel}
+                {pick(CUSTOM_FOOD_UI_COPY.createCtaLabel, 'Save as custom brand')}
               </Text>
             </TouchableOpacity>
           ) : null}
@@ -547,7 +604,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             autoFocus={shouldAutoFocus}
             selectTextOnFocus
             editable={!isWriting}
-            accessibilityLabel={`${candidate.name} miktarı, ${unitLabel}`}
+            accessibilityLabel={pick(
+              `${candidate.name} miktarı, ${unitLabel}`,
+              `${candidate.name} amount, ${unitLabel}`
+            )}
           />
           <View
             style={[
@@ -576,13 +636,16 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
 
           {isExpanded ? (
             <Text style={styles.macroLine} numberOfLines={1}>
-              P {formatMacro(macros.protein)} g · K {formatMacro(macros.carbs)} g · Y{' '}
-              {formatMacro(macros.fat)} g
+              P {formatMacro(macros.protein)} g · {pick('K', 'C')} {formatMacro(macros.carbs)} g ·{' '}
+              {pick('Y', 'F')} {formatMacro(macros.fat)} g
               {countConversionHint ? ` · ${countConversionHint}` : ''}
             </Text>
           ) : (
             <Text style={styles.macroLine} numberOfLines={1}>
-              {densityDisplay?.kcalLabel ?? localizeServingDescription(candidate.serving.description)}
+              {densityDisplay?.kcalLabel ??
+                (language === 'tr'
+                  ? localizeServingDescription(candidate.serving.description)
+                  : candidate.serving.description)}
               {!humanServingLabel && countConversionHint ? ` · ${countConversionHint}` : ''}
             </Text>
           )}
@@ -594,10 +657,13 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
             onPress={() => setManuallyExpanded(prev => !prev)}
             activeOpacity={0.75}
             accessibilityRole="button"
-            accessibilityLabel={`${candidate.name} adayını değiştir`}
+            accessibilityLabel={pick(
+              `${candidate.name} adayını değiştir`,
+              `Change match for ${candidate.name}`
+            )}
           >
             <Text style={styles.swapLink}>
-              {manuallyExpanded ? 'Gizle ▴' : 'Değiştir ▾'}
+              {manuallyExpanded ? pick('Gizle ▴', 'Hide ▴') : pick('Değiştir ▾', 'Change ▾')}
             </Text>
           </TouchableOpacity>
         ) : null}
@@ -606,7 +672,7 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
       {/* Range quick-select bound chips (e.g. "150-200 g tavuk" -> 150 g | 175 g (orta) | 200 g) */}
       {rangeChips && !isWriting ? (
         <View style={styles.rangeRow} accessibilityRole="radiogroup">
-          <Text style={styles.rangeLabel}>Aralık:</Text>
+          <Text style={styles.rangeLabel}>{pick('Aralık:', 'Range:')}</Text>
           <View style={styles.rangeChipsWrap}>
             {rangeChips.map(chip => {
               const isSelected = Math.abs(activeNumericValue - chip.resolvedAmount) < 0.05;
@@ -619,7 +685,10 @@ export const FoodLogItemRow: React.FC<FoodLogItemRowProps> = ({
                   hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                   accessibilityRole="radio"
                   accessibilityState={{ selected: isSelected }}
-                  accessibilityLabel={`Miktarı ${chip.label} olarak seç`}
+                  accessibilityLabel={pick(
+                    `Miktarı ${chip.label} olarak seç`,
+                    `Set amount to ${chip.label}`
+                  )}
                 >
                   <Text
                     style={[styles.rangeChipText, isSelected && styles.rangeChipTextSelected]}

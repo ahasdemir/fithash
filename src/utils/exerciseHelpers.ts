@@ -1,4 +1,5 @@
 import { MuscleCategory } from '../types/fitness';
+import { getActiveLocaleTag } from '../i18n/core';
 
 export const ISOMETRIC_REGEX = /plank|hollow body|dead bug|bird dog|statik|isometric|static/i;
 
@@ -23,7 +24,7 @@ export const FILTER_CATEGORIES: ('Hepsi' | MuscleCategory)[] = [
 
 export const formatVolumeShort = (kg: number): string => {
   if (kg >= 1000) return `${(kg / 1000).toFixed(1)} t`;
-  return `${Math.round(kg).toLocaleString('tr-TR')} kg`;
+  return `${Math.round(kg).toLocaleString(getActiveLocaleTag())} kg`;
 };
 
 /**

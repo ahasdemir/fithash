@@ -7,6 +7,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getActiveLocaleTag, pick } from '../../i18n/core';
 import type { FatSecretClient } from './client';
 import {
   dateToEpochDay,
@@ -220,8 +221,9 @@ export function formatTurkishCountPossessive(count: number): string {
 }
 
 /**
- * Formats an honest Turkish unverified-day summary for analytics cards/modals,
- * e.g. `formatUnverifiedDaysSummary(14, 2)` -> `"14 günün 2'si doğrulanamadı"`.
+ * Formats an honest localized unverified-day summary for analytics cards/modals,
+ * e.g. TR: `formatUnverifiedDaysSummary(14, 2)` -> `"14 günün 2'si doğrulanamadı"`,
+ * EN: `"2 of 14 days couldn't be verified"`.
  */
 export function formatUnverifiedDaysSummary(
   totalDays: number,
@@ -230,7 +232,10 @@ export function formatUnverifiedDaysSummary(
   const safeTotal = Math.max(1, Math.floor(totalDays));
   const safeUnverified = Math.max(0, Math.floor(unverifiedDays));
   if (safeUnverified <= 0) return '';
-  return `${safeTotal} günün ${formatTurkishCountPossessive(safeUnverified)} doğrulanamadı`;
+  return pick(
+    `${safeTotal} günün ${formatTurkishCountPossessive(safeUnverified)} doğrulanamadı`,
+    `${safeUnverified} of ${safeTotal} days couldn't be verified`
+  );
 }
 
 /**
@@ -813,6 +818,7 @@ export function computeTopFoods(
     }
   }
 
+  const localeTag = getActiveLocaleTag();
   return Array.from(acc.entries())
     .map(([key, item]) => ({
       key,
@@ -823,7 +829,7 @@ export function computeTopFoods(
     .sort((a, b) => {
       if (b.daysEaten !== a.daysEaten) return b.daysEaten - a.daysEaten;
       if (b.totalEntries !== a.totalEntries) return b.totalEntries - a.totalEntries;
-      return a.name.localeCompare(b.name, 'tr');
+      return a.name.localeCompare(b.name, localeTag);
     })
     .slice(0, maxItems);
 }

@@ -10,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
+import { AppLanguage, useI18n } from '../i18n';
 import { Routine, WorkoutSession } from '../types/fitness';
 import { getLocalDateString } from '../services/storage';
 import {
@@ -61,22 +62,22 @@ export interface HomeTabProps {
   onOpenNutritionSettings: () => void;
 }
 
-/** Turkish thousands separator without relying on Hermes `Intl` locale data. */
-const formatNumber = (value: number): string =>
+/** Thousands separator without relying on Hermes `Intl` locale data. */
+const formatNumber = (value: number, lang: AppLanguage): string =>
   Math.round(value)
     .toString()
-    .replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    .replace(/\B(?=(\d{3})+(?!\d))/g, lang === 'tr' ? '.' : ',');
 
 function formatClock(epochMs: number): string {
   const d = new Date(epochMs);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function formatDuration(seconds: number): string {
+function formatDuration(seconds: number, pick: <T>(trValue: T, enValue: T) => T): string {
   const mins = Math.max(0, Math.round(seconds / 60));
-  if (mins < 60) return `${mins} dk`;
+  if (mins < 60) return `${mins} ${pick('dk', 'min')}`;
   const h = Math.floor(mins / 60);
-  return `${h} sa ${mins % 60} dk`;
+  return `${h} ${pick('sa', 'h')} ${mins % 60} ${pick('dk', 'min')}`;
 }
 
 function formatVolume(kg: number): string {
@@ -134,6 +135,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onOpenNutritionSettings,
 }) => {
   const { colors } = useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -276,7 +278,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   const weekCells = useMemo(
     () => buildWeekPulse(todayDate, workouts, loggedDates),
-    [todayDate, workouts, loggedDates]
+    [todayDate, workouts, loggedDates, language]
   );
 
   const weekCount = useMemo(
@@ -328,7 +330,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   const renderKcalValue = () => {
     if (nutrition.calories === null) return isLoadingDiary ? '…' : '—';
-    return formatNumber(nutrition.calories);
+    return formatNumber(nutrition.calories, language);
   };
 
   return (
@@ -347,13 +349,16 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           activeOpacity={0.85}
           onPress={onOpenActiveSession}
           accessibilityRole="button"
-          accessibilityLabel={`Devam eden antrenman: ${activeSession.name}. Devam et.`}
+          accessibilityLabel={pick(
+            `Devam eden antrenman: ${activeSession.name}. Devam et.`,
+            `Workout in progress: ${activeSession.name}. Resume.`
+          )}
         >
           <View style={styles.activeLeft}>
             <View style={[styles.activeDot, { backgroundColor: colors.pastel.green }]} />
             <View style={styles.activeTextCol}>
               <Text style={styles.activeKicker} numberOfLines={1} ellipsizeMode="tail">
-                DEVAM EDEN ANTRENMAN
+                {pick('DEVAM EDEN ANTRENMAN', 'WORKOUT IN PROGRESS')}
               </Text>
               <Text style={styles.activeName} numberOfLines={1} ellipsizeMode="tail">
                 {activeSession.name}
@@ -362,7 +367,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </View>
           <View style={styles.activeCta}>
             <Text style={styles.activeCtaText} numberOfLines={1}>
-              Devam Et
+              {pick('Devam Et', 'Resume')}
             </Text>
             <Ionicons name="chevron-forward" size={13} color={colors.primaryText} />
           </View>
@@ -373,16 +378,16 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
-            BESLENME
+            {pick('BESLENME', 'NUTRITION')}
           </Text>
           <TouchableOpacity
             style={styles.cardLink}
             onPress={handleOpenDiary}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
-            accessibilityLabel="Beslenme günlüğünü aç"
+            accessibilityLabel={pick('Beslenme günlüğünü aç', 'Open nutrition diary')}
           >
-            <Text style={styles.cardLinkText}>Günlük</Text>
+            <Text style={styles.cardLinkText}>{pick('Günlük', 'Diary')}</Text>
             <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
@@ -391,7 +396,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <View style={styles.kcalRow}>
             <Text style={styles.kcalValue}>{renderKcalValue()}</Text>
             <Text style={styles.kcalTarget}>
-              {kcalTarget !== null ? `/ ${formatNumber(kcalTarget)} kcal` : 'kcal'}
+              {kcalTarget !== null ? `/ ${formatNumber(kcalTarget, language)} kcal` : 'kcal'}
             </Text>
             {nutrition.remaining !== null ? (
               <Text
@@ -401,8 +406,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 ]}
               >
                 {nutrition.overBudget
-                  ? `${formatNumber(Math.abs(nutrition.remaining))} kcal aşıldı`
-                  : `${formatNumber(nutrition.remaining)} kcal kaldı`}
+                  ? pick(
+                      `${formatNumber(Math.abs(nutrition.remaining), language)} kcal aşıldı`,
+                      `${formatNumber(Math.abs(nutrition.remaining), language)} kcal over`
+                    )
+                  : pick(
+                      `${formatNumber(nutrition.remaining, language)} kcal kaldı`,
+                      `${formatNumber(nutrition.remaining, language)} kcal left`
+                    )}
               </Text>
             ) : kcalTarget === null ? (
               <TouchableOpacity
@@ -411,9 +422,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 activeOpacity={0.75}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
-                accessibilityLabel="Kalori hedefi belirle, Ayarlar'ı aç"
+                accessibilityLabel={pick(
+                  "Kalori hedefi belirle, Ayarlar'ı aç",
+                  'Set calorie target, open Settings'
+                )}
               >
-                <Text style={styles.setTargetLink}>Hedef belirle</Text>
+                <Text style={styles.setTargetLink}>{pick('Hedef belirle', 'Set goal')}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -425,7 +439,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           />
 
           <View style={styles.proteinRow}>
-            <Text style={styles.proteinLabel}>Protein</Text>
+            <Text style={styles.proteinLabel}>{pick('Protein', 'Protein')}</Text>
             <Text style={styles.proteinValue}>
               {nutrition.protein === null
                 ? '—'
@@ -445,8 +459,11 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
           <Text style={styles.macroLine}>
             {nutrition.carbs === null || nutrition.fat === null
-              ? 'Karb — · Yağ —'
-              : `Karb ${Math.round(nutrition.carbs)} g · Yağ ${Math.round(nutrition.fat)} g`}
+              ? pick('Karb — · Yağ —', 'Carbs — · Fat —')
+              : pick(
+                  `Karb ${Math.round(nutrition.carbs)} g · Yağ ${Math.round(nutrition.fat)} g`,
+                  `Carbs ${Math.round(nutrition.carbs)} g · Fat ${Math.round(nutrition.fat)} g`
+                )}
           </Text>
         </TouchableOpacity>
 
@@ -455,7 +472,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             <View style={styles.offlineRow}>
               <Ionicons name="cloud-offline-outline" size={12} color={colors.textMuted} />
               <Text style={styles.offlineText}>
-                Çevrimdışı · Öğün kaydetmek için FatSecret hesabını bağla
+                {pick(
+                  'Çevrimdışı · Öğün kaydetmek için FatSecret hesabını bağla',
+                  'Offline · Connect FatSecret to log meals'
+                )}
               </Text>
             </View>
 
@@ -464,11 +484,11 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               onPress={onOpenNutritionSettings}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="FatSecret'a bağlan"
+              accessibilityLabel={pick("FatSecret'a bağlan", 'Connect to FatSecret')}
             >
               <Ionicons name="link-outline" size={15} color={colors.textPrimary} />
               <Text style={styles.connectText} numberOfLines={2} ellipsizeMode="tail">
-                FatSecret'a Bağlan
+                {pick("FatSecret'a Bağlan", 'Connect FatSecret')}
               </Text>
               <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
             </TouchableOpacity>
@@ -477,21 +497,28 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <>
             {nutrition.unverified && (
               <Text style={styles.unverifiedNote}>
-                Bugünün kaydı henüz doğrulanamadı. Değerler boş bırakıldı.
+                {pick(
+                  'Bugünün kaydı henüz doğrulanamadı. Değerler boş bırakıldı.',
+                  "Today's log isn't verified yet. Values left blank."
+                )}
               </Text>
             )}
 
             {configured === true && nutrition.calories === null && !isLoadingDiary && (
               <View style={styles.offlineRow}>
                 <Ionicons name="alert-circle-outline" size={11} color={colors.textMuted} />
-                <Text style={styles.offlineText}>Bugünün kaydı yüklenemedi · </Text>
+                <Text style={styles.offlineText}>
+                  {pick('Bugünün kaydı yüklenemedi · ', "Couldn't load today's log · ")}
+                </Text>
                 <TouchableOpacity
                   onPress={() => setRefreshKey(key => key + 1)}
                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                   accessibilityRole="button"
-                  accessibilityLabel="Beslenme kaydını yenile"
+                  accessibilityLabel={pick('Beslenme kaydını yenile', 'Refresh nutrition log')}
                 >
-                  <Text style={[styles.offlineText, styles.retryLink]}>Yenile</Text>
+                  <Text style={[styles.offlineText, styles.retryLink]}>
+                    {pick('Yenile', 'Retry')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
@@ -501,12 +528,12 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               onPress={handleOpenComposer}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="Hızlı besin ekle"
+              accessibilityLabel={pick('Hızlı besin ekle', 'Quick add food')}
               testID="home-quick-add-btn"
             >
               <Ionicons name="add-circle-outline" size={16} color={colors.textPrimary} />
               <Text style={styles.quickAddText} numberOfLines={2} ellipsizeMode="tail">
-                Ekle · Hızlı besin ekle
+                {pick('Ekle · Hızlı besin ekle', 'Add · Quick log food')}
               </Text>
               <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
             </TouchableOpacity>
@@ -520,7 +547,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     onPress={handleOpenDiary}
                     activeOpacity={0.75}
                     accessibilityRole="button"
-                    accessibilityLabel={`${item.chipLabel} — günlükte aç`}
+                    accessibilityLabel={pick(
+                      `${item.chipLabel} — günlükte aç`,
+                      `${item.chipLabel} — open in diary`
+                    )}
                   >
                     <Text
                       style={styles.recentChipText}
@@ -538,7 +568,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <View style={styles.offlineRow}>
                 <Ionicons name="cloud-offline-outline" size={11} color={colors.textMuted} />
                 <Text style={styles.offlineText}>
-                  çevrimdışı · {formatClock(lastSyncedAt)}
+                  {pick(
+                    `çevrimdışı · ${formatClock(lastSyncedAt)}`,
+                    `offline · ${formatClock(lastSyncedAt)}`
+                  )}
                 </Text>
               </View>
             )}
@@ -550,16 +583,16 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
-            SIRADAKİ ANTRENMAN
+            {pick('SIRADAKİ ANTRENMAN', 'NEXT WORKOUT')}
           </Text>
           <TouchableOpacity
             style={styles.cardLink}
             onPress={onOpenRoutines}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityRole="button"
-            accessibilityLabel="Programları aç"
+            accessibilityLabel={pick('Programları aç', 'Open routines')}
           >
-            <Text style={styles.cardLinkText}>Programlar</Text>
+            <Text style={styles.cardLinkText}>{pick('Programlar', 'Routines')}</Text>
             <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
@@ -570,21 +603,26 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <View style={[styles.doneBadge, { backgroundColor: colors.pastel.greenBg }]}>
                 <Ionicons name="checkmark" size={12} color={colors.pastel.green} />
                 <Text style={[styles.doneBadgeText, { color: colors.pastel.green }]}>
-                  Bugün Tamamlandı
+                  {pick('Bugün Tamamlandı', 'Done Today')}
                 </Text>
               </View>
-              {nextPlan.isRestDay && <Text style={styles.restChip}>Dinlenme günü</Text>}
+              {nextPlan.isRestDay && (
+                <Text style={styles.restChip}>{pick('Dinlenme günü', 'Rest day')}</Text>
+              )}
             </View>
             <Text style={styles.planName} numberOfLines={2} ellipsizeMode="tail">
               {nextPlan.completedSession.name}
             </Text>
             <Text style={styles.planMeta}>
-              {formatDuration(nextPlan.completedSession.durationSeconds)}
+              {formatDuration(nextPlan.completedSession.durationSeconds, pick)}
               {nextPlan.completedSession.totalVolume > 0
                 ? ` · ${formatVolume(nextPlan.completedSession.totalVolume)}`
                 : ''}
               {nextPlan.completedSession.totalSets > 0
-                ? ` · ${nextPlan.completedSession.totalSets} set`
+                ? ` · ${nextPlan.completedSession.totalSets} ${pick(
+                    'set',
+                    nextPlan.completedSession.totalSets === 1 ? 'set' : 'sets'
+                  )}`
                 : ''}
             </Text>
             <TouchableOpacity
@@ -594,7 +632,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               accessibilityRole="button"
             >
               <Ionicons name="add-outline" size={14} color={colors.textPrimary} />
-              <Text style={styles.secondaryCtaText}>Ek Antrenman Başlat</Text>
+              <Text style={styles.secondaryCtaText}>
+                {pick('Ek Antrenman Başlat', 'Start Extra Workout')}
+              </Text>
             </TouchableOpacity>
           </>
         ) : (
@@ -603,35 +643,45 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <View style={styles.restRow}>
                 <Ionicons name="moon-outline" size={12} color={colors.pastel.lavender} />
                 <Text style={[styles.restText, { color: colors.pastel.lavender }]}>
-                  Dinlenme Günü
+                  {pick('Dinlenme Günü', 'Rest Day')}
                   {nextPlan.kind === 'routine' && nextPlan.routine
-                    ? ` · Sıradaki: ${nextPlan.routine.name}`
+                    ? ` · ${pick('Sıradaki', 'Up next')}: ${nextPlan.routine.name}`
                     : ''}
                 </Text>
               </View>
             )}
 
             <Text style={styles.planName} numberOfLines={2} ellipsizeMode="tail">
-              {nextPlan.kind === 'freestyle' ? 'Serbest Antrenman' : nextPlan.routine?.name}
+              {nextPlan.kind === 'freestyle'
+                ? pick('Serbest Antrenman', 'Freestyle Workout')
+                : nextPlan.routine?.name}
             </Text>
 
             {planSummary ? (
               <Text style={styles.planMeta}>
-                {planSummary.exerciseCount} egzersiz · {planSummary.setCount} set · ~
-                {planSummary.estimatedMinutes} dk
+                {pick(
+                  `${planSummary.exerciseCount} egzersiz · ${planSummary.setCount} set · ~${planSummary.estimatedMinutes} dk`,
+                  `${planSummary.exerciseCount} ${
+                    planSummary.exerciseCount === 1 ? 'exercise' : 'exercises'
+                  } · ${planSummary.setCount} ${
+                    planSummary.setCount === 1 ? 'set' : 'sets'
+                  } · ~${planSummary.estimatedMinutes} min`
+                )}
               </Text>
             ) : (
-              <Text style={styles.planMeta}>Program seçmeden anında kaydet</Text>
+              <Text style={styles.planMeta}>
+                {pick('Program seçmeden anında kaydet', 'Log on the fly without a routine')}
+              </Text>
             )}
 
             {nextPlan.lastSession && lastGapDays !== null && (
               <Text style={styles.planLast}>
-                Son:{' '}
+                {pick('Son:', 'Last:')}{' '}
                 {lastGapDays <= 0
-                  ? 'bugün'
+                  ? pick('bugün', 'today')
                   : lastGapDays === 1
-                  ? 'dün'
-                  : `${lastGapDays} gün önce`}
+                  ? pick('dün', 'yesterday')
+                  : pick(`${lastGapDays} gün önce`, `${lastGapDays}d ago`)}
                 {nextPlan.lastSession.totalVolume > 0
                   ? ` (${formatVolume(nextPlan.lastSession.totalVolume)})`
                   : ''}
@@ -644,12 +694,16 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               activeOpacity={0.85}
               accessibilityRole="button"
               accessibilityLabel={
-                nextPlan.kind === 'freestyle' ? 'Serbest antrenman başlat' : 'Antrenmanı başlat'
+                nextPlan.kind === 'freestyle'
+                  ? pick('Serbest antrenman başlat', 'Start freestyle workout')
+                  : pick('Antrenmanı başlat', 'Start workout')
               }
             >
               <Ionicons name="play" size={14} color={colors.primaryText} />
               <Text style={styles.primaryCtaText}>
-                {nextPlan.kind === 'freestyle' ? 'Serbest Antrenman Başlat' : 'Antrenmanı Başlat'}
+                {nextPlan.kind === 'freestyle'
+                  ? pick('Serbest Antrenman Başlat', 'Start Freestyle Workout')
+                  : pick('Antrenmanı Başlat', 'Start Workout')}
               </Text>
             </TouchableOpacity>
           </>
@@ -660,7 +714,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <Text style={styles.kicker} numberOfLines={1} ellipsizeMode="tail">
-            BU HAFTA
+            {pick('BU HAFTA', 'THIS WEEK')}
           </Text>
           <View style={styles.cardHeaderActions}>
             <TouchableOpacity
@@ -668,19 +722,27 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               onPress={onOpenStreak}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
               accessibilityRole="button"
-              accessibilityLabel={`${streakDays} günlük seri. Detayları aç.`}
+              accessibilityLabel={pick(
+                `${streakDays} günlük seri. Detayları aç.`,
+                `${streakDays}-day streak. Open details.`
+              )}
             >
               <Ionicons name="flame" size={12} color={colors.pastel.amber} />
-              <Text style={styles.streakPillText}>{streakDays} gün</Text>
+              <Text style={styles.streakPillText}>
+                {pick(
+                  `${streakDays} gün`,
+                  `${streakDays} ${streakDays === 1 ? 'day' : 'days'}`
+                )}
+              </Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.cardLinkInline}
               onPress={onOpenHistory}
               hitSlop={{ top: 8, bottom: 8, left: 6, right: 8 }}
               accessibilityRole="button"
-              accessibilityLabel="Antrenman geçmişini aç"
+              accessibilityLabel={pick('Antrenman geçmişini aç', 'Open workout history')}
             >
-              <Text style={styles.cardLinkText}>Geçmiş</Text>
+              <Text style={styles.cardLinkText}>{pick('Geçmiş', 'History')}</Text>
               <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -732,8 +794,11 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </View>
 
         <Text style={styles.weekSummary}>
-          {weekCount}/{weekTarget} antrenman bu hafta
-          {weekCount >= weekTarget ? ' · hedef tamam' : ''}
+          {pick(
+            `${weekCount}/${weekTarget} antrenman bu hafta`,
+            `${weekCount}/${weekTarget} workouts this week`
+          )}
+          {weekCount >= weekTarget ? pick(' · hedef tamam', ' · goal hit') : ''}
         </Text>
       </View>
     </ScrollView>

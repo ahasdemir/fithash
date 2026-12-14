@@ -1,4 +1,5 @@
 import { Routine, WorkoutSession } from '../types/fitness';
+import { getWeekdaysShortMonFirst } from '../i18n/domain';
 
 /**
  * Deterministic "next planned workout" + weekly pulse helpers for the Bugün
@@ -79,8 +80,9 @@ export function buildWeekPulse(
   const trainedDates = new Set(
     workouts.filter(isCompleted).map(w => w.date)
   );
+  const weekdayLabels = getWeekdaysShortMonFirst();
 
-  return WEEKDAY_SHORT.map((label, idx) => {
+  return weekdayLabels.map((label, idx) => {
     const date = addDays(monday, idx);
     return {
       date,

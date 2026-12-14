@@ -22,6 +22,15 @@ import Svg, {
 } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import {
+  useI18n,
+  AppLanguage,
+  getMonthsShort,
+  getMonthsFull,
+  translateCategory,
+  translateEquipment,
+  translateExerciseName,
+} from '../i18n';
 import { WorkoutSession, Exercise } from '../types/fitness';
 import { calculateAutoregulatedE1RM } from '../utils/e1rm';
 import { parseLocalDateString } from '../utils/exerciseHelpers';
@@ -341,37 +350,29 @@ export const calculateExercisePRStats = (
   };
 };
 
-const MONTH_SHORT_TR = [
-  'Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz',
-  'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara',
-];
-
-const MONTH_FULL_TR = [
-  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık',
-];
-
-const formatSessionDateShort = (dateStr: string): string => {
+const formatSessionDateShort = (dateStr: string, lang: AppLanguage = 'tr'): string => {
   if (!dateStr) return '';
   const clean = dateStr.split('T')[0];
   const parts = clean.split('-');
   if (parts.length >= 3) {
     const day = parseInt(parts[2], 10);
     const mIdx = parseInt(parts[1], 10) - 1;
-    const month = MONTH_SHORT_TR[mIdx] || parts[1];
+    const monthsShort = getMonthsShort(lang);
+    const month = monthsShort[mIdx] || parts[1];
     return `${day} ${month}`;
   }
   return dateStr;
 };
 
-const formatSessionDateFull = (dateStr: string): string => {
+const formatSessionDateFull = (dateStr: string, lang: AppLanguage = 'tr'): string => {
   if (!dateStr) return '';
   const clean = dateStr.split('T')[0];
   const parts = clean.split('-');
   if (parts.length >= 3) {
     const day = parseInt(parts[2], 10);
     const mIdx = parseInt(parts[1], 10) - 1;
-    const month = MONTH_FULL_TR[mIdx] || parts[1];
+    const monthsFull = getMonthsFull(lang);
+    const month = monthsFull[mIdx] || parts[1];
     const year = parts[0];
     return `${day} ${month} ${year}`;
   }
@@ -516,11 +517,19 @@ export const findMachineRegimeStartIndex = (sessions: ChartSessionItem[]): numbe
  */
 export const calculateLinearRegressionForecast = (
   sessions: ChartSessionItem[],
-  cl: ConfidenceLevel = ACTIVE_CONFIDENCE_LEVEL
+  cl: ConfidenceLevel = ACTIVE_CONFIDENCE_LEVEL,
+  lang: AppLanguage = 'tr'
 ): RegressionStats => {
   const n = sessions.length;
   const alphaPct = cl === 0.99 ? '0.01' : '0.025';
-  const clLabel = cl === 0.99 ? 'CL %99 (α = 0.01)' : 'CL %97.5 (α = 0.025)';
+  const clLabel =
+    lang === 'tr'
+      ? cl === 0.99
+        ? 'CL %99 (α = 0.01)'
+        : 'CL %97.5 (α = 0.025)'
+      : cl === 0.99
+      ? '99% CL (α = 0.01)'
+      : '97.5% CL (α = 0.025)';
   const defaultTCrit = cl === 0.99 ? 2.576 : 2.241;
 
   if (n < 3) {
@@ -655,8 +664,8 @@ export const calculateLinearRegressionForecast = (
       sessionIndex: n - 1 + step,
       step,
       date: dateStr,
-      dateShort: formatSessionDateShort(dateStr),
-      dateFull: formatSessionDateFull(dateStr),
+      dateShort: formatSessionDateShort(dateStr, lang),
+      dateFull: formatSessionDateFull(dateStr, lang),
       expectedValue: expectedRounded,
       lowerBound,
       upperBound,
@@ -687,6 +696,8 @@ export const calculateLinearRegressionForecast = (
  * Doğrusal regresyon ve ŷ ± %2.5 hedef güven bandı ile gelecek seans projeksiyonunu ve tüm geçmişi gösterir.
  */
 const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats }) => {
+  useTheme();
+  const { pick, language } = useI18n();
   const [containerWidth, setContainerWidth] = useState(0);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<'history' | 'prediction'>('history');
@@ -741,7 +752,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
             sessionVolume: 0,
             repsAtMax: 0,
             unit: maxSpeed > 0 ? 'km/h' : 'km',
-            metricLabel: maxSpeed > 0 ? 'Maks Hız' : 'Mesafe',
+            metricLabel: maxSpeed > 0 ? pick('Maks Hız', 'Max Speed') : pick('Mesafe', 'Distance'),
             isPeak: false,
           };
         })
@@ -771,7 +782,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
             sessionVolume: s.sessionVolume,
             repsAtMax: maxSet?.reps || 0,
             unit: 'kg',
-            metricLabel: 'Maksimum Ağırlık',
+            metricLabel: pick('Maksimum Ağırlık', 'Max Weight'),
             isPeak: false,
           };
         })
@@ -799,8 +810,8 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
             sessionMax1RM: 0,
             sessionVolume: 0,
             repsAtMax: maxReps,
-            unit: 'tekrar',
-            metricLabel: 'Maksimum Tekrar',
+            unit: pick('tekrar', 'reps'),
+            metricLabel: pick('Maksimum Tekrar', 'Max Reps'),
             isPeak: false,
           };
         })
@@ -812,12 +823,12 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
         isPeak: peakVal > 0 && it.chartValue === peakVal,
       }));
     }
-  }, [stats]);
+  }, [stats, pick]);
 
-  // Regresyon ve %95 Güven Aralığı Hesaplama Motoru (α = 0.05)
+  // Regresyon ve Güven Aralığı Hesaplama Motoru
   const regression = useMemo<RegressionStats>(() => {
-    return calculateLinearRegressionForecast(chartSessions);
-  }, [chartSessions]);
+    return calculateLinearRegressionForecast(chartSessions, ACTIVE_CONFIDENCE_LEVEL, language);
+  }, [chartSessions, language]);
 
   // Seanslar yüklendiğinde varsayılan olarak en son seansı seç
   useEffect(() => {
@@ -988,7 +999,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
     const todayPoint = predContextPoints[predContextPoints.length - 1];
 
     // Gelecek tahmin noktaları
-    const predFuturePoints = futurePointsList.map((fp, fIdx) => {
+    const predFuturePoints = futurePointsList.map((fp) => {
       const x = paddingLeft + (allHistorySessions.length - 1 + fp.step) * predStepX;
       const yExpected = chartHeight - paddingBottom - ((fp.expectedValue - predMinVal) / predValRange) * plotHeight;
       const yLower = chartHeight - paddingBottom - ((fp.lowerBound - predMinVal) / predValRange) * plotHeight;
@@ -1099,16 +1110,25 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
               <Ionicons name="trending-up" size={18} color={COLORS.primary} />
             </View>
             <View>
-              <Text style={styles.chartTitle}>Maksimum Ağırlık Gelişimi</Text>
-              <Text style={styles.chartSubtitle}>Seanslar arası ağırlık grafiği</Text>
+              <Text style={styles.chartTitle}>
+                {pick('Maksimum Ağırlık Gelişimi', 'Max Weight Progression')}
+              </Text>
+              <Text style={styles.chartSubtitle}>
+                {pick('Seanslar arası ağırlık grafiği', 'Weight progression across sessions')}
+              </Text>
             </View>
           </View>
         </View>
         <View style={styles.chartEmptyBox}>
           <Ionicons name="analytics-outline" size={28} color={COLORS.textMuted} />
-          <Text style={styles.chartEmptyTitle}>Henüz Ağırlık Kaydı Yok</Text>
+          <Text style={styles.chartEmptyTitle}>
+            {pick('Henüz Ağırlık Kaydı Yok', 'No Weight Data Yet')}
+          </Text>
           <Text style={styles.chartEmptyText}>
-            Bu egzersizi tamamladığınız antrenmanlarda ağırlık girdikçe seanslar arası gelişim grafiğiniz burada çizilecektir.
+            {pick(
+              'Bu egzersizi tamamladığınız antrenmanlarda ağırlık girdikçe seanslar arası gelişim grafiğiniz burada çizilecektir.',
+              'As you log weights for this exercise, your session-by-session progression chart will appear here.'
+            )}
           </Text>
         </View>
       </View>
@@ -1122,16 +1142,16 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
   const selectedSession = chartSessions[activeIndex];
 
   const chartTitle = stats.isCardio
-    ? 'Performans Gelişimi'
+    ? pick('Performans Gelişimi', 'Performance Progression')
     : stats.sessionHistory.some(s => s.sessionMaxWeight > 0)
-    ? 'Maksimum Ağırlık Gelişimi'
-    : 'Maksimum Tekrar Gelişimi';
+    ? pick('Maksimum Ağırlık Gelişimi', 'Max Weight Progression')
+    : pick('Maksimum Tekrar Gelişimi', 'Max Reps Progression');
 
   const chartSubtitle = stats.isCardio
-    ? 'Seanslara göre en yüksek hız / mesafe'
+    ? pick('Seanslara göre en yüksek hız / mesafe', 'Peak speed / distance by session')
     : stats.sessionHistory.some(s => s.sessionMaxWeight > 0)
-    ? 'Farklı seanslarda kaldırılan en yüksek ağırlık (kg)'
-    : 'Farklı seanslarda yapılan en yüksek tekrar';
+    ? pick('Farklı seanslarda kaldırılan en yüksek ağırlık (kg)', 'Heaviest weight lifted per session (kg)')
+    : pick('Farklı seanslarda yapılan en yüksek tekrar', 'Highest reps performed per session');
 
   const selectedForecastPoint = futurePointsList.find(f => f.step === selectedPredStep) || futurePointsList[0];
 
@@ -1157,11 +1177,13 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
           </View>
           <View style={styles.chartTitleWrapper}>
             <Text style={styles.chartTitle}>
-              {activeTab === 'prediction' ? 'Gelecek Performans Tahmini' : chartTitle}
+              {activeTab === 'prediction'
+                ? pick('Gelecek Performans Tahmini', 'Performance Forecast')
+                : chartTitle}
             </Text>
             <Text style={styles.chartSubtitle}>
               {activeTab === 'prediction'
-                ? `Lineer Regresyon • ${regression.clLabel}`
+                ? `${pick('Lineer Regresyon', 'Linear Regression')} • ${regression.clLabel}`
                 : chartSubtitle}
             </Text>
           </View>
@@ -1185,7 +1207,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                 activeTab === 'history' && styles.tabToggleTextActive,
               ]}
             >
-              Geçmiş
+              {pick('Geçmiş', 'History')}
             </Text>
           </TouchableOpacity>
 
@@ -1208,7 +1230,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                 activeTab === 'prediction' && styles.tabToggleTextActivePurple,
               ]}
             >
-              Tahmin
+              {pick('Tahmin', 'Forecast')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -1224,17 +1246,17 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                 <View style={styles.chartDetailDateRow}>
                   <Ionicons name="calendar-outline" size={13} color={COLORS.textMuted} />
                   <Text style={styles.chartDetailDateText}>
-                    {formatSessionDateFull(selectedSession.date)}
+                    {formatSessionDateFull(selectedSession.date, language)}
                   </Text>
                   {selectedSession.isPeak && (
                     <View style={styles.chartPeakBadge}>
                       <Ionicons name="trophy" size={10} color={COLORS.pastel.amber} />
-                      <Text style={styles.chartPeakBadgeText}>ZİRVE</Text>
+                      <Text style={styles.chartPeakBadgeText}>{pick('ZİRVE', 'PEAK')}</Text>
                     </View>
                   )}
                 </View>
                 <Text style={styles.chartDetailWorkoutText} numberOfLines={1}>
-                  {selectedSession.workoutName || 'Antrenman Seansı'}
+                  {selectedSession.workoutName || pick('Antrenman Seansı', 'Workout Session')}
                 </Text>
               </View>
 
@@ -1245,7 +1267,10 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                 </View>
                 <Text style={styles.chartDetailSub}>
                   {!stats.isCardio && selectedSession.repsAtMax > 0
-                    ? `${selectedSession.repsAtMax} tekrar • 1RM ~${selectedSession.sessionMax1RM} kg`
+                    ? pick(
+                        `${selectedSession.repsAtMax} tekrar • 1RM ~${selectedSession.sessionMax1RM} kg`,
+                        `${selectedSession.repsAtMax} reps • 1RM ~${selectedSession.sessionMax1RM} kg`
+                      )
                     : selectedSession.metricLabel}
                 </Text>
               </View>
@@ -1257,7 +1282,10 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
             <View style={styles.singleSessionNotice}>
               <Ionicons name="information-circle-outline" size={15} color={COLORS.primary} />
               <Text style={styles.singleSessionNoticeText}>
-                İlk seansınız kaydedildi ({chartSessions[0].chartValue} {chartSessions[0].unit}). Gelişim trendinizi görmek için bir seans daha tamamlayın!
+                {pick(
+                  `İlk seansınız kaydedildi (${chartSessions[0].chartValue} ${chartSessions[0].unit}). Gelişim trendinizi görmek için bir seans daha tamamlayın!`,
+                  `First session logged (${chartSessions[0].chartValue} ${chartSessions[0].unit}). Complete one more session to see your trend!`
+                )}
               </Text>
             </View>
           )}
@@ -1267,7 +1295,10 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
             <View style={styles.scrollHintRow}>
               <Ionicons name="swap-horizontal" size={13} color={COLORS.textMuted} />
               <Text style={styles.scrollHintText}>
-                Tüm seansları görmek için grafiği kaydırın ({chartSessions.length} seans)
+                {pick(
+                  `Tüm seansları görmek için grafiği kaydırın (${chartSessions.length} seans)`,
+                  `Scroll chart to view all sessions (${chartSessions.length} sessions)`
+                )}
               </Text>
             </View>
           )}
@@ -1417,7 +1448,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                         fontWeight={isSelected ? '800' : '600'}
                         fill={isSelected ? COLORS.primary : COLORS.textMuted}
                       >
-                        {formatSessionDateShort(pt.session.date)}
+                        {formatSessionDateShort(pt.session.date, language)}
                       </SvgText>
                     </G>
                   );
@@ -1460,13 +1491,21 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
               <View style={styles.predEmptyIconBox}>
                 <Ionicons name="analytics-outline" size={30} color={COLORS.pastel.lavender} />
               </View>
-              <Text style={styles.predEmptyTitle}>Gelecek Tahmini İçin Veri Bekleniyor</Text>
+              <Text style={styles.predEmptyTitle}>
+                {pick('Gelecek Tahmini İçin Veri Bekleniyor', 'More Data Needed for Forecast')}
+              </Text>
               <Text style={styles.predEmptyText}>
-                {`Doğrusal regresyon ve ${regression.clLabel} istatistiksel projeksiyonu için bu egzersizde en az 3 tamamlanmış seans gereklidir.`}
+                {pick(
+                  `Doğrusal regresyon ve ${regression.clLabel} istatistiksel projeksiyonu için bu egzersizde en az 3 tamamlanmış seans gereklidir.`,
+                  `At least 3 completed sessions for this exercise are needed for linear regression and ${regression.clLabel} projection.`
+                )}
               </Text>
               <View style={styles.predEmptyPill}>
                 <Text style={styles.predEmptyPillText}>
-                  Mevcut Veri: {regression.sessionCount} / 3 Seans
+                  {pick(
+                    `Mevcut Veri: ${regression.sessionCount} / 3 Seans`,
+                    `Current Data: ${regression.sessionCount} / 3 Sessions`
+                  )}
                 </Text>
               </View>
             </View>
@@ -1481,7 +1520,10 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                       <View style={styles.predTargetPill}>
                         <Ionicons name="analytics-outline" size={11} color={COLORS.pastel.lavender} />
                         <Text style={styles.predTargetPillText}>
-                          +{selectedForecastPoint.step}. Seans Projeksiyonu
+                          {pick(
+                            `+${selectedForecastPoint.step}. Seans Projeksiyonu`,
+                            `+${selectedForecastPoint.step} Session Forecast`
+                          )}
                         </Text>
                       </View>
                       <Text style={styles.predDateText} numberOfLines={1}>
@@ -1492,7 +1534,10 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                     <View style={styles.predDaysPill}>
                       <Ionicons name="time-outline" size={12} color={COLORS.textMuted} />
                       <Text style={styles.predDaysText}>
-                        ~{selectedForecastPoint.daysFromNow} gün sonra
+                        {pick(
+                          `~${selectedForecastPoint.daysFromNow} gün sonra`,
+                          `in ~${selectedForecastPoint.daysFromNow}d`
+                        )}
                       </Text>
                     </View>
                   </View>
@@ -1500,14 +1545,16 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                   {/* 3 Kutulu Bento Metrik Izgarası (Min / Beklenen / Max) */}
                   <View style={styles.predMetricsGrid}>
                     <View style={styles.predMetricBox}>
-                      <Text style={styles.predMetricTag}>MİN</Text>
+                      <Text style={styles.predMetricTag}>{pick('MİN', 'MIN')}</Text>
                       <Text style={styles.predMetricVal} numberOfLines={1}>
                         {selectedForecastPoint.lowerBound} <Text style={styles.predMetricUnit}>{selectedForecastPoint.unit}</Text>
                       </Text>
                     </View>
 
                     <View style={[styles.predMetricBox, styles.predMetricBoxActive]}>
-                      <Text style={[styles.predMetricTag, { color: COLORS.pastel.lavender }]}>BEKLENEN</Text>
+                      <Text style={[styles.predMetricTag, { color: COLORS.pastel.lavender }]}>
+                        {pick('BEKLENEN', 'EXPECTED')}
+                      </Text>
                       <Text style={[styles.predMetricVal, { color: COLORS.pastel.lavender, fontSize: 16 }]} numberOfLines={1}>
                         {selectedForecastPoint.expectedValue} <Text style={styles.predMetricUnit}>{selectedForecastPoint.unit}</Text>
                       </Text>
@@ -1528,7 +1575,8 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                       <Text style={styles.predFooterTagText}>{regression.clLabel}</Text>
                     </View>
                     <Text style={styles.predFooterTrendText} numberOfLines={1}>
-                      {regression.slope >= 0 ? `+${regression.slope}` : regression.slope} {selectedForecastPoint.unit}/seans • R²: {regression.rSquared}
+                      {regression.slope >= 0 ? `+${regression.slope}` : regression.slope}{' '}
+                      {selectedForecastPoint.unit}/{pick('seans', 'session')} • R²: {regression.rSquared}
                     </Text>
                   </View>
                 </View>
@@ -1539,7 +1587,10 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                 <View style={styles.scrollHintRow}>
                   <Ionicons name="swap-horizontal" size={13} color={COLORS.textMuted} />
                   <Text style={styles.scrollHintText}>
-                    Tüm seansları ve tahminleri görmek için kaydırın ({allHistorySessions.length} seans + 4 tahmin)
+                    {pick(
+                      `Tüm seansları ve tahminleri görmek için kaydırın (${allHistorySessions.length} seans + 4 tahmin)`,
+                      `Scroll to view all sessions and forecasts (${allHistorySessions.length} sessions + 4 forecasts)`
+                    )}
                   </Text>
                 </View>
               )}
@@ -1616,7 +1667,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                           fontWeight="800"
                           fill={COLORS.textMuted}
                         >
-                          BUGÜN
+                          {pick('BUGÜN', 'TODAY')}
                         </SvgText>
                       </G>
                     )}
@@ -1698,7 +1749,7 @@ const ExerciseProgressionChart: React.FC<{ stats: ExercisePRStats }> = ({ stats 
                           fontWeight="600"
                           fill={COLORS.textMuted}
                         >
-                          {formatSessionDateShort(pt.session.date)}
+                          {formatSessionDateShort(pt.session.date, language)}
                         </SvgText>
                       </G>
                     ))}
@@ -1815,6 +1866,7 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
   workouts,
 }) => {
   useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
 
   const stats = useMemo(() => {
@@ -1826,6 +1878,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
 
   const catColor = (COLORS.category as Record<string, string>)[stats.category] || COLORS.primary;
   const peak1RM = stats.allTime.estimated1RM || (stats.allTime.maxWeight ? Math.round(stats.allTime.maxWeight * 1.05) : 0);
+  const displayExName = translateExerciseName(stats.exerciseName, language);
+  const displayCat = translateCategory(stats.category, language);
+  const displayEq = translateEquipment(stats.equipment, language);
 
   // Tahmini Rep Tablosu (1RM - 12RM)
   const repMaxTable = [
@@ -1850,14 +1905,14 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <View style={styles.titleRow}>
-              <Text style={styles.headerTitle} numberOfLines={1}>{stats.exerciseName}</Text>
+              <Text style={styles.headerTitle} numberOfLines={1}>{displayExName}</Text>
             </View>
             <View style={styles.badgesRow}>
               <View style={[styles.catBadge, { backgroundColor: catColor + '18' }]}>
-                <Text style={[styles.catBadgeText, { color: catColor }]}>{stats.category}</Text>
+                <Text style={[styles.catBadgeText, { color: catColor }]}>{displayCat}</Text>
               </View>
               <View style={styles.equipmentBadge}>
-                <Text style={styles.equipmentBadgeText}>{stats.equipment}</Text>
+                <Text style={styles.equipmentBadgeText}>{displayEq}</Text>
               </View>
             </View>
           </View>
@@ -1868,10 +1923,16 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
               onPress={() => {
                 const date = stats.allTime.bestDate;
                 const msg = stats.isCardio
-                  ? `FitHash Kardiyo Rekoru\nEgzersiz: ${stats.exerciseName} (${stats.category} • ${stats.equipment})\nZirve Hız: ${stats.allTime.maxSpeedKmh || 0} km/h\nEn Uzun Mesafe: ${stats.allTime.maxDistanceKm || 0} km\n\n#FitHash #PersonalRecord #CardioProgress`
-                  : `FitHash PR Rekoru\nEgzersiz: ${stats.exerciseName} (${stats.category} • ${stats.equipment})\nMax Kaldırış: ${stats.allTime.maxWeight} kg × ${stats.allTime.maxReps} Tekrar\nTahmini 1RM: ${stats.allTime.estimated1RM} kg\nTarih: ${date || 'Kayıtlı'}\n\n#FitHash #PersonalRecord #GymProgress`;
+                  ? pick(
+                      `FitHash Kardiyo Rekoru\nEgzersiz: ${displayExName} (${displayCat} • ${displayEq})\nZirve Hız: ${stats.allTime.maxSpeedKmh || 0} km/h\nEn Uzun Mesafe: ${stats.allTime.maxDistanceKm || 0} km\n\n#FitHash #PersonalRecord #CardioProgress`,
+                      `FitHash Cardio Record\nExercise: ${displayExName} (${displayCat} • ${displayEq})\nTop Speed: ${stats.allTime.maxSpeedKmh || 0} km/h\nLongest Distance: ${stats.allTime.maxDistanceKm || 0} km\n\n#FitHash #PersonalRecord #CardioProgress`
+                    )
+                  : pick(
+                      `FitHash PR Rekoru\nEgzersiz: ${displayExName} (${displayCat} • ${displayEq})\nMax Kaldırış: ${stats.allTime.maxWeight} kg × ${stats.allTime.maxReps} Tekrar\nTahmini 1RM: ${stats.allTime.estimated1RM} kg\nTarih: ${date || 'Kayıtlı'}\n\n#FitHash #PersonalRecord #GymProgress`,
+                      `FitHash PR Record\nExercise: ${displayExName} (${displayCat} • ${displayEq})\nBest Lift: ${stats.allTime.maxWeight} kg × ${stats.allTime.maxReps} Reps\nEst. 1RM: ${stats.allTime.estimated1RM} kg\nDate: ${date || 'Logged'}\n\n#FitHash #PersonalRecord #GymProgress`
+                    );
                 Share.share({
-                  title: `${stats.exerciseName} PR`,
+                  title: `${displayExName} PR`,
                   message: msg,
                 });
               }}
@@ -1896,7 +1957,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
           showsVerticalScrollIndicator={false}
         >
           {/* ÜÇ ANA ANALİZ PENCERESİ (Bento Cards) */}
-          <Text style={styles.sectionHeaderTitle}>Performans & Max Analiz Pencereleri</Text>
+          <Text style={styles.sectionHeaderTitle}>
+            {pick('Performans & Max Analiz Pencereleri', 'Performance & PR Windows')}
+          </Text>
 
           {/* 1. TÜM ZAMANLAR ZİRVESİ (Highlight Card) */}
           <View style={[styles.windowCard, styles.windowCardAllTime]}>
@@ -1906,12 +1969,14 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                   <Ionicons name="trophy-outline" size={16} color={COLORS.textPrimary} />
                 </View>
                 <View style={styles.windowTitleBox}>
-                  <Text style={styles.windowTitle}>Tüm Zamanlar Rekoru</Text>
-                  <Text style={styles.windowSubtitle}>Bu egzersizde kaydedilen en yüksek değer</Text>
+                  <Text style={styles.windowTitle}>{pick('Tüm Zamanlar Rekoru', 'All-Time Record')}</Text>
+                  <Text style={styles.windowSubtitle}>
+                    {pick('Bu egzersizde kaydedilen en yüksek değer', 'Highest value recorded for this exercise')}
+                  </Text>
                 </View>
               </View>
               <View style={styles.goldBadge}>
-                <Text style={styles.goldBadgeText}>ZİRVE</Text>
+                <Text style={styles.goldBadgeText}>{pick('ZİRVE', 'PEAK')}</Text>
               </View>
             </View>
 
@@ -1923,7 +1988,12 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.allTime.maxWeight} <Text style={styles.unitText}>kg</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>{stats.allTime.maxReps} tekrar (Kişisel En İyi)</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick(
+                          `${stats.allTime.maxReps} tekrar (Kişisel En İyi)`,
+                          `${stats.allTime.maxReps} reps (Personal Best)`
+                        )}
+                      </Text>
                     </View>
 
                     <View style={styles.dividerVertical} />
@@ -1932,7 +2002,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.allTime.estimated1RM} <Text style={styles.unitText}>kg</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Tahmini 1RM (Tek Tekrar)</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick('Tahmini 1RM (Tek Tekrar)', 'Estimated 1RM (1 Rep Max)')}
+                      </Text>
                     </View>
                   </View>
                 ) : (
@@ -1941,14 +2013,14 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.allTime.maxSpeedKmh} <Text style={styles.unitText}>km/h</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Zirve Hız</Text>
+                      <Text style={styles.mainMetricSub}>{pick('Zirve Hız', 'Top Speed')}</Text>
                     </View>
                     <View style={styles.dividerVertical} />
                     <View style={styles.mainMetricCol}>
                       <Text style={styles.mainMetricVal}>
                         {stats.allTime.maxDistanceKm} <Text style={styles.unitText}>km</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>En Uzun Mesafe</Text>
+                      <Text style={styles.mainMetricSub}>{pick('En Uzun Mesafe', 'Longest Distance')}</Text>
                     </View>
                   </View>
                 )}
@@ -1957,13 +2029,19 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                   <View style={styles.footerInfoItem}>
                     <Ionicons name="calendar-outline" size={13} color={COLORS.textMuted} />
                     <Text style={styles.footerInfoText}>
-                      Rekor Tarihi: {stats.allTime.bestDate || 'Kayıtlı'}
+                      {pick(
+                        `Rekor Tarihi: ${stats.allTime.bestDate || 'Kayıtlı'}`,
+                        `Record Date: ${stats.allTime.bestDate || 'Logged'}`
+                      )}
                     </Text>
                   </View>
                   <View style={styles.footerInfoItem}>
                     <Ionicons name="barbell-outline" size={13} color={COLORS.textMuted} />
                     <Text style={styles.footerInfoText}>
-                      {stats.allTime.totalSessions} Seans Yapıldı
+                      {pick(
+                        `${stats.allTime.totalSessions} Seans Yapıldı`,
+                        `${stats.allTime.totalSessions} ${stats.allTime.totalSessions === 1 ? 'Session' : 'Sessions'} Logged`
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -1971,7 +2049,12 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
             ) : (
               <View style={styles.noDataBox}>
                 <Ionicons name="barbell-outline" size={24} color={COLORS.textMuted} />
-                <Text style={styles.noDataText}>Bu egzersiz henüz hiçbir antrenmanda tamamlanmadı.</Text>
+                <Text style={styles.noDataText}>
+                  {pick(
+                    'Bu egzersiz henüz hiçbir antrenmanda tamamlanmadı.',
+                    'This exercise has not been completed in any workout yet.'
+                  )}
+                </Text>
               </View>
             )}
           </View>
@@ -1984,13 +2067,20 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                   <Ionicons name="calendar-outline" size={16} color={COLORS.textPrimary} />
                 </View>
                 <View style={styles.windowTitleBox}>
-                  <Text style={styles.windowTitle}>Bu Ayki Max (Son 30 Gün)</Text>
-                  <Text style={styles.windowSubtitle}>Son 30 günlük güç ve yoğunluk tepe noktası</Text>
+                  <Text style={styles.windowTitle}>
+                    {pick('Bu Ayki Max (Son 30 Gün)', 'Monthly Max (Last 30 Days)')}
+                  </Text>
+                  <Text style={styles.windowSubtitle}>
+                    {pick(
+                      'Son 30 günlük güç ve yoğunluk tepe noktası',
+                      'Peak strength and intensity over the last 30 days'
+                    )}
+                  </Text>
                 </View>
               </View>
               {!stats.isCardio && stats.monthly.hasData && stats.allTime.hasData && stats.monthly.maxWeight > 0 && stats.monthly.maxWeight >= stats.allTime.maxWeight && (
                 <View style={styles.freshBadge}>
-                  <Text style={styles.freshBadgeText}>AYIN REKORU</Text>
+                  <Text style={styles.freshBadgeText}>{pick('AYIN REKORU', 'MONTHLY PR')}</Text>
                 </View>
               )}
             </View>
@@ -2003,7 +2093,12 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.monthly.maxWeight} <Text style={styles.unitText}>kg</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>{stats.monthly.maxReps} tekrar ({stats.monthly.bestDate})</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick(
+                          `${stats.monthly.maxReps} tekrar (${stats.monthly.bestDate})`,
+                          `${stats.monthly.maxReps} reps (${stats.monthly.bestDate})`
+                        )}
+                      </Text>
                     </View>
 
                     <View style={styles.dividerVertical} />
@@ -2012,7 +2107,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.monthly.estimated1RM} <Text style={styles.unitText}>kg</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Bu Ayki Est. 1RM</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick('Bu Ayki Est. 1RM', 'Monthly Est. 1RM')}
+                      </Text>
                     </View>
                   </View>
                 ) : (
@@ -2021,14 +2118,18 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.monthly.maxSpeedKmh} <Text style={styles.unitText}>km/h</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Aylık En Yüksek Hız</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick('Aylık En Yüksek Hız', 'Monthly Top Speed')}
+                      </Text>
                     </View>
                     <View style={styles.dividerVertical} />
                     <View style={styles.mainMetricCol}>
                       <Text style={styles.mainMetricVal}>
                         {stats.monthly.maxDistanceKm} <Text style={styles.unitText}>km</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Aylık Max Mesafe</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick('Aylık Max Mesafe', 'Monthly Max Distance')}
+                      </Text>
                     </View>
                   </View>
                 )}
@@ -2037,15 +2138,24 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                   <View style={styles.footerInfoItem}>
                     <Ionicons name="repeat-outline" size={13} color={COLORS.textMuted} />
                     <Text style={styles.footerInfoText}>
-                      Bu Ay: {stats.monthly.sessionCount} Seans • {stats.monthly.totalSets} Set
+                      {pick(
+                        `Bu Ay: ${stats.monthly.sessionCount} Seans • ${stats.monthly.totalSets} Set`,
+                        `This Month: ${stats.monthly.sessionCount} ${stats.monthly.sessionCount === 1 ? 'Session' : 'Sessions'} • ${stats.monthly.totalSets} Sets`
+                      )}
                     </Text>
                   </View>
                   <View style={styles.footerInfoItem}>
                     <Ionicons name="cube-outline" size={13} color={COLORS.textMuted} />
                     <Text style={styles.footerInfoText}>
                       {stats.monthly.totalVolume >= 1000
-                        ? `${(stats.monthly.totalVolume / 1000).toFixed(1)}k kg Hacim`
-                        : `${stats.monthly.totalVolume} kg Hacim`}
+                        ? pick(
+                            `${(stats.monthly.totalVolume / 1000).toFixed(1)}k kg Hacim`,
+                            `${(stats.monthly.totalVolume / 1000).toFixed(1)}k kg Volume`
+                          )
+                        : pick(
+                            `${stats.monthly.totalVolume.toLocaleString(locale)} kg Hacim`,
+                            `${stats.monthly.totalVolume.toLocaleString(locale)} kg Volume`
+                          )}
                     </Text>
                   </View>
                 </View>
@@ -2053,7 +2163,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
             ) : (
               <View style={styles.noDataBox}>
                 <Ionicons name="time-outline" size={22} color={COLORS.textMuted} />
-                <Text style={styles.noDataText}>Son 30 günde bu egzersiz uygulanmadı.</Text>
+                <Text style={styles.noDataText}>
+                  {pick('Son 30 günde bu egzersiz uygulanmadı.', 'Not performed in the last 30 days.')}
+                </Text>
               </View>
             )}
           </View>
@@ -2066,13 +2178,17 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                   <Ionicons name="flash-outline" size={16} color={COLORS.textPrimary} />
                 </View>
                 <View style={styles.windowTitleBox}>
-                  <Text style={styles.windowTitle}>Bu Haftaki Max (Son 7 Gün)</Text>
-                  <Text style={styles.windowSubtitle}>Güncel haftalık antrenman performansı</Text>
+                  <Text style={styles.windowTitle}>
+                    {pick('Bu Haftaki Max (Son 7 Gün)', 'Weekly Max (Last 7 Days)')}
+                  </Text>
+                  <Text style={styles.windowSubtitle}>
+                    {pick('Güncel haftalık antrenman performansı', 'Current weekly training performance')}
+                  </Text>
                 </View>
               </View>
               {stats.weekly.hasData && (
                 <View style={styles.activeBadge}>
-                  <Text style={styles.activeBadgeText}>BU HAFTA</Text>
+                  <Text style={styles.activeBadgeText}>{pick('BU HAFTA', 'THIS WEEK')}</Text>
                 </View>
               )}
             </View>
@@ -2085,7 +2201,12 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.weekly.maxWeight} <Text style={styles.unitText}>kg</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>{stats.weekly.maxReps} tekrar ({stats.weekly.bestDate})</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick(
+                          `${stats.weekly.maxReps} tekrar (${stats.weekly.bestDate})`,
+                          `${stats.weekly.maxReps} reps (${stats.weekly.bestDate})`
+                        )}
+                      </Text>
                     </View>
 
                     <View style={styles.dividerVertical} />
@@ -2094,7 +2215,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.weekly.estimated1RM} <Text style={styles.unitText}>kg</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Haftalık Est. 1RM</Text>
+                      <Text style={styles.mainMetricSub}>
+                        {pick('Haftalık Est. 1RM', 'Weekly Est. 1RM')}
+                      </Text>
                     </View>
                   </View>
                 ) : (
@@ -2103,14 +2226,14 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <Text style={styles.mainMetricVal}>
                         {stats.weekly.maxSpeedKmh} <Text style={styles.unitText}>km/h</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Haftalık Hız</Text>
+                      <Text style={styles.mainMetricSub}>{pick('Haftalık Hız', 'Weekly Speed')}</Text>
                     </View>
                     <View style={styles.dividerVertical} />
                     <View style={styles.mainMetricCol}>
                       <Text style={styles.mainMetricVal}>
                         {stats.weekly.maxDistanceKm} <Text style={styles.unitText}>km</Text>
                       </Text>
-                      <Text style={styles.mainMetricSub}>Haftalık Mesafe</Text>
+                      <Text style={styles.mainMetricSub}>{pick('Haftalık Mesafe', 'Weekly Distance')}</Text>
                     </View>
                   </View>
                 )}
@@ -2119,13 +2242,19 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                   <View style={styles.footerInfoItem}>
                     <Ionicons name="checkmark-circle-outline" size={13} color={COLORS.pastel.green} />
                     <Text style={[styles.footerInfoText, { color: COLORS.pastel.green, fontWeight: '600' }]}>
-                      Bu Hafta: {stats.weekly.totalSets} Set Tamamlandı
+                      {pick(
+                        `Bu Hafta: ${stats.weekly.totalSets} Set Tamamlandı`,
+                        `This Week: ${stats.weekly.totalSets} Sets Completed`
+                      )}
                     </Text>
                   </View>
                   <View style={styles.footerInfoItem}>
                     <Ionicons name="cube-outline" size={13} color={COLORS.textMuted} />
                     <Text style={styles.footerInfoText}>
-                      {stats.weekly.totalVolume} kg Hacim
+                      {pick(
+                        `${stats.weekly.totalVolume.toLocaleString(locale)} kg Hacim`,
+                        `${stats.weekly.totalVolume.toLocaleString(locale)} kg Volume`
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -2133,7 +2262,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
             ) : (
               <View style={styles.noDataBox}>
                 <Ionicons name="time-outline" size={22} color={COLORS.textMuted} />
-                <Text style={styles.noDataText}>Bu hafta henüz bu hareket çalışılmadı.</Text>
+                <Text style={styles.noDataText}>
+                  {pick('Bu hafta henüz bu hareket çalışılmadı.', 'Not trained yet this week.')}
+                </Text>
               </View>
             )}
           </View>
@@ -2147,9 +2278,16 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
               <View style={styles.repTableHeader}>
                 <View style={styles.repTitleRow}>
                   <Ionicons name="calculator-outline" size={17} color={COLORS.textPrimary} />
-                  <Text style={styles.repTableTitle}>Tekrar Maksimumları (Rep Max)</Text>
+                  <Text style={styles.repTableTitle}>
+                    {pick('Tekrar Maksimumları (Rep Max)', 'Rep Max Estimates')}
+                  </Text>
                 </View>
-                <Text style={styles.repTableSub}>Zirve 1RM ({peak1RM} kg) bazlı projeksiyon</Text>
+                <Text style={styles.repTableSub}>
+                  {pick(
+                    `Zirve 1RM (${peak1RM} kg) bazlı projeksiyon`,
+                    `Projected from peak 1RM (${peak1RM} kg)`
+                  )}
+                </Text>
               </View>
 
               <View style={styles.repGrid}>
@@ -2168,7 +2306,12 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
           <View style={styles.historySection}>
             <View style={styles.historyHeader}>
               <Ionicons name="timer-outline" size={18} color={COLORS.textPrimary} />
-              <Text style={styles.historyTitle}>Seans Bazlı Geçmiş ({stats.sessionHistory.length})</Text>
+              <Text style={styles.historyTitle}>
+                {pick(
+                  `Seans Bazlı Geçmiş (${stats.sessionHistory.length})`,
+                  `Session History (${stats.sessionHistory.length})`
+                )}
+              </Text>
             </View>
 
             {stats.sessionHistory.length > 0 ? (
@@ -2179,7 +2322,7 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                       <View style={styles.sessionCardTitleBox}>
                         <Text style={styles.sessionDateText}>{s.date}</Text>
                         <Text style={styles.sessionWorkoutNameText} numberOfLines={1}>
-                          {s.workoutName || 'Antrenman Seansı'}
+                          {s.workoutName || pick('Antrenman Seansı', 'Workout Session')}
                         </Text>
                       </View>
 
@@ -2198,7 +2341,7 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                               ? `${s.sets.find(st => st.avgSpeedKmh)?.avgSpeedKmh} km/h`
                               : s.sets.find(st => st.distanceKm)?.distanceKm
                               ? `${s.sets.find(st => st.distanceKm)?.distanceKm} km`
-                              : 'Kardiyo'}
+                              : translateCategory('Kardiyo', language)}
                           </Text>
                         </View>
                       ) : null}
@@ -2208,7 +2351,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                     <View style={styles.setsWrap}>
                       {s.sets.map((set, sIdx) => {
                         const workingSetIndex = s.sets.slice(0, sIdx + 1).filter(st => !st.isWarmup).length;
-                        const setLabel = set.isWarmup ? 'Isınma (W)' : `Set ${workingSetIndex || set.setNumber}`;
+                        const setLabel = set.isWarmup
+                          ? pick('Isınma (W)', 'Warmup (W)')
+                          : `Set ${workingSetIndex || set.setNumber}`;
 
                         return (
                           <View key={sIdx} style={styles.setChip}>
@@ -2221,7 +2366,7 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
                               <Text style={styles.setChipVal}>
                                 {set.avgSpeedKmh ? `${set.avgSpeedKmh}km/h ` : ''}
                                 {set.distanceKm ? `${set.distanceKm}km ` : ''}
-                                {set.durationMinutes ? `${set.durationMinutes}dk` : ''}
+                                {set.durationMinutes ? `${set.durationMinutes}${pick('dk', 'min')}` : ''}
                               </Text>
                             )}
                             {set.isWarmup ? (
@@ -2239,7 +2384,9 @@ export const ExercisePRDetailModal: React.FC<ExercisePRDetailModalProps> = ({
             ) : (
               <View style={styles.emptyHistoryBox}>
                 <Ionicons name="barbell-outline" size={32} color={COLORS.textMuted} />
-                <Text style={styles.emptyHistoryText}>Henüz kayıtlı geçmiş seans bulunmuyor.</Text>
+                <Text style={styles.emptyHistoryText}>
+                  {pick('Henüz kayıtlı geçmiş seans bulunmuyor.', 'No past sessions logged yet.')}
+                </Text>
               </View>
             )}
           </View>

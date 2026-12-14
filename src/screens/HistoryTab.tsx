@@ -12,6 +12,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import { useI18n, translateExerciseName } from '../i18n';
 import { WorkoutSession, Routine } from '../types/fitness';
 import { EditWorkoutModal } from '../components/EditWorkoutModal';
 import { isIsometricExerciseName } from '../utils/exerciseHelpers';
@@ -29,9 +30,9 @@ interface HistoryTabProps {
   embedded?: boolean;
 }
 
-const formatDuration = (secs: number) => {
+const formatDuration = (secs: number, pick: <T>(trValue: T, enValue: T) => T) => {
   const mins = Math.floor(secs / 60);
-  return `${mins} dk`;
+  return `${mins} ${pick('dk', 'min')}`;
 };
 
 interface WorkoutHistoryCardProps {
@@ -46,6 +47,7 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
   onRequestDelete,
 }: WorkoutHistoryCardProps) {
   useTheme();
+  const { pick, language } = useI18n();
   const hasVolume = (session.totalVolume || 0) > 0;
   const hasCalories = (session.totalCaloriesBurned || 0) > 0;
   const hasCardioDist = (session.totalCardioDistanceKm || 0) > 0;
@@ -65,13 +67,13 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
           {skippedSets > 0 ? (
             <View style={[styles.statusChip, { backgroundColor: COLORS.pastel.roseBg }]}>
               <Text style={[styles.statusChipText, { color: COLORS.pastel.rose }]}>
-                {skippedSets} atlandı
+                {pick(`${skippedSets} atlandı`, `${skippedSets} skipped`)}
               </Text>
             </View>
           ) : totSets > 0 ? (
             <View style={[styles.statusChip, { backgroundColor: COLORS.pastel.greenBg }]}>
               <Text style={[styles.statusChipText, { color: COLORS.pastel.green }]}>
-                %100 tamam
+                {pick('%100 tamam', '100% done')}
               </Text>
             </View>
           ) : null}
@@ -94,8 +96,8 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
         {/* Clean Tabular Metadata Row */}
         <View style={styles.metaStrip}>
           <View style={styles.metaItem}>
-            <Text style={styles.metaVal}>{formatDuration(session.durationSeconds)}</Text>
-            <Text style={styles.metaLbl}>Süre</Text>
+            <Text style={styles.metaVal}>{formatDuration(session.durationSeconds, pick)}</Text>
+            <Text style={styles.metaLbl}>{pick('Süre', 'Duration')}</Text>
           </View>
 
           {hasVolume && (
@@ -107,7 +109,7 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
                     ? `${(session.totalVolume / 1000).toFixed(1)} t`
                     : `${session.totalVolume} kg`}
                 </Text>
-                <Text style={styles.metaLbl}>Hacim</Text>
+                <Text style={styles.metaLbl}>{pick('Hacim', 'Volume')}</Text>
               </View>
             </>
           )}
@@ -119,7 +121,7 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
                 <Text style={styles.metaVal}>
                   {compSets}/{totSets}
                 </Text>
-                <Text style={styles.metaLbl}>Set</Text>
+                <Text style={styles.metaLbl}>{pick('Set', 'Sets')}</Text>
               </View>
             </>
           )}
@@ -131,7 +133,7 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
                 <Text style={[styles.metaVal, { color: COLORS.pastel.cyan }]}>
                   {session.totalCardioDistanceKm} km
                 </Text>
-                <Text style={styles.metaLbl}>Mesafe</Text>
+                <Text style={styles.metaLbl}>{pick('Mesafe', 'Distance')}</Text>
               </View>
             </>
           )}
@@ -164,28 +166,38 @@ const WorkoutHistoryCard = React.memo(function WorkoutHistoryCard({
                   style={[styles.exSummaryName, isSkipped && styles.exSummaryItemSkipped]}
                   numberOfLines={1}
                 >
-                  {ex.exerciseName}
+                  {translateExerciseName(ex.exerciseName, language)}
                 </Text>
                 <Text style={[styles.exSummaryCount, isSkipped && styles.exSummaryItemSkipped]}>
                   {isCardio
                     ? [
-                        totalMins > 0 ? `${totalMins} dk` : null,
+                        totalMins > 0 ? `${totalMins} ${pick('dk', 'min')}` : null,
                         totalDist > 0 ? `${totalDist} km` : null,
                       ]
                         .filter(Boolean)
-                        .join(' · ') || 'Kardiyo'
-                    : `${completedSets.length}/${ex.sets.length} set`}
+                        .join(' · ') || pick('Kardiyo', 'Cardio')
+                    : `${completedSets.length}/${ex.sets.length} ${pick(
+                        'set',
+                        ex.sets.length === 1 ? 'set' : 'sets'
+                      )}`}
                 </Text>
               </View>
             );
           })}
           {session.exercises.length > 4 && (
-            <Text style={styles.moreExText}>+{session.exercises.length - 4} hareket daha</Text>
+            <Text style={styles.moreExText}>
+              {pick(
+                `+${session.exercises.length - 4} hareket daha`,
+                `+${session.exercises.length - 4} more`
+              )}
+            </Text>
           )}
         </View>
 
         <View style={styles.cardFooterHint}>
-          <Text style={styles.cardFooterHintText}>Detay &amp; düzenleme</Text>
+          <Text style={styles.cardFooterHintText}>
+            {pick('Detay & düzenleme', 'Details & edit')}
+          </Text>
           <Ionicons name="chevron-forward" size={14} color={COLORS.textMuted} />
         </View>
       </TouchableOpacity>
@@ -207,6 +219,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   embedded = false,
 }) => {
   const { mode } = useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   const [selectedWorkout, setSelectedWorkout] = useState<WorkoutSession | null>(null);
   const [workoutToDelete, setWorkoutToDelete] = useState<WorkoutSession | null>(null);
@@ -270,7 +283,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
       <FlatList
         style={styles.container}
         data={workouts}
-        extraData={mode}
+        extraData={`${mode}_${language}`}
         keyExtractor={keyExtractor}
         renderItem={renderWorkoutCard}
         ItemSeparatorComponent={HistoryCardSeparator}
@@ -285,8 +298,13 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
             {!embedded && (
               <View style={styles.headerRow}>
                 <View style={styles.headerLeft}>
-                  <Text style={styles.title}>Geçmiş</Text>
-                  <Text style={styles.subtitle}>Tamamlanan antrenman ve kardiyo kayıtları</Text>
+                  <Text style={styles.title}>{pick('Geçmiş', 'History')}</Text>
+                  <Text style={styles.subtitle}>
+                    {pick(
+                      'Tamamlanan antrenman ve kardiyo kayıtları',
+                      'Completed workout & cardio logs'
+                    )}
+                  </Text>
                 </View>
               </View>
             )}
@@ -294,17 +312,17 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
             {workouts.length > 0 && (
               <View style={styles.summaryStrip}>
                 <View style={styles.summaryBox}>
-                  <Text style={styles.summaryKicker}>TOPLAM</Text>
+                  <Text style={styles.summaryKicker}>{pick('TOPLAM', 'TOTAL')}</Text>
                   <Text style={styles.summaryVal}>{historySummary.totalCount}</Text>
                 </View>
                 <View style={styles.summaryBox}>
-                  <Text style={styles.summaryKicker}>BU AY</Text>
+                  <Text style={styles.summaryKicker}>{pick('BU AY', 'THIS MONTH')}</Text>
                   <Text style={[styles.summaryVal, { color: COLORS.pastel.green }]}>
                     {historySummary.thisMonthCount}
                   </Text>
                 </View>
                 <View style={styles.summaryBox}>
-                  <Text style={styles.summaryKicker}>TONAJ</Text>
+                  <Text style={styles.summaryKicker}>{pick('TONAJ', 'VOLUME')}</Text>
                   <Text style={styles.summaryVal}>{historySummary.totalVolLabel}</Text>
                 </View>
               </View>
@@ -314,9 +332,14 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <Ionicons name="journal-outline" size={44} color={COLORS.textMuted} />
-            <Text style={styles.emptyTitle}>Henüz kayıtlı antrenman yok</Text>
+            <Text style={styles.emptyTitle}>
+              {pick('Henüz kayıtlı antrenman yok', 'No workouts logged yet')}
+            </Text>
             <Text style={styles.emptySub}>
-              Tamamladığınız antrenmanlar otomatik olarak burada listelenir.
+              {pick(
+                'Tamamladığınız antrenmanlar otomatik olarak burada listelenir.',
+                'Completed workouts will automatically appear here.'
+              )}
             </Text>
           </View>
         }
@@ -346,9 +369,14 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 color={COLORS.pastel.rose}
                 style={{ alignSelf: 'center' }}
               />
-              <Text style={styles.deleteConfirmTitle}>Antrenmanı Sil</Text>
+              <Text style={styles.deleteConfirmTitle}>
+                {pick('Antrenmanı Sil', 'Delete Workout')}
+              </Text>
               <Text style={styles.deleteConfirmSub}>
-                "{workoutToDelete.name}" antrenmanı geçmişten silinecektir. Emin misiniz?
+                {pick(
+                  `"${workoutToDelete.name}" antrenmanı geçmişten silinecektir. Emin misiniz?`,
+                  `"${workoutToDelete.name}" will be removed from your history. Are you sure?`
+                )}
               </Text>
 
               <View style={styles.deleteConfirmBtnRow}>
@@ -356,11 +384,11 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   style={styles.cancelDeleteBtn}
                   onPress={() => setWorkoutToDelete(null)}
                 >
-                  <Text style={styles.cancelDeleteText}>Vazgeç</Text>
+                  <Text style={styles.cancelDeleteText}>{pick('Vazgeç', 'Cancel')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity style={styles.confirmDeleteBtn} onPress={handleConfirmDelete}>
-                  <Text style={styles.confirmDeleteText}>Evet, Sil</Text>
+                  <Text style={styles.confirmDeleteText}>{pick('Evet, Sil', 'Yes, Delete')}</Text>
                 </TouchableOpacity>
               </View>
             </TouchableOpacity>
@@ -453,19 +481,19 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   {/* 2x2 Summary Grid */}
                   <View style={styles.detailBentoGrid}>
                     <View style={styles.detailBentoCard}>
-                      <Text style={styles.detailBentoLabel}>SÜRE</Text>
+                      <Text style={styles.detailBentoLabel}>{pick('SÜRE', 'DURATION')}</Text>
                       <Text style={styles.detailBentoVal} numberOfLines={1}>
-                        {formatDuration(selectedWorkout.durationSeconds)}
+                        {formatDuration(selectedWorkout.durationSeconds, pick)}
                       </Text>
                     </View>
 
                     <View style={styles.detailBentoCard}>
                       <Text style={styles.detailBentoLabel}>
                         {selectedWorkout.totalCardioDistanceKm && (selectedWorkout.totalVolume || 0) > 0
-                          ? 'HACİM · MESAFE'
+                          ? pick('HACİM · MESAFE', 'VOLUME · DIST')
                           : selectedWorkout.totalCardioDistanceKm
-                          ? 'MESAFE'
-                          : 'HACİM'}
+                          ? pick('MESAFE', 'DISTANCE')
+                          : pick('HACİM', 'VOLUME')}
                       </Text>
                       <Text style={styles.detailBentoVal} numberOfLines={1}>
                         {selectedWorkout.totalCardioDistanceKm && (selectedWorkout.totalVolume || 0) > 0
@@ -475,7 +503,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           : selectedWorkout.totalCardioDistanceKm
                           ? `${selectedWorkout.totalCardioDistanceKm} km`
                           : (selectedWorkout.totalVolume || 0) > 0
-                          ? `${(selectedWorkout.totalVolume || 0).toLocaleString('tr-TR')} kg`
+                          ? `${(selectedWorkout.totalVolume || 0).toLocaleString(locale)} kg`
                           : '0 kg'}
                       </Text>
                     </View>
@@ -487,7 +515,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       ]}
                     >
                       <Text style={[styles.detailBentoLabel, { color: COLORS.pastel.rose }]}>
-                        KALORİ
+                        {pick('KALORİ', 'CALORIES')}
                       </Text>
                       <Text
                         style={[styles.detailBentoVal, { color: COLORS.pastel.rose }]}
@@ -518,8 +546,8 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                         numberOfLines={1}
                       >
                         {skippedSetsInSession > 0
-                          ? `${skippedSetsInSession} ATLANDI`
-                          : 'TAMAMLANDI'}
+                          ? pick(`${skippedSetsInSession} ATLANDI`, `${skippedSetsInSession} SKIPPED`)
+                          : pick('TAMAMLANDI', 'COMPLETED')}
                       </Text>
                       <Text
                         style={[
@@ -533,12 +561,15 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                         ]}
                         numberOfLines={1}
                       >
-                        {completedSetsInSession}/{totalSetsInSession} set
+                        {completedSetsInSession}/{totalSetsInSession}{' '}
+                        {pick('set', totalSetsInSession === 1 ? 'set' : 'sets')}
                       </Text>
                     </View>
                   </View>
 
-                  <Text style={styles.sectionHeaderTitle}>EGZERSİZ VE SET DETAYLARI</Text>
+                  <Text style={styles.sectionHeaderTitle}>
+                    {pick('EGZERSİZ VE SET DETAYLARI', 'EXERCISES & SETS')}
+                  </Text>
 
                   {selectedWorkout.exercises.map((ex, idx) => {
                     const isCardio = ex.category === 'Kardiyo';
@@ -556,7 +587,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       >
                         <View style={styles.modalExHeader}>
                           <Text style={styles.modalExName} numberOfLines={2} ellipsizeMode="tail">
-                            {idx + 1}. {ex.exerciseName}
+                            {idx + 1}. {translateExerciseName(ex.exerciseName, language)}
                           </Text>
 
                           {isEntirelySkipped ? (
@@ -569,7 +600,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                               <Text
                                 style={[styles.statusChipText, { color: COLORS.pastel.rose }]}
                               >
-                                Yapılmadı
+                                {pick('Yapılmadı', 'Skipped')}
                               </Text>
                             </View>
                           ) : skippedSetsCount > 0 ? (
@@ -582,7 +613,8 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                               <Text
                                 style={[styles.statusChipText, { color: COLORS.pastel.amber }]}
                               >
-                                {completedSets.length}/{ex.sets.length} set
+                                {completedSets.length}/{ex.sets.length}{' '}
+                                {pick('set', ex.sets.length === 1 ? 'set' : 'sets')}
                               </Text>
                             </View>
                           ) : (
@@ -595,7 +627,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                               <Text
                                 style={[styles.statusChipText, { color: COLORS.pastel.green }]}
                               >
-                                %100
+                                {pick('%100', '100%')}
                               </Text>
                             </View>
                           )}
@@ -613,24 +645,26 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           return (
                             <>
                               <View style={styles.setTableHeader}>
-                                <Text style={[styles.setTh, { width: 32 }]}>DURUM</Text>
+                                <Text style={[styles.setTh, { width: 32 }]}>
+                                  {pick('DURUM', 'DONE')}
+                                </Text>
                                 <Text style={[styles.setTh, { width: 34 }]}>SET</Text>
                                 {isCardio ? (
                                   <>
                                     <Text style={[styles.setTh, { flex: 1, textAlign: 'center' }]}>
-                                      SÜRE
+                                      {pick('SÜRE', 'TIME')}
                                     </Text>
                                     <Text style={[styles.setTh, { flex: 1, textAlign: 'center' }]}>
-                                      MESAFE
+                                      {pick('MESAFE', 'DIST')}
                                     </Text>
                                     <Text style={[styles.setTh, { flex: 1, textAlign: 'right' }]}>
-                                      ORT. HIZ
+                                      {pick('ORT. HIZ', 'AVG SPD')}
                                     </Text>
                                   </>
                                 ) : isIso ? (
                                   <>
                                     <Text style={[styles.setTh, { flex: 1, textAlign: 'center' }]}>
-                                      SÜRE
+                                      {pick('SÜRE', 'TIME')}
                                     </Text>
                                     <Text style={[styles.setTh, { width: 64, textAlign: 'right' }]}>
                                       RIR
@@ -639,10 +673,12 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                 ) : (
                                   <>
                                     <Text style={[styles.setTh, { flex: 1, textAlign: 'center' }]}>
-                                      {isBw ? '+AĞIRLIK' : 'AĞIRLIK'}
+                                      {isBw
+                                        ? pick('+AĞIRLIK', '+WEIGHT')
+                                        : pick('AĞIRLIK', 'WEIGHT')}
                                     </Text>
                                     <Text style={[styles.setTh, { flex: 1, textAlign: 'center' }]}>
-                                      TEKRAR
+                                      {pick('TEKRAR', 'REPS')}
                                     </Text>
                                     <Text style={[styles.setTh, { width: 64, textAlign: 'right' }]}>
                                       RIR
@@ -702,7 +738,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                           !isSetCompleted && styles.setValueSkipped,
                                         ]}
                                       >
-                                        {mins} dk
+                                        {mins} {pick('dk', 'min')}
                                       </Text>
                                       <Text
                                         style={[
@@ -771,7 +807,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                           !isSetCompleted && styles.setValueSkipped,
                                         ]}
                                       >
-                                        {secs} sn
+                                        {secs} {pick('sn', 's')}
                                       </Text>
                                       <Text
                                         style={[
@@ -788,11 +824,11 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                       >
                                         {isSetCompleted
                                           ? set.isWarmup
-                                            ? 'Isınma'
+                                            ? pick('Isınma', 'Warm-up')
                                             : set.rir !== undefined
                                             ? `RIR ${set.rir}`
                                             : '-'
-                                          : 'Atlandı'}
+                                          : pick('Atlandı', 'Skipped')}
                                       </Text>
                                     </View>
                                   );
@@ -840,7 +876,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                       ]}
                                     >
                                       {isBw && set.weight === 0
-                                        ? 'Vücut Ağ.'
+                                        ? pick('Vücut Ağ.', 'BW')
                                         : `${isBw && set.weight > 0 ? '+' : ''}${set.weight} kg`}
                                     </Text>
                                     <Text
@@ -850,7 +886,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                         !isSetCompleted && styles.setValueSkipped,
                                       ]}
                                     >
-                                      {set.reps} rep
+                                      {set.reps} {pick('rep', set.reps === 1 ? 'rep' : 'reps')}
                                     </Text>
                                     <Text
                                       style={[
@@ -867,11 +903,11 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                     >
                                       {isSetCompleted
                                         ? set.isWarmup
-                                          ? 'Isınma'
+                                          ? pick('Isınma', 'Warm-up')
                                           : set.rir !== undefined
                                           ? `RIR ${set.rir}`
                                           : '-'
-                                        : 'Atlandı'}
+                                        : pick('Atlandı', 'Skipped')}
                                     </Text>
                                   </View>
                                 );
@@ -886,12 +922,17 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   {skippedRoutineExercises.length > 0 && (
                     <View style={styles.skippedRoutineSection}>
                       <Text style={styles.skippedSectionHeaderTitle}>
-                        ATLANAN RUTİN EGZERSİZLERİ ({skippedRoutineExercises.length})
+                        {pick(
+                          `ATLANAN RUTİN EGZERSİZLERİ (${skippedRoutineExercises.length})`,
+                          `SKIPPED ROUTINE EXERCISES (${skippedRoutineExercises.length})`
+                        )}
                       </Text>
                       {skippedRoutineExercises.map(re => (
                         <View key={re.exerciseId} style={styles.skippedExCard}>
                           <View style={styles.skippedExHeader}>
-                            <Text style={styles.skippedExName}>{re.exerciseName}</Text>
+                            <Text style={styles.skippedExName}>
+                              {translateExerciseName(re.exerciseName, language)}
+                            </Text>
                             <View
                               style={[
                                 styles.statusChip,
@@ -901,12 +942,13 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                               <Text
                                 style={[styles.statusChipText, { color: COLORS.pastel.rose }]}
                               >
-                                Yapılmadı
+                                {pick('Yapılmadı', 'Skipped')}
                               </Text>
                             </View>
                           </View>
                           <Text style={styles.skippedExSub}>
-                            Hedef: {re.targetWarmupSets ? `${re.targetWarmupSets}W + ` : ''}
+                            {pick('Hedef:', 'Target:')}{' '}
+                            {re.targetWarmupSets ? `${re.targetWarmupSets}W + ` : ''}
                             {re.targetSets}×{re.targetReps}
                             {re.targetWeight ? ` · ${re.targetWeight} kg` : ''}
                           </Text>
@@ -926,7 +968,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     }}
                   >
                     <Ionicons name="trash-outline" size={16} color={COLORS.pastel.rose} />
-                    <Text style={styles.deleteWorkoutModalText}>Sil</Text>
+                    <Text style={styles.deleteWorkoutModalText}>{pick('Sil', 'Delete')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -938,7 +980,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     }}
                   >
                     <Ionicons name="pencil-outline" size={15} color={COLORS.textPrimary} />
-                    <Text style={styles.editWorkoutModalText}>Düzenle</Text>
+                    <Text style={styles.editWorkoutModalText}>{pick('Düzenle', 'Edit')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -950,7 +992,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     }}
                   >
                     <Ionicons name="refresh" size={15} color={COLORS.primaryText} />
-                    <Text style={styles.reuseBtnText}>Tekrar Yap</Text>
+                    <Text style={styles.reuseBtnText}>{pick('Tekrar Yap', 'Repeat')}</Text>
                   </TouchableOpacity>
                 </View>
               </SafeAreaView>

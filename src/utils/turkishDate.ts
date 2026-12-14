@@ -1,6 +1,8 @@
+import { getMonthsShort, getWeekdaysShortSunFirst } from '../i18n/domain';
+
 /**
- * Small Turkish date label helpers used by the compact app header and the
- * Bugün cockpit. Kept dependency-free so they can be unit tested in node.
+ * Small date label helpers used by the compact app header and the
+ * Home (Bugün / Today) cockpit. Kept dependency-free so they can be unit tested in node.
  */
 
 export const TR_MONTHS_SHORT = [
@@ -15,14 +17,16 @@ function parseLocalDay(dateStr: string): Date {
   return new Date(y || 1970, (m || 1) - 1, d || 1);
 }
 
-/** `29 Kas` */
+/** `29 Kas` (TR) / `29 Nov` (EN) */
 export function formatDayMonth(dateStr: string): string {
   const d = parseLocalDay(dateStr);
-  return `${d.getDate()} ${TR_MONTHS_SHORT[d.getMonth()]}`;
+  const months = getMonthsShort();
+  return `${d.getDate()} ${months[d.getMonth()]}`;
 }
 
-/** `29 Kas · Cmt` */
+/** `29 Kas · Cmt` (TR) / `29 Nov · Sat` (EN) */
 export function formatDayMonthWeekday(dateStr: string): string {
   const d = parseLocalDay(dateStr);
-  return `${formatDayMonth(dateStr)} · ${TR_WEEKDAYS_SHORT[d.getDay()]}`;
+  const weekdays = getWeekdaysShortSunFirst();
+  return `${formatDayMonth(dateStr)} · ${weekdays[d.getDay()]}`;
 }

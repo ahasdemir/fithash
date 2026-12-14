@@ -21,6 +21,7 @@
  *   request FatSecret rejects with HTTP 400.
  */
 
+import { isTurkishLanguage, pick } from '../../i18n/core';
 import { unitDisplayLabel } from './parser';
 import {
   ConfirmItem,
@@ -62,6 +63,38 @@ export interface DiaryEntryAmountModel {
 const LEADING_METRIC_RE =
   /^\s*(\d+(?:[.,]\d+)?)\s*(g|gr|grams?|ml|milliliters?|millilitres?)(?:\s|$|\(|\))/i;
 
+const UNIT_LABEL_TR_TO_EN: Readonly<Record<string, string>> = {
+  'yemek kaşığı': 'tbsp',
+  'tatlı kaşığı': 'dessert spoon',
+  'çay kaşığı': 'tsp',
+  'su bardağı': 'glass',
+  'çay bardağı': 'tea glass',
+  fincan: 'cup',
+  bardak: 'cup',
+  kase: 'bowl',
+  dilim: 'slice',
+  adet: 'piece',
+  porsiyon: 'serving',
+  avuç: 'handful',
+  kepçe: 'ladle',
+  tabak: 'plate',
+  ölçek: 'scoop',
+  paket: 'pack',
+  kutu: 'can',
+  şişe: 'bottle',
+  bar: 'bar',
+  yarım: 'half',
+};
+
+const LEADING_TR_SERVING_UNIT_RE =
+  /^(\s*\d+(?:[.,]\d+)?\s+)(yemek\s+kaşığı|yemek\s+kasigi|yemek\s+kaşık|yemek\s+kasik|tatlı\s+kaşığı|tatli\s+kasigi|tatlı\s+kaşık|tatli\s+kasik|çay\s+kaşığı|cay\s+kasigi|çay\s+kaşık|cay\s+kasik|su\s+bardağı|su\s+bardagi|çay\s+bardağı|cay\s+bardagi|kahve\s+fincanı|kahve\s+fincani|porsiyon|bardak|fincan|dilim|ölçek|olcek|kaşık|kasik|paket|kepçe|kepce|tabak|avuç|avuc|kase|adet|tane|kutu|şişe|sise)\b(.*)$/i;
+
+function localizeUnitDisplay(label: string | null | undefined): string | null {
+  if (!label) return null;
+  if (isTurkishLanguage()) return label;
+  return UNIT_LABEL_TR_TO_EN[label] ?? label;
+}
+
 function roundAmount(value: number): number {
   return Math.round(value * 10) / 10;
 }
@@ -97,7 +130,8 @@ function buildWholeEntryServing(
   const { description, metricUnit, totalAmount, baseUnits } = params;
   return {
     servingId: entry.servingId ?? '',
-    description: description || (metricUnit ? `${totalAmount} ${metricUnit}` : '1 porsiyon'),
+    description:
+      description || (metricUnit ? `${totalAmount} ${metricUnit}` : pick('1 porsiyon', '1 serving')),
     measurementDescription: metricUnit ?? undefined,
     metricAmount: metricUnit ? totalAmount : undefined,
     metricUnit: metricUnit ?? undefined,
@@ -121,12 +155,12 @@ function resolveNonMetricUnitLabel(
 ): string {
   const direct = unitDisplayLabel(rawUnit);
   if (direct && direct !== 'g' && direct !== 'ml') {
-    return direct;
+    return localizeUnitDisplay(direct) ?? direct;
   }
   if (fallbackDescription) {
     return formatCountUnit(fallbackDescription);
   }
-  return 'porsiyon';
+  return pick('porsiyon', 'serving');
 }
 
 function fromAuthoritativeServing(
@@ -340,13 +374,14 @@ const COUNT_UNIT_RE =
 
 function formatCountUnit(description: string): string {
   const match = COUNT_UNIT_RE.exec((description ?? '').trim());
-  if (!match) return 'porsiyon';
+  if (!match) return pick('porsiyon', 'serving');
   const rawUnit = match[1].toLowerCase().replace(/\s+/g, ' ');
-  return unitDisplayLabel(rawUnit) ?? 'porsiyon';
+  const trLabel = unitDisplayLabel(rawUnit) ?? 'porsiyon';
+  return localizeUnitDisplay(trLabel) ?? pick('porsiyon', 'serving');
 }
 
 /**
- * Formats a resolved entry amount as a Turkish label, e.g. `"150 g"`, `"200 ml"`,
+ * Formats a resolved entry amount as a localized label, e.g. `"150 g"`, `"200 ml"`,
  * `"2 bar"`. Never prints a raw `numberOfUnits` as grams.
  */
 export function formatAmountModelLabel(
@@ -361,7 +396,7 @@ export function formatAmountModelLabel(
 }
 
 /**
- * Returns the Turkish unit label for a confirm sheet item.
+ * Returns the localized unit label for a confirm sheet item.
  * Guarantees that a serving/count item (`inputMode === 'count'`) NEVER returns `'g'` or `'ml'`,
  * and that ml-based liquids return `'ml'` instead of `'g'`.
  */
@@ -383,23 +418,23 @@ export function resolveConfirmItemUnitLabel(
 
   const fromMeasurement = unitDisplayLabel(candidate?.serving.measurementDescription);
   if (fromMeasurement && fromMeasurement !== 'g' && fromMeasurement !== 'ml') {
-    return fromMeasurement;
+    return localizeUnitDisplay(fromMeasurement) ?? fromMeasurement;
   }
 
   const fromClause = unitDisplayLabel(item.clause?.unit);
   if (fromClause && fromClause !== 'g' && fromClause !== 'ml') {
-    return fromClause;
+    return localizeUnitDisplay(fromClause) ?? fromClause;
   }
 
   if (candidate?.serving.description) {
     return formatCountUnit(candidate.serving.description);
   }
 
-  return 'porsiyon';
+  return pick('porsiyon', 'serving');
 }
 
 /**
- * Formats a confirm item's numeric amount together with its explicit Turkish unit family
+ * Formats a confirm item's numeric amount together with its explicit localized unit family
  * (e.g. `"150 g"`, `"250 ml"`, `"2 porsiyon"`, `"1.5 dilim"`).
  * Never omits the unit and never renders a serving-based item as bare grams.
  */
@@ -462,24 +497,47 @@ const LEADING_SERVING_UNIT_RE =
   /^(\s*\d+(?:[.,]\d+)?\s+)(extra\s+large|tablespoons?|teaspoons?|milliliters?|millilitres?|servings?|portions?|packages?|bottles?|handfuls?|slices?|pieces?|scoops?|plates?|ladles?|bowls?|packs?|grams?|cups?|cans?|bars?|mugs?|tbsp|tsp|small|medium|large|whole|unit|units|box|boxes|kasik|olcek|avuc|kepce|sise|yemek\s+kasigi|tatli\s+kasigi|cay\s+kasigi|su\s+bardagi|cay\s+bardagi)\b(.*)$/i;
 
 /**
- * Localizes English or ASCII-folded FatSecret serving descriptions into Turkish
- * while preserving trailing parenthetical weights (e.g. `"1 serving (30 g)"` -> `"1 porsiyon (30 g)"`,
- * `"2 slices"` -> `"2 dilim"`, `"100 g"` -> `"100 g"`).
+ * Localizes FatSecret serving descriptions into the active language while preserving
+ * trailing parenthetical weights (e.g. TR: `"1 serving (30 g)"` -> `"1 porsiyon (30 g)"`,
+ * `"2 slices"` -> `"2 dilim"`, `"100 g"` -> `"100 g"`; EN preserves English descriptions
+ * and translates Turkish serving units like `"1 porsiyon (30 g)"` -> `"1 serving (30 g)"`).
  */
 export function localizeServingDescription(description: string | null | undefined): string {
   const trimmed = (description ?? '').trim();
   if (!trimmed) return '';
-  const match = LEADING_SERVING_UNIT_RE.exec(trimmed);
-  if (!match) {
-    // Check standalone single-token unit (e.g. "serving" or "kasik")
-    const mapped = unitDisplayLabel(trimmed);
-    return mapped ?? trimmed;
+
+  if (isTurkishLanguage()) {
+    const match = LEADING_SERVING_UNIT_RE.exec(trimmed);
+    if (!match) {
+      // Check standalone single-token unit (e.g. "serving" or "kasik")
+      const mapped = unitDisplayLabel(trimmed);
+      return mapped ?? trimmed;
+    }
+    const prefix = match[1];
+    const unitToken = match[2];
+    const rest = match[3] ?? '';
+    const localized = unitDisplayLabel(unitToken) ?? unitToken;
+    return `${prefix}${localized}${rest}`;
   }
-  const prefix = match[1];
-  const unitToken = match[2];
-  const rest = match[3] ?? '';
-  const localized = unitDisplayLabel(unitToken) ?? unitToken;
-  return `${prefix}${localized}${rest}`;
+
+  // English mode: translate Turkish serving unit tokens to English, preserve native English tokens.
+  const trMatch = LEADING_TR_SERVING_UNIT_RE.exec(trimmed);
+  if (trMatch) {
+    const prefix = trMatch[1];
+    const unitToken = trMatch[2];
+    const rest = trMatch[3] ?? '';
+    const trCanonical = unitDisplayLabel(unitToken);
+    const localized = (trCanonical && UNIT_LABEL_TR_TO_EN[trCanonical]) || unitToken;
+    return `${prefix}${localized}${rest}`;
+  }
+  const standaloneTr = unitDisplayLabel(trimmed);
+  if (standaloneTr && UNIT_LABEL_TR_TO_EN[standaloneTr] && standaloneTr !== trimmed) {
+    return UNIT_LABEL_TR_TO_EN[standaloneTr];
+  }
+  if (UNIT_LABEL_TR_TO_EN[trimmed.toLowerCase()]) {
+    return UNIT_LABEL_TR_TO_EN[trimmed.toLowerCase()];
+  }
+  return trimmed;
 }
 
 export interface CandidateChipDensityDisplay {
@@ -487,7 +545,7 @@ export interface CandidateChipDensityDisplay {
   kcalLabel: string;
   /** Compact visible protein label, or empty string when unknown. */
   proteinLabel: string;
-  /** Accessible Turkish phrase describing energy & unit family accurately. */
+  /** Accessible localized phrase describing energy & unit family accurately. */
   accessibilityDensity: string;
 }
 
@@ -502,34 +560,48 @@ export function formatCandidateChipDensity(
     const kcal = Math.round(candidate.kcalPer100g);
     const isMl = Boolean(candidate.isMlBased && !candidate.supportsGrams);
     const unitDenom = isMl ? '100 ml' : '100 g';
-    const unitPhrase = isMl ? '100 mililitrede' : '100 gramda';
+    const unitPhrase = isMl
+      ? pick('100 mililitrede', 'per 100 ml')
+      : pick('100 gramda', 'per 100 g');
     const proteinLabel =
       candidate.proteinPer100g !== null ? `P ${Math.round(candidate.proteinPer100g)} g` : '';
     const proteinA11y =
       candidate.proteinPer100g !== null
-        ? `, ${Math.round(candidate.proteinPer100g)} gram protein`
+        ? pick(
+            `, ${Math.round(candidate.proteinPer100g)} gram protein`,
+            `, ${Math.round(candidate.proteinPer100g)} g protein`
+          )
         : '';
     return {
       kcalLabel: `${kcal} kcal/${unitDenom}`,
       proteinLabel,
-      accessibilityDensity: `${unitPhrase} ${kcal} kalori${proteinA11y}`,
+      accessibilityDensity: pick(
+        `${unitPhrase} ${kcal} kalori${proteinA11y}`,
+        `${kcal} calories ${unitPhrase}${proteinA11y}`
+      ),
     };
   }
 
   const kcal = Math.round(candidate.serving.calories);
   const localizedServing =
-    localizeServingDescription(candidate.serving.description) || '1 porsiyon';
+    localizeServingDescription(candidate.serving.description) || pick('1 porsiyon', '1 serving');
   const proteinLabel =
     Number.isFinite(candidate.serving.protein) && candidate.serving.protein > 0
       ? `P ${formatAmountNumber(candidate.serving.protein)} g`
       : '';
   const proteinA11y =
     Number.isFinite(candidate.serving.protein) && candidate.serving.protein > 0
-      ? `, ${formatAmountNumber(candidate.serving.protein)} gram protein`
+      ? pick(
+          `, ${formatAmountNumber(candidate.serving.protein)} gram protein`,
+          `, ${formatAmountNumber(candidate.serving.protein)} g protein`
+        )
       : '';
   return {
     kcalLabel: `${kcal} kcal / ${localizedServing}`,
     proteinLabel,
-    accessibilityDensity: `${localizedServing} için ${kcal} kalori${proteinA11y}`,
+    accessibilityDensity: pick(
+      `${localizedServing} için ${kcal} kalori${proteinA11y}`,
+      `${kcal} calories for ${localizedServing}${proteinA11y}`
+    ),
   };
 }

@@ -6,6 +6,7 @@
  * post-write diary verification).
  */
 
+import { pick } from '../../i18n/core';
 import {
   ConfirmItem,
   ConfirmSheetPhase,
@@ -38,29 +39,39 @@ import { hasAiKey } from './keyStore';
 
 export const AI_FALLBACK_TOAST = 'AI kullanılamadı, yerel ayrıştırma';
 
+export function getAiFallbackToast(): string {
+  return pick(AI_FALLBACK_TOAST, 'AI unavailable, using local parser');
+}
+
 /**
  * Kısa, teşhis edilebilir bir düşüş mesajı üretir: kullanıcı "AI çalışmadı"
  * yerine HTTP kodunu veya zaman aşımını görür. Anahtar yoksa sessiz kalır.
  */
 export function buildFallbackToast(err: unknown): string {
   if (err instanceof AiNotConfiguredError) {
-    return AI_FALLBACK_TOAST;
+    return getAiFallbackToast();
   }
   if (err instanceof AiUpstreamError) {
     if (err.status === 429 || err.status === 503) {
-      return 'AI şu an yoğun, yerel ayrıştırma';
+      return pick('AI şu an yoğun, yerel ayrıştırma', 'AI is busy right now, using local parser');
     }
     return err.status > 0
-      ? `AI hatası (HTTP ${err.status}), yerel ayrıştırma`
-      : 'AI ağ hatası, yerel ayrıştırma';
+      ? pick(
+          `AI hatası (HTTP ${err.status}), yerel ayrıştırma`,
+          `AI error (HTTP ${err.status}), using local parser`
+        )
+      : pick('AI ağ hatası, yerel ayrıştırma', 'AI network error, using local parser');
   }
   if (err instanceof AiTimeoutError) {
-    return 'AI zaman aşımı, yerel ayrıştırma';
+    return pick('AI zaman aşımı, yerel ayrıştırma', 'AI timed out, using local parser');
   }
   if (err instanceof AiBadOutputError) {
-    return 'AI yanıtı okunamadı, yerel ayrıştırma';
+    return pick(
+      'AI yanıtı okunamadı, yerel ayrıştırma',
+      'Could not read AI response, using local parser'
+    );
   }
-  return AI_FALLBACK_TOAST;
+  return getAiFallbackToast();
 }
 
 const RESOLVE_CONCURRENCY = 3;
@@ -206,7 +217,7 @@ export async function resolveAndPartitionAiItems(
         ...resolved,
         status: 'needs_review',
         reviewReasonCode: 'VERIFY_QUANTITY',
-        reviewReasonLabel: 'Düşük güven',
+        reviewReasonLabel: pick('Düşük güven', 'Low confidence'),
       });
     } else {
       reviewItems.push(resolved);

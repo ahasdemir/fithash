@@ -2,9 +2,11 @@ import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { useI18n, translateExerciseName } from '../i18n';
 import { WorkoutSession } from '../types/fitness';
 import {
   buildStrengthOverview,
+  MovementPattern,
   SBDGroup,
   SBDGroupSummary,
 } from '../utils/strengthMetrics';
@@ -22,6 +24,7 @@ const getSBDAccent = (group: SBDGroup, colors: ThemeColors) => {
 
 export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSelectExercise }) => {
   const { colors } = useTheme();
+  const { pick, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const overview = useMemo(() => buildStrengthOverview(workouts), [workouts]);
@@ -31,6 +34,23 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
 
   const sbdGroups: SBDGroupSummary[] = [sbd.squat, sbd.bench, sbd.deadlift];
 
+  const getPatternLabel = (pattern: MovementPattern): string => {
+    switch (pattern) {
+      case 'squat':
+        return pick('Bacak İtiş', 'Lower Push');
+      case 'hinge':
+        return pick('Arka Zincir', 'Hinge');
+      case 'horizontal_push':
+        return pick('Yatay İtiş', 'Horizontal Push');
+      case 'vertical_push':
+        return pick('Dikey İtiş', 'Vertical Push');
+      case 'vertical_pull':
+        return pick('Dikey Çekiş', 'Vertical Pull');
+      case 'horizontal_pull':
+        return pick('Yatay Çekiş', 'Horizontal Pull');
+    }
+  };
+
   return (
     <View style={styles.wrapper}>
       {/* CARD 1: SQUAT · BENCH · DEADLIFT VARIATIONS */}
@@ -38,7 +58,9 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
         <View style={styles.headerRow}>
           <View style={styles.headerTextCol}>
             <Text style={styles.kicker}>SQUAT · BENCH · DEADLIFT</Text>
-            <Text style={styles.sub}>Ana güç varyasyonları · RIR destekli e1RM</Text>
+            <Text style={styles.sub}>
+              {pick('Ana güç varyasyonları · RIR destekli e1RM', 'Big 3 variations · RIR-adjusted e1RM')}
+            </Text>
           </View>
           <View
             style={[
@@ -57,7 +79,9 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
                 },
               ]}
             >
-              {sbd.totalE1RM !== null ? `Toplam ${sbd.totalE1RM} kg` : `${sbd.loggedCount}/3 kayıt`}
+              {sbd.totalE1RM !== null
+                ? pick(`Toplam ${sbd.totalE1RM} kg`, `Total ${sbd.totalE1RM} kg`)
+                : pick(`${sbd.loggedCount}/3 kayıt`, `${sbd.loggedCount}/3 logged`)}
             </Text>
           </View>
         </View>
@@ -92,11 +116,11 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
                 </Text>
 
                 <Text style={styles.sbdVarName} numberOfLines={1}>
-                  {primary ? primary.exerciseName : 'Kayıt yok'}
+                  {primary ? translateExerciseName(primary.exerciseName, language) : pick('Kayıt yok', 'No data')}
                 </Text>
 
                 <Text style={styles.sbdSetMeta} numberOfLines={1}>
-                  {primary ? `${primary.weight}×${primary.reps}` : 'Varyasyon ekle'}
+                  {primary ? `${primary.weight}×${primary.reps}` : pick('Varyasyon ekle', 'Log a lift')}
                 </Text>
               </TouchableOpacity>
             );
@@ -105,7 +129,9 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
 
         {sbd.extraVariations.length > 0 && (
           <View style={styles.variationsSection}>
-            <Text style={styles.variationsLabel}>DİĞER VARYASYONLAR</Text>
+            <Text style={styles.variationsLabel}>
+              {pick('DİĞER VARYASYONLAR', 'OTHER VARIATIONS')}
+            </Text>
             <View style={styles.variationsWrap}>
               {sbd.extraVariations.map(item => {
                 const accent = getSBDAccent(item.group, colors);
@@ -120,7 +146,7 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
                       <Text style={[styles.varCodeText, { color: accent.fg }]}>{accent.code}</Text>
                     </View>
                     <Text style={styles.varChipName} numberOfLines={1}>
-                      {item.exerciseName}
+                      {translateExerciseName(item.exerciseName, language)}
                     </Text>
                     <Text style={styles.varChipVal}>{item.max1RM} kg</Text>
                   </TouchableOpacity>
@@ -136,16 +162,24 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
         <View style={styles.card}>
           <View style={styles.headerRow}>
             <View style={styles.headerTextCol}>
-              <Text style={styles.kicker}>SON DÖNEM GÜÇ (5 BİLEŞİK)</Text>
+              <Text style={styles.kicker}>
+                {pick('SON DÖNEM GÜÇ (5 BİLEŞİK)', 'RECENT STRENGTH (TOP 5 COMPOUNDS)')}
+              </Text>
               <Text style={styles.sub}>
                 {hasRecentWindowData
-                  ? `Son ${recentWindowDays} gün · dinamik bileşik hareketler`
-                  : 'Son seanslar · bileşik hareketler'}
+                  ? pick(
+                      `Son ${recentWindowDays} gün · dinamik bileşik hareketler`,
+                      `Last ${recentWindowDays} days · key compound lifts`
+                    )
+                  : pick('Son seanslar · bileşik hareketler', 'Recent sessions · compound lifts')}
               </Text>
             </View>
             <View style={[styles.tagPill, { backgroundColor: colors.pastel.blueBg }]}>
               <Text style={[styles.tagText, { color: colors.pastel.blue }]}>
-                {recentCompounds.length} bileşik
+                {pick(
+                  `${recentCompounds.length} bileşik`,
+                  `${recentCompounds.length} ${recentCompounds.length === 1 ? 'compound' : 'compounds'}`
+                )}
               </Text>
             </View>
           </View>
@@ -165,7 +199,7 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
                   <View style={styles.rowLeft}>
                     <View style={styles.nameRow}>
                       <Text style={styles.exName} numberOfLines={1}>
-                        {item.exerciseName}
+                        {translateExerciseName(item.exerciseName, language)}
                       </Text>
                       {item.isAtAllTimePR && (
                         <View style={[styles.inlineBadge, { backgroundColor: colors.pastel.amberBg }]}>
@@ -199,8 +233,10 @@ export const OneRepMaxWidget: React.FC<OneRepMaxWidgetProps> = ({ workouts, onSe
                       )}
                     </View>
                     <Text style={styles.metaText} numberOfLines={1}>
-                      {item.patternLabel} · {item.weight} kg × {item.reps} ·{' '}
-                      {item.sessionsCount > 1 ? `${item.sessionsCount} seans` : item.date}
+                      {getPatternLabel(item.pattern)} · {item.weight} kg × {item.reps} ·{' '}
+                      {item.sessionsCount > 1
+                        ? pick(`${item.sessionsCount} seans`, `${item.sessionsCount} sessions`)
+                        : item.date}
                     </Text>
                   </View>
 

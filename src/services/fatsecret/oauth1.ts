@@ -7,6 +7,8 @@
  * - Never logs secrets and redacts credentials from all surfaced error messages.
  */
 
+import { pick } from '../../i18n/core';
+
 export const FATSECRET_REQUEST_TOKEN_URL =
   'https://authentication.fatsecret.com/oauth/request_token';
 export const FATSECRET_AUTHORIZE_URL =
@@ -18,6 +20,13 @@ export const FATSECRET_API_URL =
 
 export const FATSECRET_AUTH_INVALID_MESSAGE =
   'FatSecret oturumu geçersiz, yeniden bağlan';
+
+export function getFatSecretAuthInvalidMessage(): string {
+  return pick(
+    FATSECRET_AUTH_INVALID_MESSAGE,
+    'FatSecret session expired, please reconnect'
+  );
+}
 
 const DEFAULT_OAUTH_TIMEOUT_MS = 10_000;
 
@@ -597,7 +606,7 @@ export function parseFatSecretErrorEnvelope(
   const rawMessage =
     typeof errObj.message === 'string' && errObj.message.trim()
       ? errObj.message.trim()
-      : 'Bilinmeyen FatSecret API hatası';
+      : pick('Bilinmeyen FatSecret API hatası', 'Unknown FatSecret API error');
 
   const isAuth =
     (upstreamCode !== undefined && FATSECRET_AUTH_ERROR_CODES.has(upstreamCode)) ||
@@ -608,7 +617,7 @@ export function parseFatSecretErrorEnvelope(
   if (isAuth) {
     return new FatSecretOAuthError(
       'AUTH_ERROR',
-      FATSECRET_AUTH_INVALID_MESSAGE,
+      getFatSecretAuthInvalidMessage(),
       401,
       upstreamCode
     );
@@ -633,8 +642,8 @@ export function parseFatSecretErrorEnvelope(
 
   const formatted =
     upstreamCode !== undefined
-      ? `FatSecret hatası (${upstreamCode}): ${safeMessage}`
-      : `FatSecret hatası: ${safeMessage}`;
+      ? pick(`FatSecret hatası (${upstreamCode}): ${safeMessage}`, `FatSecret error (${upstreamCode}): ${safeMessage}`)
+      : pick(`FatSecret hatası: ${safeMessage}`, `FatSecret error: ${safeMessage}`);
 
   return new FatSecretOAuthError(
     'API_ERROR',
@@ -652,7 +661,7 @@ async function fetchWithTimeout(
 ): Promise<{ status: number; ok: boolean; text: string }> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   if (typeof fetchFn !== 'function') {
-    throw new FatSecretOAuthError('NETWORK_ERROR', 'Ağ istemcisi kullanılamıyor.');
+    throw new FatSecretOAuthError('NETWORK_ERROR', pick('Ağ istemcisi kullanılamıyor.', 'Network client is unavailable.'));
   }
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_OAUTH_TIMEOUT_MS;
@@ -692,11 +701,11 @@ async function fetchWithTimeout(
     if (isAbort) {
       throw new FatSecretOAuthError(
         'TIMEOUT',
-        'FatSecret isteği zaman aşımına uğradı.'
+        pick('FatSecret isteği zaman aşımına uğradı.', 'FatSecret request timed out.')
       );
     }
     const rawMsg =
-      err instanceof Error ? err.message : 'FatSecret sunucusuna ulaşılamadı.';
+      err instanceof Error ? err.message : pick('FatSecret sunucusuna ulaşılamadı.', 'Could not reach FatSecret server.');
     throw new FatSecretOAuthError(
       'NETWORK_ERROR',
       redactOAuthSecrets(rawMsg, credentials)
@@ -725,7 +734,7 @@ export async function requestToken(
   if (!trimmedKey || !trimmedSecret) {
     throw new FatSecretOAuthError(
       'VALIDATION_ERROR',
-      'Consumer Key ve Consumer Secret gereklidir.',
+      pick('Consumer Key ve Consumer Secret gereklidir.', 'Consumer Key and Consumer Secret are required.'),
       400
     );
   }
@@ -764,13 +773,16 @@ export async function requestToken(
     if (res.status === 401 || res.status === 403 || isAuthErrorMessage(res.text)) {
       throw new FatSecretOAuthError(
         'AUTH_ERROR',
-        FATSECRET_AUTH_INVALID_MESSAGE,
+        getFatSecretAuthInvalidMessage(),
         401
       );
     }
     throw new FatSecretOAuthError(
       'HTTP_ERROR',
-      `FatSecret istek jetonu alınamadı (HTTP ${res.status}): ${redactOAuthSecrets(res.text.slice(0, 160), creds)}`,
+      pick(
+        `FatSecret istek jetonu alınamadı (HTTP ${res.status}): ${redactOAuthSecrets(res.text.slice(0, 160), creds)}`,
+        `Could not obtain FatSecret request token (HTTP ${res.status}): ${redactOAuthSecrets(res.text.slice(0, 160), creds)}`
+      ),
       res.status
     );
   }
@@ -783,7 +795,7 @@ export async function requestToken(
   if (!oauthToken || !oauthTokenSecret) {
     throw new FatSecretOAuthError(
       'INVALID_RESPONSE',
-      'FatSecret geçerli bir istek jetonu döndürmedi.',
+      pick('FatSecret geçerli bir istek jetonu döndürmedi.', 'FatSecret did not return a valid request token.'),
       res.status
     );
   }
@@ -825,7 +837,7 @@ export async function accessToken(
   if (!trimmedKey || !trimmedSecret || !trimmedToken || !trimmedTokenSecret || !trimmedPin) {
     throw new FatSecretOAuthError(
       'VALIDATION_ERROR',
-      'Bağlantıyı tamamlamak için tüm OAuth bilgileri ve PIN gereklidir.',
+      pick('Bağlantıyı tamamlamak için tüm OAuth bilgileri ve PIN gereklidir.', 'All OAuth details and the PIN are required to complete the connection.'),
       400
     );
   }
@@ -868,13 +880,16 @@ export async function accessToken(
     if (res.status === 401 || res.status === 403 || isAuthErrorMessage(res.text)) {
       throw new FatSecretOAuthError(
         'AUTH_ERROR',
-        FATSECRET_AUTH_INVALID_MESSAGE,
+        getFatSecretAuthInvalidMessage(),
         401
       );
     }
     throw new FatSecretOAuthError(
       'HTTP_ERROR',
-      `FatSecret erişim jetonu alınamadı (HTTP ${res.status}): ${redactOAuthSecrets(res.text.slice(0, 160), creds)}`,
+      pick(
+        `FatSecret erişim jetonu alınamadı (HTTP ${res.status}): ${redactOAuthSecrets(res.text.slice(0, 160), creds)}`,
+        `Could not obtain FatSecret access token (HTTP ${res.status}): ${redactOAuthSecrets(res.text.slice(0, 160), creds)}`
+      ),
       res.status
     );
   }
@@ -886,7 +901,7 @@ export async function accessToken(
   if (!oauthToken || !oauthTokenSecret) {
     throw new FatSecretOAuthError(
       'INVALID_RESPONSE',
-      'FatSecret geçerli bir erişim jetonu döndürmedi.',
+      pick('FatSecret geçerli bir erişim jetonu döndürmedi.', 'FatSecret did not return a valid access token.'),
       res.status
     );
   }
@@ -955,7 +970,7 @@ export async function signedPost<T = unknown>(
       if (res.status === 401 || res.status === 403 || isAuthErrorMessage(res.text)) {
         throw new FatSecretOAuthError(
           'AUTH_ERROR',
-          FATSECRET_AUTH_INVALID_MESSAGE,
+          getFatSecretAuthInvalidMessage(),
           401
         );
       }
@@ -975,7 +990,7 @@ export async function signedPost<T = unknown>(
       }
       throw new FatSecretOAuthError(
         'INVALID_RESPONSE',
-        'FatSecret geçersiz JSON yanıtı döndürdü.',
+        pick('FatSecret geçersiz JSON yanıtı döndürdü.', 'FatSecret returned an invalid JSON response.'),
         res.status
       );
     }
@@ -990,20 +1005,20 @@ export async function signedPost<T = unknown>(
     if (res.status === 401 || res.status === 403) {
       throw new FatSecretOAuthError(
         'AUTH_ERROR',
-        FATSECRET_AUTH_INVALID_MESSAGE,
+        getFatSecretAuthInvalidMessage(),
         401
       );
     }
     if (res.status === 429) {
       throw new FatSecretOAuthError(
         'RATE_LIMITED',
-        'FatSecret HTTP 429 istek sınırı aşıldı.',
+        pick('FatSecret HTTP 429 istek sınırı aşıldı.', 'FatSecret HTTP 429 rate limit exceeded.'),
         429
       );
     }
     throw new FatSecretOAuthError(
       'HTTP_ERROR',
-      `FatSecret HTTP ${res.status} hatası döndürdü.`,
+      pick(`FatSecret HTTP ${res.status} hatası döndürdü.`, `FatSecret returned HTTP ${res.status} error.`),
       res.status
     );
   }
@@ -1011,7 +1026,7 @@ export async function signedPost<T = unknown>(
   if (!parsed || typeof parsed !== 'object') {
     throw new FatSecretOAuthError(
       'INVALID_RESPONSE',
-      'FatSecret boş JSON yanıtı döndürdü.',
+      pick('FatSecret boş JSON yanıtı döndürdü.', 'FatSecret returned an empty JSON response.'),
       res.status
     );
   }

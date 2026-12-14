@@ -7,6 +7,7 @@ export default defineConfig({
     setupFiles: [
       'tests/setup/asyncStorageMock.ts',
       'tests/setup/secureStoreMock.ts',
+      'tests/setup/i18nTestSetup.ts',
     ],
   },
 });

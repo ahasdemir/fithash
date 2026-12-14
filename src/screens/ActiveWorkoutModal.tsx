@@ -16,6 +16,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import { useI18n, translateCategory, translateExerciseName } from '../i18n';
 import { WorkoutSession, WorkoutExercise, ExerciseSet, Exercise, SessionFeedback } from '../types/fitness';
 import { isIsometricExerciseName } from '../utils/exerciseHelpers';
 import { RestTimerBar } from '../components/RestTimerBar';
@@ -66,6 +67,7 @@ const formatTimer = (totalSecs: number) => {
 const SessionElapsedTimer: React.FC<{ startTime: number; active: boolean }> = React.memo(
   ({ startTime, active }) => {
     useTheme();
+    useI18n();
     const [elapsedSeconds, setElapsedSeconds] = useState(() =>
       Math.max(0, Math.floor((Date.now() - startTime) / 1000))
     );
@@ -105,6 +107,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
   remoteRestTimer,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const windowHeightRef = useRef(windowHeight);
@@ -353,7 +356,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         : calculateRecommendation(ex.exerciseName, ex.exerciseId, ex.equipment, ex.category);
     }
     return map;
-  }, [exerciseSignature, calculateRecommendation]);
+  }, [exerciseSignature, calculateRecommendation, language]);
 
   if (!session) return null;
 
@@ -726,8 +729,8 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
         setCustomAlert({
           visible: true,
           type: 'warning',
-          title: 'Uyarı',
-          message: 'Bir harekette en az 1 set bulunmalıdır.',
+          title: pick('Uyarı', 'Warning'),
+          message: pick('Bir harekette en az 1 set bulunmalıdır.', 'An exercise must have at least 1 set.'),
           onConfirm: () => setCustomAlert(null),
         });
         return ex;
@@ -819,9 +822,12 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'warning',
-        title: 'Boş Antrenman',
-        message: 'Antrenmanı tamamlamak için en az bir seti tamamlamış (işaretlemiş) olmanız gerekir. Antrenmanı kaydetmek istemiyorsanız "Vazgeç" butonunu kullanabilirsiniz.',
-        confirmText: 'Tamam',
+        title: pick('Boş Antrenman', 'Empty Workout'),
+        message: pick(
+          'Antrenmanı tamamlamak için en az bir seti tamamlamış (işaretlemiş) olmanız gerekir. Antrenmanı kaydetmek istemiyorsanız "Vazgeç" butonunu kullanabilirsiniz.',
+          'Complete (check off) at least one set to finish the workout. If you do not want to save it, use the "Cancel" button.'
+        ),
+        confirmText: pick('Tamam', 'OK'),
         onConfirm: () => setCustomAlert(null),
       });
       return;
@@ -943,10 +949,13 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
     setCustomAlert({
       visible: true,
       type: 'danger',
-      title: 'Antrenman İptal Edilsin mi?',
-      message: 'Mevcut antrenman kaydedilmeden sonlandırılacaktır. Emin misiniz?',
-      confirmText: 'Evet, İptal Et',
-      cancelText: 'Vazgeç',
+      title: pick('Antrenman İptal Edilsin mi?', 'Cancel Workout?'),
+      message: pick(
+        'Mevcut antrenman kaydedilmeden sonlandırılacaktır. Emin misiniz?',
+        'Your current workout will end without being saved. Are you sure?'
+      ),
+      confirmText: pick('Evet, İptal Et', 'Yes, Cancel'),
+      cancelText: pick('Vazgeç', 'Back'),
       onConfirm: () => {
         setCustomAlert(null);
         saveActiveRestTimerEnd(null);
@@ -972,7 +981,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
             {...panResponder.panHandlers}
             style={styles.topDragHandleBarContainer}
             accessibilityRole="button"
-            accessibilityLabel="Antrenmanı küçült"
+            accessibilityLabel={pick('Antrenmanı küçült', 'Minimize workout')}
           >
             <View style={styles.topDragHandleBar} />
           </View>
@@ -985,7 +994,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
             style={styles.cancelBtn}
             activeOpacity={0.7}
           >
-            <Text style={styles.cancelText}>Vazgeç</Text>
+            <Text style={styles.cancelText}>{pick('Vazgeç', 'Cancel')}</Text>
           </TouchableOpacity>
 
           <View style={styles.headerTitleBox}>
@@ -1007,7 +1016,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
           </View>
 
           <TouchableOpacity style={styles.finishBtn} onPress={handleFinish} activeOpacity={0.8}>
-            <Text style={styles.finishText}>Bitir</Text>
+            <Text style={styles.finishText}>{pick('Bitir', 'Finish')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -1060,7 +1069,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                       />
                     )}
                     <Text style={styles.exName} numberOfLines={1} ellipsizeMode="tail">
-                      {exIndex + 1}. {ex.exerciseName}
+                      {exIndex + 1}. {translateExerciseName(ex.exerciseName, language)}
                     </Text>
 
                     <View style={styles.exCardHeaderRight}>
@@ -1092,14 +1101,22 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                   {/* Bottom Row: Muscle Group Tag & Recommendation Tag */}
                   <View style={styles.exMetaRow}>
                     <View style={[styles.catBadge, { backgroundColor: catColor + '15' }]}>
-                      <Text style={[styles.catBadgeText, { color: catColor }]}>{ex.category}</Text>
+                      <Text style={[styles.catBadgeText, { color: catColor }]}>
+                        {translateCategory(ex.category, language)}
+                      </Text>
                     </View>
 
                     {recommendation && (() => {
                       const isToggled = !!toggledRecs[ex.id];
                       const recentStatsText = recommendation.lastWeight > 0
-                        ? `Son: ${recommendation.lastWeight} kg × ${recommendation.lastReps} rep`
-                        : `Son: ${recommendation.lastReps} rep`;
+                        ? pick(
+                            `Son: ${recommendation.lastWeight} kg × ${recommendation.lastReps} rep`,
+                            `Last: ${recommendation.lastWeight} kg × ${recommendation.lastReps} reps`
+                          )
+                        : pick(
+                            `Son: ${recommendation.lastReps} rep`,
+                            `Last: ${recommendation.lastReps} reps`
+                          );
                       const displayText = isToggled ? recentStatsText : recommendation.badgeLabel;
 
                       return (
@@ -1139,18 +1156,18 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                 {isCardio ? (
                   <View style={styles.tableHeader}>
                     <Text style={[styles.th, { width: 28 }]}>SET</Text>
-                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>SÜRE (DK)</Text>
-                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>MESAFE (KM)</Text>
-                    <Text style={[styles.th, { width: 68, textAlign: 'center' }]}>ORT. HIZ</Text>
-                    <Text style={[styles.th, { width: 36, textAlign: 'center' }]}>ONAY</Text>
+                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>{pick('SÜRE (DK)', 'TIME (MIN)')}</Text>
+                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>{pick('MESAFE (KM)', 'DIST (KM)')}</Text>
+                    <Text style={[styles.th, { width: 68, textAlign: 'center' }]}>{pick('ORT. HIZ', 'AVG SPD')}</Text>
+                    <Text style={[styles.th, { width: 36, textAlign: 'center' }]}>{pick('ONAY', 'DONE')}</Text>
                     <Text style={[styles.th, { width: 28, textAlign: 'center' }]}></Text>
                   </View>
                 ) : isIsometricExerciseName(ex.exerciseName) ? (
                   <View style={styles.tableHeader}>
                     <Text style={[styles.th, { width: 28 }]}>SET</Text>
-                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>SÜRE (SN)</Text>
+                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>{pick('SÜRE (SN)', 'TIME (S)')}</Text>
                     <Text style={[styles.th, { width: 58, textAlign: 'center' }]}>RIR</Text>
-                    <Text style={[styles.th, { width: 36, textAlign: 'center' }]}>ONAY</Text>
+                    <Text style={[styles.th, { width: 36, textAlign: 'center' }]}>{pick('ONAY', 'DONE')}</Text>
                     <Text style={[styles.th, { width: 28, textAlign: 'center' }]}></Text>
                   </View>
                 ) : (
@@ -1159,9 +1176,9 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                     <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>
                       {ex.equipment === 'Vücut Ağırlığı' ? '+KG' : 'KG'}
                     </Text>
-                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>TEKRAR</Text>
+                    <Text style={[styles.th, { flex: 1, textAlign: 'center' }]}>{pick('TEKRAR', 'REPS')}</Text>
                     <Text style={[styles.th, { width: 58, textAlign: 'center' }]}>RIR</Text>
-                    <Text style={[styles.th, { width: 36, textAlign: 'center' }]}>ONAY</Text>
+                    <Text style={[styles.th, { width: 36, textAlign: 'center' }]}>{pick('ONAY', 'DONE')}</Text>
                     <Text style={[styles.th, { width: 28, textAlign: 'center' }]}></Text>
                   </View>
                 )}
@@ -1426,7 +1443,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
                 <View style={styles.exCardFooter}>
                   <TouchableOpacity style={styles.addSetBtn} onPress={() => handleAddSet(ex.id)}>
                     <Ionicons name="add" size={14} color={COLORS.primaryText} />
-                    <Text style={styles.addSetBtnText}>Set Ekle</Text>
+                    <Text style={styles.addSetBtnText}>{pick('Set Ekle', 'Add Set')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1439,7 +1456,7 @@ export const ActiveWorkoutModal: React.FC<ActiveWorkoutModalProps> = ({
             onPress={() => setShowExercisePicker(true)}
           >
             <Ionicons name="add-circle" size={22} color={COLORS.primaryText} />
-            <Text style={styles.bigAddExBtnText}>Antrenmana Egzersiz Ekle</Text>
+            <Text style={styles.bigAddExBtnText}>{pick('Antrenmana Egzersiz Ekle', 'Add Exercise')}</Text>
           </TouchableOpacity>
         </ScrollView>
 

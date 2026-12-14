@@ -10,6 +10,8 @@
  */
 
 import { FATSECRET_TIMEZONE } from '../../constants/fatsecret';
+import { pick } from '../../i18n/core';
+import { getMonthsShort } from '../../i18n/domain';
 import { MealType } from './types';
 
 const MS_PER_DAY = 86_400_000;
@@ -187,16 +189,17 @@ export const TURKISH_SHORT_MONTHS = [
 ] as const;
 
 /**
- * Formats a `YYYY-MM-DD` date as a compact Turkish day label, e.g. `"29 Kas"`.
+ * Formats a `YYYY-MM-DD` date as a compact localized day label, e.g. `"29 Kas"` / `"29 Nov"`.
  */
 export function formatDayMonthLabel(date: string): string {
   const { month, day } = parseCalendarDateString(date);
-  const monthLabel = TURKISH_SHORT_MONTHS[month - 1] ?? '';
+  const months = getMonthsShort();
+  const monthLabel = months[month - 1] ?? '';
   return `${day} ${monthLabel}`.trim();
 }
 
 export interface DayStepperLabel {
-  /** `Bugün`, `Dün`, `Yarın`, or the short date (`29 Kas`). */
+  /** `Bugün`/`Today`, `Dün`/`Yesterday`, `Yarın`/`Tomorrow`, or the short date (`29 Kas` / `29 Nov`). */
   label: string;
   /** Full date for the accessibility label. */
   dateLabel: string;
@@ -211,7 +214,14 @@ export interface DayStepperLabel {
 export function describeDayStepperLabel(date: string, todayDate: string): DayStepperLabel {
   const delta = dateToEpochDay(date) - dateToEpochDay(todayDate);
   const short = formatDayMonthLabel(date);
-  const label = delta === 0 ? 'Bugün' : delta === -1 ? 'Dün' : delta === 1 ? 'Yarın' : short;
+  const label =
+    delta === 0
+      ? pick('Bugün', 'Today')
+      : delta === -1
+      ? pick('Dün', 'Yesterday')
+      : delta === 1
+      ? pick('Yarın', 'Tomorrow')
+      : short;
   return {
     label,
     dateLabel: short,

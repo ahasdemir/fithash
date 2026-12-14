@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getWorkouts, getRoutines, getExercises, getPersonalRecords, recalculateAllPRs, clearCachedAIAnalysis } from './storage';
 import { WorkoutSession, Routine, Exercise, PersonalRecord } from '../types/fitness';
 import { INITIAL_EXERCISES } from '../data/exerciseLibrary';
+import { LanguagePreference } from '../i18n/types';
 
 const SETTINGS_KEY = '@fithash_settings_v1';
 const DELETED_ROUTINES_KEY = '@fitness_deleted_routines_v1';
@@ -14,6 +15,8 @@ const STORAGE_KEYS = {
 
 export interface AppSettings {
   themeMode?: 'dark' | 'light';
+  /** Interface language preference: `'system'` (default), `'tr'`, or `'en'`. */
+  language?: LanguagePreference;
   defaultRestSeconds: number; // e.g. 30, 60, 90, 120, 180
   autoStartRestTimer: boolean;
   defaultRir: number; // 0, 1, 2, 3
@@ -32,6 +35,7 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'dark',
+  language: 'system',
   defaultRestSeconds: 90,
   autoStartRestTimer: true,
   defaultRir: 1,

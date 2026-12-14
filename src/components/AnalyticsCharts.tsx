@@ -12,6 +12,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Rect, Line, Text as SvgText, G } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import {
+  useI18n,
+  AppLanguage,
+  getMonthsShort,
+  getMonthsFull,
+  getWeekdaysShortSunFirst,
+} from '../i18n';
 import { WorkoutSession } from '../types/fitness';
 import { getMondayOfWeek } from '../services/storage';
 import { parseLocalDateString } from '../utils/exerciseHelpers';
@@ -34,18 +41,6 @@ interface AnalyticsChartsProps {
   allWorkouts?: WorkoutSession[];
   filterMode: 'weekly' | 'monthly' | 'all';
 }
-
-const MONTH_SHORT_TR = [
-  'Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz',
-  'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara',
-];
-
-const MONTH_FULL_TR = [
-  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık',
-];
-
-const DAY_SHORT_TR = ['Paz', 'Pzt', 'Sal', 'Çrş', 'Per', 'Cum', 'Cmt'];
 
 const formatISODate = (d: Date): string => {
   const y = d.getFullYear();
@@ -71,10 +66,15 @@ const countWorkingSets = (sessions: WorkoutSession[]): number => {
   return sets;
 };
 
-const getCalendarWeekBuckets = (workouts: WorkoutSession[]): VolumeBucket[] => {
+const getCalendarWeekBuckets = (
+  workouts: WorkoutSession[],
+  language: AppLanguage
+): VolumeBucket[] => {
   const buckets: VolumeBucket[] = [];
   const now = new Date();
   const monday = getMondayOfWeek(now);
+  const daysShort = getWeekdaysShortSunFirst(language);
+  const monthsFull = getMonthsFull(language);
 
   for (let i = 0; i < 7; i++) {
     const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
@@ -84,8 +84,8 @@ const getCalendarWeekBuckets = (workouts: WorkoutSession[]): VolumeBucket[] => {
     const vol = dayWorkouts.reduce((sum, w) => sum + (w.totalVolume || 0), 0);
     const sets = countWorkingSets(dayWorkouts);
 
-    const dayName = DAY_SHORT_TR[d.getDay()];
-    const monthFull = MONTH_FULL_TR[d.getMonth()];
+    const dayName = daysShort[d.getDay()];
+    const monthFull = monthsFull[d.getMonth()];
 
     buckets.push({
       id: dateStr,
@@ -102,18 +102,23 @@ const getCalendarWeekBuckets = (workouts: WorkoutSession[]): VolumeBucket[] => {
   return buckets;
 };
 
-const getCurrentMonthWeeklyBuckets = (workouts: WorkoutSession[]): VolumeBucket[] => {
+const getCurrentMonthWeeklyBuckets = (
+  workouts: WorkoutSession[],
+  language: AppLanguage
+): VolumeBucket[] => {
   const buckets: VolumeBucket[] = [];
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth();
   const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+  const monthsShort = getMonthsShort(language);
+  const monthsFull = getMonthsFull(language);
 
   const ranges = [
-    { start: 1, end: 7, label: `1-7 ${MONTH_SHORT_TR[month]}` },
-    { start: 8, end: 14, label: `8-14 ${MONTH_SHORT_TR[month]}` },
-    { start: 15, end: 21, label: `15-21 ${MONTH_SHORT_TR[month]}` },
-    { start: 22, end: lastDayOfMonth, label: `22-${lastDayOfMonth} ${MONTH_SHORT_TR[month]}` },
+    { start: 1, end: 7, label: `1-7 ${monthsShort[month]}` },
+    { start: 8, end: 14, label: `8-14 ${monthsShort[month]}` },
+    { start: 15, end: 21, label: `15-21 ${monthsShort[month]}` },
+    { start: 22, end: lastDayOfMonth, label: `22-${lastDayOfMonth} ${monthsShort[month]}` },
   ];
 
   ranges.forEach(r => {
@@ -129,7 +134,7 @@ const getCurrentMonthWeeklyBuckets = (workouts: WorkoutSession[]): VolumeBucket[
     buckets.push({
       id: `${startStr}_${endStr}`,
       label: r.label,
-      fullLabel: `${r.start}-${r.end} ${MONTH_FULL_TR[month]}`,
+      fullLabel: `${r.start}-${r.end} ${monthsFull[month]}`,
       volume: vol,
       sets,
       workoutCount: rangeWorkouts.length,
@@ -141,9 +146,16 @@ const getCurrentMonthWeeklyBuckets = (workouts: WorkoutSession[]): VolumeBucket[
   return buckets;
 };
 
-const getDailyBuckets = (workouts: WorkoutSession[], daysCount: number = 7): VolumeBucket[] => {
+const getDailyBuckets = (
+  workouts: WorkoutSession[],
+  daysCount: number = 7,
+  language: AppLanguage = 'tr'
+): VolumeBucket[] => {
   const buckets: VolumeBucket[] = [];
   const now = new Date();
+  const daysShort = getWeekdaysShortSunFirst(language);
+  const monthsShort = getMonthsShort(language);
+  const monthsFull = getMonthsFull(language);
 
   for (let i = daysCount - 1; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
@@ -153,9 +165,9 @@ const getDailyBuckets = (workouts: WorkoutSession[], daysCount: number = 7): Vol
     const vol = dayWorkouts.reduce((sum, w) => sum + (w.totalVolume || 0), 0);
     const sets = countWorkingSets(dayWorkouts);
 
-    const dayName = DAY_SHORT_TR[d.getDay()];
-    const monthShort = MONTH_SHORT_TR[d.getMonth()];
-    const monthFull = MONTH_FULL_TR[d.getMonth()];
+    const dayName = daysShort[d.getDay()];
+    const monthShort = monthsShort[d.getMonth()];
+    const monthFull = monthsFull[d.getMonth()];
 
     buckets.push({
       id: dateStr,
@@ -172,9 +184,15 @@ const getDailyBuckets = (workouts: WorkoutSession[], daysCount: number = 7): Vol
   return buckets;
 };
 
-const getWeeklyBuckets = (workouts: WorkoutSession[], weeksCount: number = 4): VolumeBucket[] => {
+const getWeeklyBuckets = (
+  workouts: WorkoutSession[],
+  weeksCount: number = 4,
+  language: AppLanguage = 'tr'
+): VolumeBucket[] => {
   const buckets: VolumeBucket[] = [];
   const now = new Date();
+  const monthsShort = getMonthsShort(language);
+  const monthsFull = getMonthsFull(language);
 
   for (let i = weeksCount - 1; i >= 0; i--) {
     const endDaysAgo = i * 7;
@@ -194,10 +212,10 @@ const getWeeklyBuckets = (workouts: WorkoutSession[], weeksCount: number = 4): V
 
     const label =
       startD.getMonth() === endD.getMonth()
-        ? `${startD.getDate()}-${endD.getDate()} ${MONTH_SHORT_TR[startD.getMonth()]}`
-        : `${startD.getDate()} ${MONTH_SHORT_TR[startD.getMonth()]}-${endD.getDate()} ${MONTH_SHORT_TR[endD.getMonth()]}`;
+        ? `${startD.getDate()}-${endD.getDate()} ${monthsShort[startD.getMonth()]}`
+        : `${startD.getDate()} ${monthsShort[startD.getMonth()]}-${endD.getDate()} ${monthsShort[endD.getMonth()]}`;
 
-    const fullLabel = `${startD.getDate()} ${MONTH_FULL_TR[startD.getMonth()]} - ${endD.getDate()} ${MONTH_FULL_TR[endD.getMonth()]}`;
+    const fullLabel = `${startD.getDate()} ${monthsFull[startD.getMonth()]} - ${endD.getDate()} ${monthsFull[endD.getMonth()]}`;
 
     buckets.push({
       id: `${startStr}_${endStr}`,
@@ -214,9 +232,15 @@ const getWeeklyBuckets = (workouts: WorkoutSession[], weeksCount: number = 4): V
   return buckets;
 };
 
-const getMonthlyBuckets = (workouts: WorkoutSession[], monthsCount: number = 6): VolumeBucket[] => {
+const getMonthlyBuckets = (
+  workouts: WorkoutSession[],
+  monthsCount: number = 6,
+  language: AppLanguage = 'tr'
+): VolumeBucket[] => {
   const buckets: VolumeBucket[] = [];
   const now = new Date();
+  const monthsShort = getMonthsShort(language);
+  const monthsFull = getMonthsFull(language);
 
   for (let i = monthsCount - 1; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -233,8 +257,8 @@ const getMonthlyBuckets = (workouts: WorkoutSession[], monthsCount: number = 6):
     const vol = monthWorkouts.reduce((sum, w) => sum + (w.totalVolume || 0), 0);
     const sets = countWorkingSets(monthWorkouts);
 
-    const monthName = MONTH_FULL_TR[month];
-    const monthShort = MONTH_SHORT_TR[month];
+    const monthName = monthsFull[month];
+    const monthShort = monthsShort[month];
 
     buckets.push({
       id: `${year}_${month}`,
@@ -253,17 +277,18 @@ const getMonthlyBuckets = (workouts: WorkoutSession[], monthsCount: number = 6):
 
 const getSmartAggregatedVolumeData = (
   workouts: WorkoutSession[],
-  filterMode: 'weekly' | 'monthly' | 'all'
+  filterMode: 'weekly' | 'monthly' | 'all',
+  language: AppLanguage
 ): VolumeBucket[] => {
   let buckets: VolumeBucket[] = [];
 
   if (filterMode === 'weekly') {
-    buckets = getCalendarWeekBuckets(workouts);
+    buckets = getCalendarWeekBuckets(workouts, language);
   } else if (filterMode === 'monthly') {
-    buckets = getCurrentMonthWeeklyBuckets(workouts);
+    buckets = getCurrentMonthWeeklyBuckets(workouts, language);
   } else {
     if (!workouts.length) {
-      buckets = getWeeklyBuckets(workouts, 8);
+      buckets = getWeeklyBuckets(workouts, 8, language);
     } else {
       const dates = workouts.map(w => w.date).sort();
       const minD = parseLocalDateString(dates[0]);
@@ -276,13 +301,13 @@ const getSmartAggregatedVolumeData = (
 
       if (spanFromNow <= 45) {
         const weeks = Math.max(4, Math.ceil(spanFromNow / 7));
-        buckets = getWeeklyBuckets(workouts, weeks);
+        buckets = getWeeklyBuckets(workouts, weeks, language);
       } else if (spanFromNow <= 120) {
         const weeks = Math.min(16, Math.max(8, Math.ceil(spanFromNow / 7)));
-        buckets = getWeeklyBuckets(workouts, weeks);
+        buckets = getWeeklyBuckets(workouts, weeks, language);
       } else {
         const months = Math.min(12, Math.max(6, Math.ceil(spanFromNow / 30)));
-        buckets = getMonthlyBuckets(workouts, months);
+        buckets = getMonthlyBuckets(workouts, months, language);
       }
     }
   }
@@ -319,6 +344,7 @@ const RenderSvgBarChartBase: React.FC<RenderSvgBarChartProps> = ({
   barGap = 8,
 }) => {
   useTheme();
+  useI18n();
   const scrollViewRef = React.useRef<ScrollView>(null);
 
   if (!data.length) return null;
@@ -442,6 +468,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
   filterMode,
 }) => {
   useTheme();
+  const { pick, locale, language } = useI18n();
   const [containerWidth, setContainerWidth] = useState(320);
   const [activeMetric, setActiveMetric] = useState<'sets' | 'volume'>('sets');
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -460,8 +487,8 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
   };
 
   const volumeData = useMemo(() => {
-    return getSmartAggregatedVolumeData(workouts, filterMode);
-  }, [workouts, filterMode]);
+    return getSmartAggregatedVolumeData(workouts, filterMode, language);
+  }, [workouts, filterMode, language]);
 
   const resolvedIndex = useMemo(() => {
     if (selectedIndex !== null && selectedIndex < volumeData.length) {
@@ -484,11 +511,11 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
     if (!isModalOpen) return [];
     let buckets: VolumeBucket[] = [];
     if (modalResolution === 'daily') {
-      buckets = getDailyBuckets(modalTargetWorkouts, 30);
+      buckets = getDailyBuckets(modalTargetWorkouts, 30, language);
     } else if (modalResolution === 'weekly') {
-      buckets = getWeeklyBuckets(modalTargetWorkouts, 12);
+      buckets = getWeeklyBuckets(modalTargetWorkouts, 12, language);
     } else {
-      buckets = getMonthlyBuckets(modalTargetWorkouts, 12);
+      buckets = getMonthlyBuckets(modalTargetWorkouts, 12, language);
     }
 
     const maxVol = Math.max(...buckets.map(b => b.volume), 0);
@@ -499,7 +526,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
     });
 
     return buckets;
-  }, [isModalOpen, modalTargetWorkouts, modalResolution]);
+  }, [isModalOpen, modalTargetWorkouts, modalResolution, language]);
 
   const modalActiveIndex = useMemo(() => {
     if (modalSelectedIndex !== null && modalSelectedIndex < modalVolumeData.length) {
@@ -538,10 +565,20 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
 
   const chartHeading =
     filterMode === 'weekly'
-      ? 'Haftalık Trend'
+      ? pick('Haftalık Trend', 'Weekly Trend')
       : filterMode === 'monthly'
-      ? 'Aylık Trend'
-      : 'Genel Trend';
+      ? pick('Aylık Trend', 'Monthly Trend')
+      : pick('Genel Trend', 'Overall Trend');
+
+  const selectedPeakPct = modalSelectedBucket
+    ? modalMetric === 'sets'
+      ? modalMaxSets > 0
+        ? Math.round((modalSelectedBucket.sets / modalMaxSets) * 100)
+        : 0
+      : modalMaxVol > 0
+      ? Math.round((modalSelectedBucket.volume / modalMaxVol) * 100)
+      : 0
+    : 0;
 
   return (
     <View style={styles.container}>
@@ -550,7 +587,9 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
         <View style={styles.cardHeader}>
           <View style={styles.headerLeft}>
             <Text style={styles.cardTitle}>{chartHeading}</Text>
-            <Text style={styles.cardSubtitle}>Detay için çubuklara dokun</Text>
+            <Text style={styles.cardSubtitle}>
+              {pick('Detay için çubuklara dokun', 'Tap bars for details')}
+            </Text>
           </View>
 
           <View style={styles.headerControls}>
@@ -568,7 +607,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                     activeMetric === 'sets' && styles.inlinePillTextOn,
                   ]}
                 >
-                  Set
+                  {pick('Set', 'Sets')}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -584,7 +623,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                     activeMetric === 'volume' && styles.inlinePillTextOn,
                   ]}
                 >
-                  Hacim
+                  {pick('Hacim', 'Volume')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -597,7 +636,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                 setIsModalOpen(true);
               }}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-              accessibilityLabel="Grafiği büyüt"
+              accessibilityLabel={pick('Grafiği büyüt', 'Expand chart')}
             >
               <Ionicons name="expand-outline" size={14} color={COLORS.textSecondary} />
             </TouchableOpacity>
@@ -625,8 +664,11 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                   </Text>
                   <Text style={styles.summarySessions}>
                     {selectedBucket.workoutCount > 0
-                      ? `${selectedBucket.workoutCount} seans`
-                      : 'Dinlenme'}
+                      ? pick(
+                          `${selectedBucket.workoutCount} seans`,
+                          `${selectedBucket.workoutCount} ${selectedBucket.workoutCount === 1 ? 'session' : 'sessions'}`
+                        )
+                      : pick('Dinlenme', 'Rest')}
                   </Text>
                 </View>
 
@@ -635,20 +677,22 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                     ? selectedBucket.isPeakSet
                     : selectedBucket.isPeak) && (
                     <View style={styles.peakChip}>
-                      <Text style={styles.peakChipText}>Zirve</Text>
+                      <Text style={styles.peakChipText}>{pick('Zirve', 'Peak')}</Text>
                     </View>
                   )}
                   <Text style={styles.summaryMetric}>
                     {selectedBucket.sets > 0 || selectedBucket.volume > 0
-                      ? `${selectedBucket.sets} set · ${selectedBucket.volume.toLocaleString('tr-TR')} kg`
-                      : '0 set'}
+                      ? `${selectedBucket.sets} ${pick('set', 'sets')} · ${selectedBucket.volume.toLocaleString(locale)} kg`
+                      : pick('0 set', '0 sets')}
                   </Text>
                 </View>
               </View>
             )}
           </>
         ) : (
-          <Text style={styles.noDataText}>Henüz antrenman verisi bulunmuyor.</Text>
+          <Text style={styles.noDataText}>
+            {pick('Henüz antrenman verisi bulunmuyor.', 'No workout data yet.')}
+          </Text>
         )}
       </View>
 
@@ -662,11 +706,13 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
         <SafeAreaView style={styles.modalSafeArea} edges={['top', 'bottom', 'left', 'right']}>
           <View style={styles.modalHeader}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.modalTitle}>Detaylı Trend İncelemesi</Text>
+              <Text style={styles.modalTitle}>
+                {pick('Detaylı Trend İncelemesi', 'Detailed Trend Analysis')}
+              </Text>
               <Text style={styles.modalSubtitle}>
                 {modalMetric === 'sets'
-                  ? 'Tamamlanan çalışma seti trendi'
-                  : 'Kaldırılan toplam tonaj trendi (kg)'}
+                  ? pick('Tamamlanan çalışma seti trendi', 'Completed working sets trend')
+                  : pick('Kaldırılan toplam tonaj trendi (kg)', 'Total lifted tonnage trend (kg)')}
               </Text>
             </View>
             <TouchableOpacity
@@ -699,7 +745,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                         modalMetric === m && styles.modalSegTextOn,
                       ]}
                     >
-                      {m === 'sets' ? 'Çalışma Seti' : 'Tonaj (kg)'}
+                      {m === 'sets' ? pick('Çalışma Seti', 'Working Sets') : pick('Tonaj (kg)', 'Tonnage (kg)')}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -707,7 +753,11 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
 
               <View style={styles.modalSeg}>
                 {(['daily', 'weekly', 'monthly'] as const).map(res => {
-                  const labels = { daily: 'Günlük', weekly: 'Haftalık', monthly: 'Aylık' };
+                  const labels = {
+                    daily: pick('Günlük', 'Daily'),
+                    weekly: pick('Haftalık', 'Weekly'),
+                    monthly: pick('Aylık', 'Monthly'),
+                  };
                   return (
                     <TouchableOpacity
                       key={res}
@@ -738,10 +788,10 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
             <View style={styles.trendCard}>
               <Text style={styles.cardTitle}>
                 {modalResolution === 'daily'
-                  ? 'Son 30 Gün'
+                  ? pick('Son 30 Gün', 'Last 30 Days')
                   : modalResolution === 'weekly'
-                  ? 'Son 12 Hafta'
-                  : 'Son 12 Ay'}
+                  ? pick('Son 12 Hafta', 'Last 12 Weeks')
+                  : pick('Son 12 Ay', 'Last 12 Months')}
               </Text>
               <RenderSvgBarChart
                 data={modalVolumeData}
@@ -759,38 +809,36 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
             {modalSelectedBucket && (
               <View style={styles.trendCard}>
                 <View style={styles.summaryLeft}>
-                  <Text style={styles.kicker}>SEÇİLİ PERİYOT</Text>
+                  <Text style={styles.kicker}>{pick('SEÇİLİ PERİYOT', 'SELECTED PERIOD')}</Text>
                   <Text style={styles.cardTitle}>{modalSelectedBucket.fullLabel}</Text>
                 </View>
 
                 <View style={styles.modalMetricGrid}>
                   <View style={styles.modalMetricBox}>
-                    <Text style={styles.modalMetricLabel}>Çalışma Seti</Text>
-                    <Text style={styles.modalMetricVal}>{modalSelectedBucket.sets} set</Text>
-                  </View>
-                  <View style={styles.modalMetricBox}>
-                    <Text style={styles.modalMetricLabel}>Toplam Hacim</Text>
+                    <Text style={styles.modalMetricLabel}>{pick('Çalışma Seti', 'Working Sets')}</Text>
                     <Text style={styles.modalMetricVal}>
-                      {modalSelectedBucket.volume.toLocaleString('tr-TR')} kg
+                      {modalSelectedBucket.sets} {pick('set', 'sets')}
                     </Text>
                   </View>
                   <View style={styles.modalMetricBox}>
-                    <Text style={styles.modalMetricLabel}>Seans</Text>
+                    <Text style={styles.modalMetricLabel}>{pick('Toplam Hacim', 'Total Volume')}</Text>
                     <Text style={styles.modalMetricVal}>
-                      {modalSelectedBucket.workoutCount} antrenman
+                      {modalSelectedBucket.volume.toLocaleString(locale)} kg
                     </Text>
                   </View>
                   <View style={styles.modalMetricBox}>
-                    <Text style={styles.modalMetricLabel}>Zirve Oranı</Text>
+                    <Text style={styles.modalMetricLabel}>{pick('Seans', 'Sessions')}</Text>
                     <Text style={styles.modalMetricVal}>
-                      %
-                      {modalMetric === 'sets'
-                        ? modalMaxSets > 0
-                          ? Math.round((modalSelectedBucket.sets / modalMaxSets) * 100)
-                          : 0
-                        : modalMaxVol > 0
-                        ? Math.round((modalSelectedBucket.volume / modalMaxVol) * 100)
-                        : 0}
+                      {pick(
+                        `${modalSelectedBucket.workoutCount} antrenman`,
+                        `${modalSelectedBucket.workoutCount} ${modalSelectedBucket.workoutCount === 1 ? 'workout' : 'workouts'}`
+                      )}
+                    </Text>
+                  </View>
+                  <View style={styles.modalMetricBox}>
+                    <Text style={styles.modalMetricLabel}>{pick('Zirve Oranı', 'Peak Ratio')}</Text>
+                    <Text style={styles.modalMetricVal}>
+                      {pick(`%${selectedPeakPct}`, `${selectedPeakPct}%`)}
                     </Text>
                   </View>
                 </View>
@@ -799,30 +847,32 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
 
             {/* Period Aggregate */}
             <View style={styles.trendCard}>
-              <Text style={styles.kicker}>DÖNEM TOPLAMI</Text>
+              <Text style={styles.kicker}>{pick('DÖNEM TOPLAMI', 'PERIOD TOTAL')}</Text>
               <View style={styles.modalMetricGrid}>
                 <View style={styles.modalMetricBox}>
-                  <Text style={styles.modalMetricLabel}>Toplam Set</Text>
-                  <Text style={styles.modalMetricVal}>{totalModalSets} set</Text>
-                </View>
-                <View style={styles.modalMetricBox}>
-                  <Text style={styles.modalMetricLabel}>Toplam Tonaj</Text>
+                  <Text style={styles.modalMetricLabel}>{pick('Toplam Set', 'Total Sets')}</Text>
                   <Text style={styles.modalMetricVal}>
-                    {totalModalVol >= 1000
-                      ? `${(totalModalVol / 1000).toFixed(1)} t`
-                      : `${totalModalVol} kg`}
+                    {totalModalSets} {pick('set', 'sets')}
                   </Text>
                 </View>
                 <View style={styles.modalMetricBox}>
-                  <Text style={styles.modalMetricLabel}>Antrenman</Text>
+                  <Text style={styles.modalMetricLabel}>{pick('Toplam Tonaj', 'Total Tonnage')}</Text>
+                  <Text style={styles.modalMetricVal}>
+                    {totalModalVol >= 1000
+                      ? `${(totalModalVol / 1000).toFixed(1)} t`
+                      : `${totalModalVol.toLocaleString(locale)} kg`}
+                  </Text>
+                </View>
+                <View style={styles.modalMetricBox}>
+                  <Text style={styles.modalMetricLabel}>{pick('Antrenman', 'Workouts')}</Text>
                   <Text style={styles.modalMetricVal}>{totalPeriodWorkouts}</Text>
                 </View>
                 <View style={styles.modalMetricBox}>
-                  <Text style={styles.modalMetricLabel}>Seans Ort.</Text>
+                  <Text style={styles.modalMetricLabel}>{pick('Seans Ort.', 'Avg / Session')}</Text>
                   <Text style={styles.modalMetricVal}>
                     {totalPeriodWorkouts > 0
-                      ? `${(totalModalSets / totalPeriodWorkouts).toFixed(1)} set`
-                      : '0 set'}
+                      ? `${(totalModalSets / totalPeriodWorkouts).toFixed(1)} ${pick('set', 'sets')}`
+                      : pick('0 set', '0 sets')}
                   </Text>
                 </View>
               </View>

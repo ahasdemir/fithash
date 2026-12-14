@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import { useI18n, translateCategory, translateSubMuscle } from '../i18n';
 import { MuscleCategory, SubMuscle } from '../types/fitness';
 import {
   MuscleRecoveryStatus,
@@ -15,11 +16,7 @@ import {
   deriveSubMuscleWeeklyTargets,
   summarizeCategoryFromSubMuscles,
 } from '../services/muscleRecoveryService';
-import {
-  MUSCLE_GROUP_SUB_MUSCLES,
-  SUB_MUSCLE_LABELS_TR,
-} from '../services/muscleTaxonomy';
-import { formatVolumeShort } from '../utils/exerciseHelpers';
+import { MUSCLE_GROUP_SUB_MUSCLES } from '../services/muscleTaxonomy';
 
 export { RP_WEEKLY_SET_TARGET };
 
@@ -35,14 +32,16 @@ export interface MuscleRecoveryHeatmapProps {
   subMuscleTargets?: Record<SubMuscle, number>;
 }
 
-const getStatusText = (status: MuscleRecoveryStatus['status']) => {
+type PickFn = <T>(trValue: T, enValue: T) => T;
+
+const getStatusText = (status: MuscleRecoveryStatus['status'], pick: PickFn) => {
   switch (status) {
     case 'RECOVERED':
-      return 'Hazır';
+      return pick('Hazır', 'Ready');
     case 'RECOVERING':
-      return 'Toparlanıyor';
+      return pick('Toparlanıyor', 'Recovering');
     case 'FATIGUED':
-      return 'Dinlenmeli';
+      return pick('Dinlenmeli', 'Fatigued');
   }
 };
 
@@ -57,10 +56,10 @@ const getPastelStatusColors = (status: MuscleRecoveryStatus['status']) => {
   }
 };
 
-const formatTrainedContext = (hours: number) => {
-  if (hours >= 168) return '7+ gün önce';
-  if (hours >= 48) return `${Math.round(hours / 24)} gün önce`;
-  return `${Math.round(hours)} sa. önce`;
+const formatTrainedContext = (hours: number, pick: PickFn) => {
+  if (hours >= 168) return pick('7+ gün önce', '7+d ago');
+  if (hours >= 48) return pick(`${Math.round(hours / 24)} gün önce`, `${Math.round(hours / 24)}d ago`);
+  return pick(`${Math.round(hours)} sa. önce`, `${Math.round(hours)}h ago`);
 };
 
 const formatSetCount = (sets: number): string => {
@@ -68,14 +67,26 @@ const formatSetCount = (sets: number): string => {
   return Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
 };
 
-const formatTargetHint = (cat: MuscleCategory, sets: number, target: number) => {
+const formatVolumeShortLocalized = (kg: number, locale: string): string => {
+  if (kg >= 1000) return `${(kg / 1000).toFixed(1)} t`;
+  return `${Math.round(kg).toLocaleString(locale)} kg`;
+};
+
+const formatTargetHint = (cat: MuscleCategory, sets: number, target: number, pick: PickFn) => {
   if (cat === 'Kardiyo') {
-    return sets > 0 ? `Bu hafta ${formatSetCount(sets)} seans` : 'Opsiyonel kondisyon';
+    return sets > 0
+      ? pick(
+          `Bu hafta ${formatSetCount(sets)} seans`,
+          `${formatSetCount(sets)} ${sets === 1 ? 'session' : 'sessions'} this week`
+        )
+      : pick('Opsiyonel kondisyon', 'Optional conditioning');
   }
   const remaining = Math.round((target - sets) * 10) / 10;
-  if (remaining > 0) return `RP Hedef: +${formatSetCount(remaining)} set`;
-  if (sets <= target + 6) return 'RP Hedef aralıkta';
-  return 'Yüksek haftalık hacim';
+  if (remaining > 0) {
+    return pick(`RP Hedef: +${formatSetCount(remaining)} set`, `RP Target: +${formatSetCount(remaining)} sets`);
+  }
+  if (sets <= target + 6) return pick('RP Hedef aralıkta', 'On RP target');
+  return pick('Yüksek haftalık hacim', 'High weekly volume');
 };
 
 interface SubMuscleRowData {
@@ -106,6 +117,7 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
   onToggle,
 }: MuscleRowCardProps) {
   useTheme();
+  const { pick, locale, language } = useI18n();
   const tone = getPastelStatusColors(item.status);
   const target = RP_WEEKLY_SET_TARGET[cat] ?? 12;
 
@@ -121,10 +133,10 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
         <View style={styles.rowTitleGroup}>
           <View style={[styles.statusDot, { backgroundColor: tone.fg }]} />
           <Text style={styles.muscleName} numberOfLines={1}>
-            {cat}
+            {translateCategory(cat, language)}
           </Text>
           <Text style={styles.lastTrainedText} numberOfLines={1}>
-            · {formatTrainedContext(item.hoursSinceTrained)}
+            · {formatTrainedContext(item.hoursSinceTrained, pick)}
           </Text>
         </View>
 
@@ -132,8 +144,11 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
           <View style={[styles.setPill, { backgroundColor: tone.bg }]}>
             <Text style={[styles.setPillText, { color: tone.fg }]}>
               {cat === 'Kardiyo'
-                ? `${formatSetCount(weeklySets)} seans`
-                : `${formatSetCount(weeklySets)} / ${target} set`}
+                ? pick(
+                    `${formatSetCount(weeklySets)} seans`,
+                    `${formatSetCount(weeklySets)} ${weeklySets === 1 ? 'session' : 'sessions'}`
+                  )
+                : `${formatSetCount(weeklySets)} / ${target} ${pick('set', 'sets')}`}
             </Text>
           </View>
           <Ionicons
@@ -159,16 +174,16 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
 
       <View style={styles.rowBottom}>
         <Text style={styles.rowMetaText} numberOfLines={1}>
-          Toparlanma:{' '}
+          {pick('Toparlanma:', 'Recovery:')}{' '}
           <Text style={[styles.rowMetaStrong, { color: tone.fg }]}>
-            %{item.recoveryPercentage}
+            {pick(`%${item.recoveryPercentage}`, `${item.recoveryPercentage}%`)}
           </Text>{' '}
-          ({getStatusText(item.status)})
+          ({getStatusText(item.status, pick)})
         </Text>
         <Text style={styles.rowMetaMono} numberOfLines={1}>
           {weeklyVolume > 0
-            ? `${formatTargetHint(cat, weeklySets, target)} · ${formatVolumeShort(weeklyVolume)}`
-            : formatTargetHint(cat, weeklySets, target)}
+            ? `${formatTargetHint(cat, weeklySets, target, pick)} · ${formatVolumeShortLocalized(weeklyVolume, locale)}`
+            : formatTargetHint(cat, weeklySets, target, pick)}
         </Text>
       </View>
 
@@ -177,7 +192,7 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
         <View style={styles.subMuscleList}>
           {subRows.map(row => {
             const subTone = getPastelStatusColors(row.recovery.status);
-            const unitLabel = cat === 'Kardiyo' ? 'seans' : 'set';
+            const unitLabel = cat === 'Kardiyo' ? pick('seans', 'sess') : pick('set', 'sets');
             return (
               <View key={row.subMuscle} style={styles.subMuscleRow}>
                 <View style={styles.subRowTop}>
@@ -194,7 +209,8 @@ const MuscleRowCard = React.memo(function MuscleRowCard({
                     </Text>
                     <View style={[styles.subStateBadge, { backgroundColor: subTone.bg }]}>
                       <Text style={[styles.subStateText, { color: subTone.fg }]} numberOfLines={1}>
-                        %{row.recovery.recoveryPercentage} {getStatusText(row.recovery.status)}
+                        {pick(`%${row.recovery.recoveryPercentage}`, `${row.recovery.recoveryPercentage}%`)}{' '}
+                        {getStatusText(row.recovery.status, pick)}
                       </Text>
                     </View>
                   </View>
@@ -227,6 +243,7 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
   subMuscleTargets,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const [selectedMuscle, setSelectedMuscle] = useState<MuscleCategory | null>(null);
 
   const coarseRecoveryMap = useMemo(
@@ -274,7 +291,10 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
           : rec?.hardSetsInWindow ?? 0;
         return {
           subMuscle: sub,
-          label: cat === 'Kardiyo' && sub === 'unknown' ? 'Kardiyo' : SUB_MUSCLE_LABELS_TR[sub],
+          label:
+            cat === 'Kardiyo' && sub === 'unknown'
+              ? translateCategory('Kardiyo', language)
+              : translateSubMuscle(sub, language),
           setsThisWeek,
           weeklyTarget: resolvedSubTargets[sub] ?? 1,
           recovery: rec,
@@ -282,7 +302,7 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
       });
     }
     return map;
-  }, [categories, recoveryMap, weeklySubMuscleSets, resolvedSubTargets]);
+  }, [categories, recoveryMap, weeklySubMuscleSets, resolvedSubTargets, language]);
 
   const readyMuscles = useMemo(
     () => categories.filter(cat => coarseRecoveryMap[cat]?.status === 'RECOVERED'),
@@ -342,19 +362,19 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
         <View style={[styles.summaryPill, { backgroundColor: COLORS.pastel.greenBg }]}>
           <View style={[styles.statusDot, { backgroundColor: COLORS.pastel.green }]} />
           <Text style={[styles.summaryPillText, { color: COLORS.pastel.green }]}>
-            {readyMuscles.length} Hazır
+            {readyMuscles.length} {pick('Hazır', 'Ready')}
           </Text>
         </View>
         <View style={[styles.summaryPill, { backgroundColor: COLORS.pastel.amberBg }]}>
           <View style={[styles.statusDot, { backgroundColor: COLORS.pastel.amber }]} />
           <Text style={[styles.summaryPillText, { color: COLORS.pastel.amber }]}>
-            {recoveringMuscles.length} Toparlanıyor
+            {recoveringMuscles.length} {pick('Toparlanıyor', 'Recovering')}
           </Text>
         </View>
         <View style={[styles.summaryPill, { backgroundColor: COLORS.pastel.roseBg }]}>
           <View style={[styles.statusDot, { backgroundColor: COLORS.pastel.rose }]} />
           <Text style={[styles.summaryPillText, { color: COLORS.pastel.rose }]}>
-            {fatiguedMuscles.length} Dinlenmeli
+            {fatiguedMuscles.length} {pick('Dinlenmeli', 'Fatigued')}
           </Text>
         </View>
       </View>
@@ -362,10 +382,10 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
       {/* Recommended Focus Card */}
       <View style={styles.focusCard}>
         <View style={styles.focusHeader}>
-          <Text style={styles.kicker}>BUGÜN ÖNERİLEN ODAK</Text>
+          <Text style={styles.kicker}>{pick('BUGÜN ÖNERİLEN ODAK', "TODAY'S SUGGESTED FOCUS")}</Text>
           <View style={[styles.focusTag, { backgroundColor: COLORS.pastel.greenBg }]}>
             <Text style={[styles.focusTagText, { color: COLORS.pastel.green }]}>
-              Hazır &amp; Hedef Eksik
+              {pick('Hazır & Hedef Eksik', 'Ready & Below Target')}
             </Text>
           </View>
         </View>
@@ -379,24 +399,32 @@ export const MuscleRecoveryHeatmap: React.FC<MuscleRecoveryHeatmapProps> = ({
                 activeOpacity={0.78}
                 onPress={() => handleToggleMuscle(rec.muscleId)}
               >
-                <Text style={styles.focusChipName}>{rec.muscleId}</Text>
+                <Text style={styles.focusChipName}>
+                  {translateCategory(rec.muscleId, language)}
+                </Text>
                 <Text style={[styles.focusChipMeta, { color: COLORS.pastel.green }]}>
-                  %{rec.recoveryPercentage} · {formatSetCount(done)}/{target} set
+                  {pick(`%${rec.recoveryPercentage}`, `${rec.recoveryPercentage}%`)} ·{' '}
+                  {formatSetCount(done)}/{target} {pick('set', 'sets')}
                 </Text>
               </TouchableOpacity>
             ))}
           </View>
         ) : (
           <Text style={styles.focusEmptyText}>
-            Tüm kas grupları toparlanma sürecinde. Hafif kardiyo veya mobilite önerilir.
+            {pick(
+              'Tüm kas grupları toparlanma sürecinde. Hafif kardiyo veya mobilite önerilir.',
+              'All muscle groups are recovering. Light cardio or mobility is recommended.'
+            )}
           </Text>
         )}
       </View>
 
       {/* Unified Muscle Recovery + Weekly RP Set List */}
       <View style={styles.listHeader}>
-        <Text style={styles.kicker}>TOPARLANMA &amp; HAFTALIK RP SET HEDEFİ</Text>
-        <Text style={styles.listHint}>Alt kaslar için dokun</Text>
+        <Text style={styles.kicker}>
+          {pick('TOPARLANMA & HAFTALIK RP SET HEDEFİ', 'RECOVERY & WEEKLY RP SET TARGET')}
+        </Text>
+        <Text style={styles.listHint}>{pick('Alt kaslar için dokun', 'Tap for sub-muscles')}</Text>
       </View>
 
       <View style={styles.list}>

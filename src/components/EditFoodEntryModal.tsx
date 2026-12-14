@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
+import { translateMealType, useI18n } from '../i18n';
 import {
   COMPOSER_MEAL_ORDER,
   COMPOSER_MIN_TOUCH_TARGET,
@@ -33,7 +34,6 @@ import {
   mlToUnits,
   unitDisplayLabel,
 } from '../services/fatsecret';
-import { SHORT_MEAL_LABELS } from './FoodLogComposer';
 
 export interface EditFoodEntryModalProps {
   visible: boolean;
@@ -67,6 +67,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
   onSaved,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -171,10 +172,14 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
     if (model.inputMode === 'grams') {
       return model.isMlOnly ? 'ml' : 'g';
     }
+    if (language === 'en') {
+      const raw = (model.unitLabel || '').trim();
+      return raw && raw !== 'g' && raw !== 'ml' ? raw : 'serving';
+    }
     const mapped = unitDisplayLabel(model.unitLabel);
     if (mapped && mapped !== 'g' && mapped !== 'ml') return mapped;
     return 'porsiyon';
-  }, [model]);
+  }, [model, language]);
 
   const isServingMode = model?.inputMode === 'count';
 
@@ -182,8 +187,16 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
     if (!model || model.inputMode !== 'grams' || isGramBasedServing(model.serving)) {
       return null;
     }
-    const rawDesc = unitDisplayLabel(model.serving.measurementDescription);
-    const unitDesc = rawDesc && rawDesc !== 'g' && rawDesc !== 'ml' ? rawDesc : 'porsiyon';
+    const unitDesc =
+      language === 'tr'
+        ? (() => {
+            const rawDesc = unitDisplayLabel(model.serving.measurementDescription);
+            return rawDesc && rawDesc !== 'g' && rawDesc !== 'ml' ? rawDesc : 'porsiyon';
+          })()
+        : (() => {
+            const raw = (model.serving.measurementDescription || '').trim();
+            return raw && raw !== 'g' && raw !== 'ml' ? raw : 'serving';
+          })();
 
     if (model.isMlOnly) {
       if (isMlBasedServing(model.serving) && (model.serving.metricAmount ?? 0) <= 1.01) {
@@ -200,7 +213,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
 
     if (preview.convertedUnits === null) return null;
     return `≈ ${formatDecimal(preview.convertedUnits)} ${unitDesc}`;
-  }, [model, parsedAmount, preview.convertedUnits]);
+  }, [model, parsedAmount, preview.convertedUnits, language]);
 
   const handleAmountChange = (raw: string) => {
     const cleaned = raw.replace(/[^0-9.,]/g, '');
@@ -290,7 +303,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                     </View>
                   ) : null}
                   <Text style={styles.currentAmountText}>
-                    Mevcut: {formatDecimal(model.initialAmount)} {displayUnitLabel}
+                    {pick('Mevcut:', 'Current:')} {formatDecimal(model.initialAmount)} {displayUnitLabel}
                   </Text>
                   {isHydrating ? (
                     <ActivityIndicator size="small" color={colors.textMuted} />
@@ -303,7 +316,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                 disabled={isSaving}
                 style={[styles.closeBtn, isSaving && { opacity: 0.35 }]}
                 accessibilityRole="button"
-                accessibilityLabel="Düzenleme penceresini kapat"
+                accessibilityLabel={pick('Düzenleme penceresini kapat', 'Close edit sheet')}
               >
                 <Ionicons name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -313,8 +326,14 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
             <View style={styles.section}>
               <Text style={styles.fieldLabel}>
                 {isServingMode
-                  ? `PORSİYON / ADET (${displayUnitLabel.toLocaleUpperCase('tr-TR')})`
-                  : `MİKTAR (${displayUnitLabel.toLocaleUpperCase('tr-TR')})`}
+                  ? pick(
+                      `PORSİYON / ADET (${displayUnitLabel.toLocaleUpperCase(locale)})`,
+                      `SERVINGS / COUNT (${displayUnitLabel.toLocaleUpperCase(locale)})`
+                    )
+                  : pick(
+                      `MİKTAR (${displayUnitLabel.toLocaleUpperCase(locale)})`,
+                      `AMOUNT (${displayUnitLabel.toLocaleUpperCase(locale)})`
+                    )}
               </Text>
               <View style={styles.amountInputRow}>
                 <TextInput
@@ -326,7 +345,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                   editable={!isSaving}
                   placeholder={formatDecimal(model.initialAmount)}
                   placeholderTextColor={colors.textMuted}
-                  accessibilityLabel={`Miktar, ${displayUnitLabel}`}
+                  accessibilityLabel={pick(`Miktar, ${displayUnitLabel}`, `Amount, ${displayUnitLabel}`)}
                 />
                 <View
                   style={[
@@ -355,7 +374,9 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
             {/* Read-Only Recomputed Macros (No Free-Form Macro Editing) */}
             <View style={styles.macroPreviewCard}>
               <View style={styles.macroPreviewTop}>
-                <Text style={styles.macroPreviewLabel}>HESAPLANAN DEĞERLER</Text>
+                <Text style={styles.macroPreviewLabel}>
+                  {pick('HESAPLANAN DEĞERLER', 'CALCULATED VALUES')}
+                </Text>
                 <Text style={styles.macroPreviewKcal}>
                   {preview.macros.calories} kcal
                 </Text>
@@ -368,12 +389,12 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                 </View>
                 <View style={[styles.macroPill, { backgroundColor: colors.pastel.amberBg }]}>
                   <Text style={[styles.macroPillText, { color: colors.pastel.amber }]}>
-                    K {formatDecimal(preview.macros.carbs) || '0'} g
+                    {pick('K', 'C')} {formatDecimal(preview.macros.carbs) || '0'} g
                   </Text>
                 </View>
                 <View style={[styles.macroPill, { backgroundColor: colors.pastel.roseBg }]}>
                   <Text style={[styles.macroPillText, { color: colors.pastel.rose }]}>
-                    Y {formatDecimal(preview.macros.fat) || '0'} g
+                    {pick('Y', 'F')} {formatDecimal(preview.macros.fat) || '0'} g
                   </Text>
                 </View>
               </View>
@@ -381,7 +402,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
 
             {/* Meal Selector */}
             <View style={styles.section}>
-              <Text style={styles.fieldLabel}>ÖĞÜN</Text>
+              <Text style={styles.fieldLabel}>{pick('ÖĞÜN', 'MEAL')}</Text>
               <View style={styles.mealStrip} accessibilityRole="radiogroup">
                 {COMPOSER_MEAL_ORDER.map(m => {
                   const isSelected = m === selectedMeal;
@@ -408,7 +429,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                         ]}
                         numberOfLines={1}
                       >
-                        {SHORT_MEAL_LABELS[m]}
+                        {translateMealType(m.toLowerCase(), language)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -436,11 +457,11 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                 disabled={isSaving}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel={`${entry.name} kaydını sil`}
+                accessibilityLabel={pick(`${entry.name} kaydını sil`, `Delete ${entry.name} entry`)}
                 testID={`edit-entry-delete-${entry.entryId}`}
               >
                 <Ionicons name="trash-outline" size={15} color={colors.pastel.rose} />
-                <Text style={styles.deleteBtnText}>Kaydı Sil</Text>
+                <Text style={styles.deleteBtnText}>{pick('Kaydı Sil', 'Delete Entry')}</Text>
               </TouchableOpacity>
             ) : null}
 
@@ -452,7 +473,7 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                 disabled={isSaving}
                 activeOpacity={0.75}
               >
-                <Text style={styles.cancelBtnText}>Vazgeç</Text>
+                <Text style={styles.cancelBtnText}>{pick('Vazgeç', 'Cancel')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -461,13 +482,13 @@ export const EditFoodEntryModal: React.FC<EditFoodEntryModalProps> = ({
                 disabled={!canSave}
                 activeOpacity={0.85}
                 accessibilityRole="button"
-                accessibilityLabel="Değişiklikleri kaydet"
+                accessibilityLabel={pick('Değişiklikleri kaydet', 'Save changes')}
               >
                 {isSaving ? (
                   <ActivityIndicator size="small" color={colors.primaryText} />
                 ) : null}
                 <Text style={styles.saveBtnText}>
-                  {isSaving ? 'Kaydediliyor…' : 'Kaydet'}
+                  {isSaving ? pick('Kaydediliyor…', 'Saving…') : pick('Kaydet', 'Save')}
                 </Text>
               </TouchableOpacity>
             </View>

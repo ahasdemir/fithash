@@ -10,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import { useI18n, translateCategory, translateExerciseName } from '../i18n';
 import { WorkoutSession, PersonalRecord, MuscleCategory } from '../types/fitness';
 import { AnalyticsCharts } from '../components/AnalyticsCharts';
 import { OneRepMaxWidget } from '../components/OneRepMaxWidget';
@@ -56,6 +57,7 @@ interface PRCardRowProps {
 
 const PRCardRow = React.memo(function PRCardRow({ item, isLast, onSelect }: PRCardRowProps) {
   useTheme();
+  const { pick, language } = useI18n();
   const catColor = (COLORS.category as Record<string, string>)[item.category] || COLORS.textSecondary;
   return (
     <TouchableOpacity
@@ -65,16 +67,18 @@ const PRCardRow = React.memo(function PRCardRow({ item, isLast, onSelect }: PRCa
     >
       <View style={styles.prLeft}>
         <Text style={styles.prExName} numberOfLines={1}>
-          {item.name}
+          {translateExerciseName(item.name, language)}
         </Text>
         <View style={styles.prMetaRow}>
           <View style={[styles.prCatBadge, { backgroundColor: catColor + '20' }]}>
-            <Text style={[styles.prCatBadgeText, { color: catColor }]}>{item.category}</Text>
+            <Text style={[styles.prCatBadgeText, { color: catColor }]}>
+              {translateCategory(item.category, language)}
+            </Text>
           </View>
           {item.isRecent ? (
             <View style={[styles.recentBadge, { backgroundColor: COLORS.pastel.greenBg }]}>
               <Text style={[styles.recentBadgeText, { color: COLORS.pastel.green }]}>
-                Bu Hafta
+                {pick('Bu Hafta', 'This Week')}
               </Text>
             </View>
           ) : item.lastWorkoutDate ? (
@@ -88,18 +92,21 @@ const PRCardRow = React.memo(function PRCardRow({ item, isLast, onSelect }: PRCa
           <View style={styles.prRightValCol}>
             <Text style={styles.prWeightText}>{item.allTimeWeight} kg</Text>
             <Text style={styles.prRepsText}>
-              {item.allTimeReps || 1} rep · e1RM {item.allTime1RM || Math.round(item.allTimeWeight * 1.05)}
+              {pick(
+                `${item.allTimeReps || 1} rep · e1RM ${item.allTime1RM || Math.round(item.allTimeWeight * 1.05)}`,
+                `${item.allTimeReps || 1} reps · e1RM ${item.allTime1RM || Math.round(item.allTimeWeight * 1.05)}`
+              )}
             </Text>
           </View>
         ) : item.pr?.maxSpeedKmh ? (
           <View style={styles.prRightValCol}>
             <Text style={styles.prWeightText}>{item.pr.maxSpeedKmh} km/h</Text>
             <Text style={styles.prRepsText}>
-              {item.pr.maxDistanceKm ? `${item.pr.maxDistanceKm} km` : 'Kardiyo'}
+              {item.pr.maxDistanceKm ? `${item.pr.maxDistanceKm} km` : translateCategory('Kardiyo', language)}
             </Text>
           </View>
         ) : (
-          <Text style={styles.prInspectText}>İncele</Text>
+          <Text style={styles.prInspectText}>{pick('İncele', 'View')}</Text>
         )}
         <Ionicons name="chevron-forward" size={14} color={COLORS.textMuted} />
       </View>
@@ -121,6 +128,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   weeklyTargetHistory,
 }) => {
   useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   type AnalyticsSubTab = 'overview' | 'fatigue' | 'prs';
   const [activeTab, setActiveTab] = useState<AnalyticsSubTab>('overview');
@@ -375,18 +383,21 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
       const aScore = (a.allTimeWeight ? 100 : 0) + (a.isRecent ? 50 : 0);
       const bScore = (b.allTimeWeight ? 100 : 0) + (b.isRecent ? 50 : 0);
       if (bScore !== aScore) return bScore - aScore;
-      return a.name.localeCompare(b.name, 'tr');
+      return a.name.localeCompare(b.name, locale);
     });
-  }, [prs, workouts]);
+  }, [prs, workouts, locale]);
 
   const allExercisePRItems = useMemo(() => {
     const query = prSearchQuery.trim().toLowerCase();
     return baseExercisePRItems.filter(item => {
-      const matchesSearch = !query || item.name.toLowerCase().includes(query);
+      const matchesSearch =
+        !query ||
+        item.name.toLowerCase().includes(query) ||
+        translateExerciseName(item.name, language).toLowerCase().includes(query);
       const matchesCat = selectedPRCategory === 'Hepsi' || item.category === selectedPRCategory;
       return matchesSearch && matchesCat;
     });
-  }, [baseExercisePRItems, prSearchQuery, selectedPRCategory]);
+  }, [baseExercisePRItems, prSearchQuery, selectedPRCategory, language]);
 
   const displayedPRItems = useMemo(() => {
     if (showAllPRs || prSearchQuery.trim().length > 0 || selectedPRCategory !== 'Hepsi') {
@@ -431,22 +442,22 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     activeTab === 'overview'
       ? `${
           filterMode === 'weekly'
-            ? 'Bu hafta'
+            ? pick('Bu hafta', 'This week')
             : filterMode === 'monthly'
-            ? 'Bu ay'
-            : 'Tüm zamanlar'
-        } · ${filteredWorkouts.length} antrenman`
+            ? pick('Bu ay', 'This month')
+            : pick('Tüm zamanlar', 'All time')
+        } · ${filteredWorkouts.length} ${pick('antrenman', filteredWorkouts.length === 1 ? 'workout' : 'workouts')}`
       : activeTab === 'fatigue'
-      ? 'Anlık toparlanma & haftalık RP set hedefi'
-      : `Tüm zamanlar · ${allExercisePRItems.length} hareket`;
+      ? pick('Anlık toparlanma & haftalık RP set hedefi', 'Live recovery & weekly RP set target')
+      : `${pick('Tüm zamanlar', 'All time')} · ${allExercisePRItems.length} ${pick('hareket', allExercisePRItems.length === 1 ? 'exercise' : 'exercises')}`;
 
   const rirZoneText = !hasRirData
-    ? 'Veri bekleniyor'
+    ? pick('Veri bekleniyor', 'Awaiting data')
     : stats.avgRir === 0
-    ? 'Tükeniş (0 RIR)'
+    ? pick('Tükeniş (0 RIR)', 'Failure (0 RIR)')
     : stats.avgRir <= 2
-    ? 'Hipertrofi bölgesi'
-    : 'Kontrollü yüklenme';
+    ? pick('Hipertrofi bölgesi', 'Hypertrophy zone')
+    : pick('Kontrollü yüklenme', 'Controlled load');
 
   const hasSecondaryActivity =
     stats.totalCaloriesBurned > 0 || stats.totalCardioDistanceKm > 0;
@@ -457,7 +468,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
       <View style={styles.topHeader}>
         <View style={styles.headerRow}>
           <View style={styles.headerTitleCol}>
-            <Text style={styles.pageTitle}>Analiz</Text>
+            <Text style={styles.pageTitle}>{pick('Analiz', 'Analytics')}</Text>
             <Text style={styles.pageSub} numberOfLines={1}>
               {headerSubtitle}
             </Text>
@@ -467,9 +478,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
             <View style={styles.periodPills}>
               {(
                 [
-                  { id: 'weekly', label: '7G' },
-                  { id: 'monthly', label: '30G' },
-                  { id: 'all', label: 'Tümü' },
+                  { id: 'weekly', label: pick('7G', '7D') },
+                  { id: 'monthly', label: pick('30G', '30D') },
+                  { id: 'all', label: pick('Tümü', 'All') },
                 ] as const
               ).map(p => {
                 const isSelected = filterMode === p.id;
@@ -492,9 +503,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         <View style={styles.subTabContainer}>
           {(
             [
-              { id: 'overview', label: 'Genel Bakış' },
-              { id: 'fatigue', label: 'Kaslar' },
-              { id: 'prs', label: 'Güç & PR' },
+              { id: 'overview', label: pick('Genel Bakış', 'Overview') },
+              { id: 'fatigue', label: pick('Kaslar', 'Muscles') },
+              { id: 'prs', label: pick('Güç & PR', 'Strength & PR') },
             ] as const
           ).map(tab => {
             const isSelected = activeTab === tab.id;
@@ -531,9 +542,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
             {/* Crisp 2x2 KPI Grid */}
             <View style={styles.kpiGrid}>
               <View style={styles.kpiCard}>
-                <Text style={styles.kicker}>ÇALIŞMA SETİ</Text>
+                <Text style={styles.kicker}>{pick('ÇALIŞMA SETİ', 'WORKING SETS')}</Text>
                 <Text style={styles.kpiValue}>
-                  {stats.totalHardSets} <Text style={styles.kpiUnit}>set</Text>
+                  {stats.totalHardSets} <Text style={styles.kpiUnit}>{pick('set', 'sets')}</Text>
                 </Text>
                 <Text
                   style={[
@@ -548,27 +559,38 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                   numberOfLines={1}
                 >
                   {filterMode === 'weekly' && prevWeekStats.totalHardSets > 0
-                    ? `${weeklySetDelta >= 0 ? '+' : ''}${weeklySetDelta} geçen haftaya göre`
-                    : `${filteredWorkouts.length} tamamlanan seans`}
+                    ? pick(
+                        `${weeklySetDelta >= 0 ? '+' : ''}${weeklySetDelta} geçen haftaya göre`,
+                        `${weeklySetDelta >= 0 ? '+' : ''}${weeklySetDelta} vs last week`
+                      )
+                    : pick(
+                        `${filteredWorkouts.length} tamamlanan seans`,
+                        `${filteredWorkouts.length} completed ${filteredWorkouts.length === 1 ? 'session' : 'sessions'}`
+                      )}
                 </Text>
               </View>
 
               <View style={styles.kpiCard}>
-                <Text style={styles.kicker}>TOPLAM HACİM</Text>
+                <Text style={styles.kicker}>{pick('TOPLAM HACİM', 'TOTAL VOLUME')}</Text>
                 <Text style={styles.kpiValue}>
                   {volFormatted.val} <Text style={styles.kpiUnit}>{volFormatted.unit}</Text>
                 </Text>
                 <Text style={[styles.kpiDelta, styles.kpiDeltaMuted]} numberOfLines={1}>
                   {filteredWorkouts.length > 0
-                    ? `Ort. ${Math.round(
-                        stats.totalVolumeKg / filteredWorkouts.length
-                      ).toLocaleString('tr-TR')} kg / seans`
-                    : 'Tonaj kaydı yok'}
+                    ? pick(
+                        `Ort. ${Math.round(
+                          stats.totalVolumeKg / filteredWorkouts.length
+                        ).toLocaleString(locale)} kg / seans`,
+                        `Avg. ${Math.round(
+                          stats.totalVolumeKg / filteredWorkouts.length
+                        ).toLocaleString(locale)} kg / session`
+                      )
+                    : pick('Tonaj kaydı yok', 'No tonnage logged')}
                 </Text>
               </View>
 
               <View style={styles.kpiCard}>
-                <Text style={styles.kicker}>ORT. YOĞUNLUK</Text>
+                <Text style={styles.kicker}>{pick('ORT. YOĞUNLUK', 'AVG. INTENSITY')}</Text>
                 <Text style={styles.kpiValue}>
                   {hasRirData ? (
                     <>
@@ -592,12 +614,14 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               </View>
 
               <View style={styles.kpiCard}>
-                <Text style={styles.kicker}>UYUM &amp; AKTİF SÜRE</Text>
+                <Text style={styles.kicker}>{pick('UYUM & AKTİF SÜRE', 'COMPLIANCE & TIME')}</Text>
                 <Text style={styles.kpiValue}>
                   {filteredWorkouts.length > 0 ? (
                     <>
-                      %{stats.avgWorkoutCompliance}{' '}
-                      <Text style={styles.kpiUnit}>· {stats.activeWorkTimeMinutes} dk</Text>
+                      {pick(`%${stats.avgWorkoutCompliance}`, `${stats.avgWorkoutCompliance}%`)}{' '}
+                      <Text style={styles.kpiUnit}>
+                        · {stats.activeWorkTimeMinutes} {pick('dk', 'min')}
+                      </Text>
                     </>
                   ) : (
                     '—'
@@ -605,8 +629,8 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                 </Text>
                 <Text style={[styles.kpiDelta, styles.kpiDeltaMuted]} numberOfLines={1}>
                   {filteredWorkouts.length > 0
-                    ? 'Gerilim altında süre (TUT)'
-                    : 'Bu dönem seans yok'}
+                    ? pick('Gerilim altında süre (TUT)', 'Time under tension (TUT)')
+                    : pick('Bu dönem seans yok', 'No sessions in period')}
                 </Text>
               </View>
             </View>
@@ -626,7 +650,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                   <View style={[styles.activityPill, { backgroundColor: COLORS.pastel.cyanBg }]}>
                     <Ionicons name="walk-outline" size={13} color={COLORS.pastel.cyan} />
                     <Text style={[styles.activityPillText, { color: COLORS.pastel.cyan }]}>
-                      {stats.totalCardioDistanceKm} km kardiyo
+                      {stats.totalCardioDistanceKm} km {pick('kardiyo', 'cardio')}
                     </Text>
                   </View>
                 )}
@@ -647,23 +671,26 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               onPress={() => setActiveTab('fatigue')}
             >
               <View style={styles.focusTeaserLeft}>
-                <Text style={styles.kicker}>BUGÜN ÖNERİLEN ODAK</Text>
+                <Text style={styles.kicker}>{pick('BUGÜN ÖNERİLEN ODAK', "TODAY'S SUGGESTED FOCUS")}</Text>
                 <Text style={styles.focusTeaserTitle} numberOfLines={1}>
                   {focusTeaserMuscles.length > 0
-                    ? `${focusTeaserMuscles.map(m => m.cat).join(' & ')} (%100 Hazır)`
-                    : 'Aktif Dinlenme & Mobilite'}
+                    ? pick(
+                        `${focusTeaserMuscles.map(m => translateCategory(m.cat, language)).join(' & ')} (%100 Hazır)`,
+                        `${focusTeaserMuscles.map(m => translateCategory(m.cat, language)).join(' & ')} (100% Ready)`
+                      )
+                    : pick('Aktif Dinlenme & Mobilite', 'Active Recovery & Mobility')}
                 </Text>
                 <Text style={styles.focusTeaserSub} numberOfLines={1}>
                   {focusTeaserMuscles.length > 0
                     ? focusTeaserMuscles
-                        .map(m => `${m.cat}: ${m.done}/${m.target} set`)
+                        .map(m => `${translateCategory(m.cat, language)}: ${m.done}/${m.target} ${pick('set', 'sets')}`)
                         .join(' · ')
-                    : 'Tüm bölgeler toparlanma evresinde'}
+                    : pick('Tüm bölgeler toparlanma evresinde', 'All muscle groups are recovering')}
                 </Text>
               </View>
               <View style={[styles.focusTeaserBtn, { backgroundColor: COLORS.pastel.greenBg }]}>
                 <Text style={[styles.focusTeaserBtnText, { color: COLORS.pastel.green }]}>
-                  Kaslar
+                  {pick('Kaslar', 'Muscles')}
                 </Text>
                 <Ionicons name="chevron-forward" size={13} color={COLORS.pastel.green} />
               </View>
@@ -673,10 +700,13 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
             {cardioSummary.length > 0 && (
               <View style={styles.cardioCard}>
                 <View style={styles.cardioHeader}>
-                  <Text style={styles.kicker}>KARDİYO &amp; HIZ PERFORMANSI</Text>
+                  <Text style={styles.kicker}>{pick('KARDİYO & HIZ PERFORMANSI', 'CARDIO & SPEED PERFORMANCE')}</Text>
                   <View style={[styles.tagPill, { backgroundColor: COLORS.pastel.cyanBg }]}>
                     <Text style={[styles.tagPillText, { color: COLORS.pastel.cyan }]}>
-                      {cardioSummary.length} ekipman
+                      {pick(
+                        `${cardioSummary.length} ekipman`,
+                        `${cardioSummary.length} ${cardioSummary.length === 1 ? 'machine' : 'machines'}`
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -690,9 +720,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                     ]}
                   >
                     <View style={{ flex: 1 }}>
-                      <Text style={styles.cardioExName}>{c.name}</Text>
+                      <Text style={styles.cardioExName}>{translateExerciseName(c.name, language)}</Text>
                       <Text style={styles.cardioMeta}>
-                        {c.totalDist} km · {c.totalMins} dk
+                        {c.totalDist} km · {c.totalMins} {pick('dk', 'min')}
                       </Text>
                     </View>
                     <View style={[styles.speedBadge, { backgroundColor: COLORS.pastel.cyanBg }]}>
@@ -726,15 +756,22 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
             <View style={styles.prCardContainer}>
               <View style={styles.prCardHeader}>
-                <Text style={styles.kicker}>KİŞİSEL REKORLAR (TÜM ZAMANLAR)</Text>
-                <Text style={styles.prCountText}>{allExercisePRItems.length} egzersiz</Text>
+                <Text style={styles.kicker}>
+                  {pick('KİŞİSEL REKORLAR (TÜM ZAMANLAR)', 'PERSONAL RECORDS (ALL TIME)')}
+                </Text>
+                <Text style={styles.prCountText}>
+                  {pick(
+                    `${allExercisePRItems.length} egzersiz`,
+                    `${allExercisePRItems.length} ${allExercisePRItems.length === 1 ? 'exercise' : 'exercises'}`
+                  )}
+                </Text>
               </View>
 
               <View style={styles.prSearchRow}>
                 <Ionicons name="search" size={15} color={COLORS.textMuted} />
                 <TextInput
                   style={styles.prSearchInput}
-                  placeholder="Egzersiz ara..."
+                  placeholder={pick('Egzersiz ara...', 'Search exercises...')}
                   placeholderTextColor={COLORS.textMuted}
                   value={prSearchQuery}
                   onChangeText={setPrSearchQuery}
@@ -768,7 +805,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                           isSelected && styles.prCatChipTextSelected,
                         ]}
                       >
-                        {cat}
+                        {cat === 'Hepsi' ? pick('Hepsi', 'All') : translateCategory(cat, language)}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -792,7 +829,10 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                       activeOpacity={0.75}
                     >
                       <Text style={styles.showMorePrText}>
-                        Tümünü Göster (+{allExercisePRItems.length - displayedPRItems.length})
+                        {pick(
+                          `Tümünü Göster (+${allExercisePRItems.length - displayedPRItems.length})`,
+                          `Show All (+${allExercisePRItems.length - displayedPRItems.length})`
+                        )}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -800,7 +840,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               ) : (
                 <View style={styles.emptyPrCard}>
                   <Ionicons name="search-outline" size={24} color={COLORS.textMuted} />
-                  <Text style={styles.emptyPrText}>Eşleşen egzersiz bulunamadı.</Text>
+                  <Text style={styles.emptyPrText}>
+                    {pick('Eşleşen egzersiz bulunamadı.', 'No matching exercises found.')}
+                  </Text>
                 </View>
               )}
             </View>

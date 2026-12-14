@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { AppLanguage, useI18n } from '../i18n';
 import {
   CUSTOM_FOOD_TYPE,
   CUSTOM_FOOD_UI_COPY,
@@ -34,6 +35,27 @@ export function getQualifierColors(kind: FoodQualifierKind, colors: ThemeColors)
   }
 }
 
+export function localizeQualifierLabel(
+  qualifier: { kind: FoodQualifierKind; label: string },
+  language: AppLanguage
+): string {
+  if (language === 'tr') return qualifier.label;
+  switch (qualifier.kind) {
+    case 'cooked':
+      return 'Cooked';
+    case 'raw':
+      return 'Raw';
+    case 'dry':
+      return 'Dry';
+    case 'sauce':
+      return 'Sauce';
+    case 'brand':
+      return qualifier.label === 'Marka' ? 'Brand' : qualifier.label;
+    default:
+      return qualifier.label === 'Genel' ? 'Generic' : qualifier.label;
+  }
+}
+
 export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
   candidates,
   selectedIndex,
@@ -42,6 +64,7 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
   disabled = false,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const visibleCandidates = candidates.slice(0, 3);
@@ -60,8 +83,8 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
           ? { fg: colors.pastel.lavender, bg: colors.pastel.lavenderBg }
           : getQualifierColors(cand.qualifier.kind, colors);
         const pillLabel = isCustom
-          ? CUSTOM_FOOD_UI_COPY.badgeLabel
-          : cand.qualifier.label;
+          ? pick(CUSTOM_FOOD_UI_COPY.badgeLabel, 'Custom')
+          : localizeQualifierLabel(cand.qualifier, language);
         const kcalText =
           cand.kcalPer100g !== null
             ? `${cand.kcalPer100g} kcal/100g`
@@ -78,7 +101,10 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
             activeOpacity={0.75}
             accessibilityRole="radio"
             accessibilityState={{ selected: isSelected }}
-            accessibilityLabel={`${cand.name}, ${pillLabel}, 100 gramda ${cand.kcalPer100g ?? Math.round(cand.serving.calories)} kalori${cand.proteinPer100g !== null ? `, ${Math.round(cand.proteinPer100g)} gram protein` : ''}`}
+            accessibilityLabel={pick(
+              `${cand.name}, ${pillLabel}, 100 gramda ${cand.kcalPer100g ?? Math.round(cand.serving.calories)} kalori${cand.proteinPer100g !== null ? `, ${Math.round(cand.proteinPer100g)} gram protein` : ''}`,
+              `${cand.name}, ${pillLabel}, ${cand.kcalPer100g ?? Math.round(cand.serving.calories)} calories per 100g${cand.proteinPer100g !== null ? `, ${Math.round(cand.proteinPer100g)}g protein` : ''}`
+            )}
           >
             <View style={styles.chipTopLine}>
               {isSelected ? (
@@ -125,7 +151,7 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
         disabled={disabled}
         activeOpacity={0.75}
         accessibilityRole="button"
-        accessibilityLabel="Başka besin ara"
+        accessibilityLabel={pick('Başka besin ara', 'Search another food')}
       >
         <Ionicons
           name="search-outline"
@@ -135,7 +161,7 @@ export const FoodCandidateChips: React.FC<FoodCandidateChipsProps> = ({
           importantForAccessibility="no"
         />
         <Text style={styles.moreChipText} numberOfLines={1}>
-          Başka ara…
+          {pick('Başka ara…', 'Search more…')}
         </Text>
       </TouchableOpacity>
     </ScrollView>

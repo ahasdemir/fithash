@@ -15,6 +15,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, ThemeMode, setThemeMode, useTheme } from '../theme';
 import {
+  LanguagePreference,
+  getResolvedSystemLanguage,
+  setLanguagePreference,
+  useI18n,
+} from '../i18n';
+import {
   getAppSettings,
   saveAppSettings,
   exportFullDataJSON,
@@ -89,6 +95,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { mode, colors } = useTheme();
+  const { preference: languagePreference, pick } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const scrollViewRef = useRef<ScrollView | null>(null);
@@ -158,6 +165,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [exportContent, setExportContent] = useState('');
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText] = useState('');
+
+  const systemDetectedLang = getResolvedSystemLanguage();
+  const systemDetectedLangLabel = systemDetectedLang === 'tr' ? 'Türkçe' : 'English';
 
   const scrollToNutritionSection = () => {
     if (
@@ -262,7 +272,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!ck || !cs) {
       setFatSecretStatus({
         tone: 'error',
-        text: 'Consumer Key ve Consumer Secret alanlarını doldurun.',
+        text: pick(
+          'Consumer Key ve Consumer Secret alanlarını doldurun.',
+          'Fill in both Consumer Key and Consumer Secret.'
+        ),
       });
       return;
     }
@@ -284,7 +297,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPinInput('');
       setFatSecretStatus({
         tone: 'info',
-        text: 'Tarayıcıda FatSecret iznini onaylayıp aldığınız PIN kodunu aşağıya girin.',
+        text: pick(
+          'Tarayıcıda FatSecret iznini onaylayıp aldığınız PIN kodunu aşağıya girin.',
+          'Approve FatSecret in your browser and enter the PIN code below.'
+        ),
       });
 
       try {
@@ -292,7 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       } catch {
         setFatSecretStatus({
           tone: 'error',
-          text: 'Tarayıcı açılamadı. Tekrar deneyin.',
+          text: pick('Tarayıcı açılamadı. Tekrar deneyin.', 'Could not open browser. Please try again.'),
         });
       }
     } catch (err: unknown) {
@@ -300,7 +316,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const msg =
         err instanceof FatSecretOAuthError
           ? err.message
-          : 'FatSecret bağlantısı başlatılamadı.';
+          : pick('FatSecret bağlantısı başlatılamadı.', 'Could not start FatSecret connection.');
       setFatSecretStatus({ tone: 'error', text: msg });
     } finally {
       if (reqId === fatSecretReqIdRef.current) {
@@ -317,7 +333,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!pin) {
       setFatSecretStatus({
         tone: 'error',
-        text: 'FatSecret ekranındaki PIN kodunu girin.',
+        text: pick('FatSecret ekranındaki PIN kodunu girin.', 'Enter the PIN shown on FatSecret.'),
       });
       return;
     }
@@ -352,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPinInput('');
       setFatSecretStatus({
         tone: 'success',
-        text: 'FatSecret hesabı başarıyla bağlandı.',
+        text: pick('FatSecret hesabı başarıyla bağlandı.', 'FatSecret account connected successfully.'),
       });
       onDataReload();
     } catch (err: unknown) {
@@ -360,7 +376,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const msg =
         err instanceof FatSecretOAuthError
           ? err.message
-          : 'PIN doğrulanamadı. Yeniden bağlanmayı deneyin.';
+          : pick(
+              'PIN doğrulanamadı. Yeniden bağlanmayı deneyin.',
+              'Could not verify PIN. Please try connecting again.'
+            );
       setFatSecretStatus({ tone: 'error', text: msg });
     } finally {
       if (reqId === fatSecretReqIdRef.current) {
@@ -382,13 +401,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setPinInput('');
       setFatSecretStatus({
         tone: 'info',
-        text: 'FatSecret bağlantısı kesildi ve güvenli depo temizlendi.',
+        text: pick(
+          'FatSecret bağlantısı kesildi ve güvenli depo temizlendi.',
+          'FatSecret disconnected and secure storage cleared.'
+        ),
       });
       onDataReload();
     } catch {
       setFatSecretStatus({
         tone: 'error',
-        text: 'FatSecret bağlantısı kesilemedi.',
+        text: pick('FatSecret bağlantısı kesilemedi.', 'Could not disconnect FatSecret.'),
       });
     }
   };
@@ -421,19 +443,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       if (result.ok) {
         setConnectionStatus({
           tone: 'success',
-          text: `Bağlı · ${result.latencyMs} ms`,
+          text: pick(`Bağlı · ${result.latencyMs} ms`, `Connected · ${result.latencyMs} ms`),
         });
       } else {
         setConnectionStatus({
           tone: 'error',
-          text: `Bağlanılamadı: ${result.reason}`,
+          text: pick(`Bağlanılamadı: ${result.reason}`, `Connection failed: ${result.reason}`),
         });
       }
     } catch {
       if (reqId !== testReqIdRef.current) return;
       setConnectionStatus({
         tone: 'error',
-        text: 'Bağlanılamadı: Beklenmeyen hata',
+        text: pick('Bağlanılamadı: Beklenmeyen hata', 'Connection failed: Unexpected error'),
       });
     } finally {
       if (reqId === testReqIdRef.current) {
@@ -462,13 +484,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setHasRuntimeOverride(true);
       setConnectionStatus({
         tone: 'success',
-        text: 'Bağlantı kaydedildi.',
+        text: pick('Bağlantı kaydedildi.', 'Connection saved.'),
       });
       onDataReload();
     } catch {
       setConnectionStatus({
         tone: 'error',
-        text: 'Bağlantı kaydedilemedi.',
+        text: pick('Bağlantı kaydedilemedi.', 'Could not save connection.'),
       });
     }
   };
@@ -487,14 +509,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setConnectionStatus({
         tone: 'info',
         text: envConn
-          ? 'Özel ayar temizlendi; varsayılan bağlantı kullanılıyor.'
-          : 'Özel ayar temizlendi.',
+          ? pick(
+              'Özel ayar temizlendi; varsayılan bağlantı kullanılıyor.',
+              'Custom setting cleared; using default connection.'
+            )
+          : pick('Özel ayar temizlendi.', 'Custom setting cleared.'),
       });
       onDataReload();
     } catch {
       setConnectionStatus({
         tone: 'error',
-        text: 'Bağlantı ayarları temizlenemedi.',
+        text: pick('Bağlantı ayarları temizlenemedi.', 'Could not clear connection settings.'),
       });
     }
   };
@@ -506,7 +531,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!trimmedKey && !aiKeyConfigured) {
       setAiStatus({
         tone: 'error',
-        text: 'Lütfen bir API anahtarı girin.',
+        text: pick('Lütfen bir API anahtarı girin.', 'Please enter an API key.'),
       });
       return;
     }
@@ -522,12 +547,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAiModelInput(nextModel);
       setAiStatus({
         tone: 'success',
-        text: 'AI ayarları kaydedildi.',
+        text: pick('AI ayarları kaydedildi.', 'AI settings saved.'),
       });
     } catch {
       setAiStatus({
         tone: 'error',
-        text: 'AI ayarları kaydedilemedi.',
+        text: pick('AI ayarları kaydedilemedi.', 'Could not save AI settings.'),
       });
     }
   };
@@ -542,31 +567,41 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAiModelInput(DEFAULT_AI_MODEL);
       setAiStatus({
         tone: 'info',
-        text: 'AI anahtarı temizlendi.',
+        text: pick('AI anahtarı temizlendi.', 'AI key cleared.'),
       });
     } catch {
       setAiStatus({
         tone: 'error',
-        text: 'AI anahtarı temizlenemedi.',
+        text: pick('AI anahtarı temizlenemedi.', 'Could not clear AI key.'),
       });
     }
   };
 
   const handleTestAiConnection = async () => {
     if (!aiKeyConfigured) {
-      setAiStatus({ tone: 'error', text: 'Önce API anahtarını kaydedin.' });
+      setAiStatus({
+        tone: 'error',
+        text: pick('Önce API anahtarını kaydedin.', 'Save an API key first.'),
+      });
       return;
     }
-    setAiStatus({ tone: 'info', text: 'Bağlantı test ediliyor…' });
+    setAiStatus({
+      tone: 'info',
+      text: pick('Bağlantı test ediliyor…', 'Testing connection…'),
+    });
     try {
-      const items = await parseMealText('1 dilim ekmek', { timeoutMs: 15000 });
+      const sampleText = pick('1 dilim ekmek', '1 slice of bread');
+      const items = await parseMealText(sampleText, { timeoutMs: 15000 });
       const model = await getAiModel();
       setAiStatus({
         tone: 'success',
-        text: `AI çalışıyor · ${model} · ${items.length} öğe döndü`,
+        text: pick(
+          `AI çalışıyor · ${model} · ${items.length} öğe döndü`,
+          `AI working · ${model} · ${items.length} item(s) returned`
+        ),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Bilinmeyen hata';
+      const message = err instanceof Error ? err.message : pick('Bilinmeyen hata', 'Unknown error');
       setAiStatus({ tone: 'error', text: message.slice(0, 200) });
     }
   };
@@ -574,6 +609,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSelectThemeMode = async (nextMode: ThemeMode) => {
     setThemeMode(nextMode);
     await saveAppSettings({ themeMode: nextMode });
+  };
+
+  const handleSelectLanguage = async (nextLanguage: LanguagePreference) => {
+    setLanguagePreference(nextLanguage);
+    await saveAppSettings({ language: nextLanguage });
   };
 
   const handleToggleHealthConnect = async () => {
@@ -585,16 +625,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setCustomAlert({
           visible: true,
           type: 'success',
-          title: 'Başarılı',
-          message: 'Health Connect entegrasyonu aktif edildi.',
+          title: pick('Başarılı', 'Success'),
+          message: pick(
+            'Health Connect entegrasyonu aktif edildi.',
+            'Health Connect integration enabled.'
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       } else {
         setCustomAlert({
           visible: true,
           type: 'warning',
-          title: 'İzin Verilmedi',
-          message: 'Health Connect entegrasyonu için gerekli izinler onaylanmadı.',
+          title: pick('İzin Verilmedi', 'Permission Denied'),
+          message: pick(
+            'Health Connect entegrasyonu için gerekli izinler onaylanmadı.',
+            'Required Health Connect permissions were not granted.'
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       }
@@ -612,8 +658,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setCustomAlert({
           visible: true,
           type: 'danger',
-          title: 'Hata',
-          message: 'Health Connect izinleri onaylanmadı.',
+          title: pick('Hata', 'Error'),
+          message: pick(
+            'Health Connect izinleri onaylanmadı.',
+            'Health Connect permissions were not granted.'
+          ),
           onConfirm: () => setCustomAlert(null),
         });
         return;
@@ -628,24 +677,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setCustomAlert({
           visible: true,
           type: 'danger',
-          title: 'Aktarım Başarısız',
-          message: `${res.failed} antrenman Health Connect'e aktarılamadı.`,
+          title: pick('Aktarım Başarısız', 'Sync Failed'),
+          message: pick(
+            `${res.failed} antrenman Health Connect'e aktarılamadı.`,
+            `${res.failed} workouts could not be synced to Health Connect.`
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       } else if (res.failed > 0) {
         setCustomAlert({
           visible: true,
           type: 'warning',
-          title: 'Kısmi Senkronizasyon',
-          message: `${res.success} antrenman aktarıldı, ${res.failed} antrenman aktarılamadı.`,
+          title: pick('Kısmi Senkronizasyon', 'Partial Sync'),
+          message: pick(
+            `${res.success} antrenman aktarıldı, ${res.failed} antrenman aktarılamadı.`,
+            `${res.success} workouts synced, ${res.failed} failed.`
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       } else {
         setCustomAlert({
           visible: true,
           type: 'success',
-          title: 'Senkronizasyon Tamamlandı',
-          message: `${res.success} antrenman ve yakılan kalori kaydı Health Connect'e başarıyla aktarıldı.`,
+          title: pick('Senkronizasyon Tamamlandı', 'Sync Complete'),
+          message: pick(
+            `${res.success} antrenman ve yakılan kalori kaydı Health Connect'e başarıyla aktarıldı.`,
+            `${res.success} workouts and calorie records synced to Health Connect.`
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       }
@@ -653,8 +711,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'danger',
-        title: 'Hata',
-        message: 'Senkronizasyon sırasında bir hata oluştu.',
+        title: pick('Hata', 'Error'),
+        message: pick(
+          'Senkronizasyon sırasında bir hata oluştu.',
+          'An error occurred during synchronization.'
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     } finally {
@@ -665,6 +726,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSaveAllSettings = async () => {
     await saveAppSettings({
       themeMode: mode,
+      language: languagePreference,
       defaultRestSeconds,
       autoStartRestTimer,
       defaultRir,
@@ -713,16 +775,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setCustomAlert({
           visible: true,
           type: 'success',
-          title: 'Kopyalandı!',
-          message: `${exportType} verisi panoya kopyalandı.`,
+          title: pick('Kopyalandı!', 'Copied!'),
+          message: pick(
+            `${exportType} verisi panoya kopyalandı.`,
+            `${exportType} data copied to clipboard.`
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       } else {
         setCustomAlert({
           visible: true,
           type: 'info',
-          title: 'Bilgi',
-          message: 'Metni aşağıdaki kutudan seçip kopyalayabilirsiniz.',
+          title: pick('Bilgi', 'Info'),
+          message: pick(
+            'Metni aşağıdaki kutudan seçip kopyalayabilirsiniz.',
+            'You can select and copy the text from the box below.'
+          ),
           onConfirm: () => setCustomAlert(null),
         });
       }
@@ -730,8 +798,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'info',
-        title: 'Bilgi',
-        message: 'Metni aşağıdaki kutudan seçip kopyalayabilirsiniz.',
+        title: pick('Bilgi', 'Info'),
+        message: pick(
+          'Metni aşağıdaki kutudan seçip kopyalayabilirsiniz.',
+          'You can select and copy the text from the box below.'
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     }
@@ -765,15 +836,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (isAvailable) {
           await Sharing.shareAsync(fileUri, {
             mimeType,
-            dialogTitle: `${exportType} Yedeğini Kaydet veya Paylaş`,
+            dialogTitle: pick(
+              `${exportType} Yedeğini Kaydet veya Paylaş`,
+              `Save or Share ${exportType} Backup`
+            ),
             UTI: exportType === 'JSON' ? 'public.json' : 'public.comma-separated-values-text',
           });
         } else {
           setCustomAlert({
             visible: true,
             type: 'success',
-            title: 'Dosya Kaydedildi',
-            message: `Yedek dosyası cihaza kaydedildi:\n${fileUri}`,
+            title: pick('Dosya Kaydedildi', 'File Saved'),
+            message: pick(
+              `Yedek dosyası cihaza kaydedildi:\n${fileUri}`,
+              `Backup file saved to device:\n${fileUri}`
+            ),
             onConfirm: () => setCustomAlert(null),
           });
         }
@@ -783,8 +860,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'danger',
-        title: 'Hata',
-        message: 'Yedek dosyası indirilirken bir sorun oluştu.',
+        title: pick('Hata', 'Error'),
+        message: pick(
+          'Yedek dosyası indirilirken bir sorun oluştu.',
+          'An error occurred while downloading the backup file.'
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     }
@@ -807,7 +887,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         : await new File(fileAsset.uri).text();
 
       if (!text || !text.trim()) {
-        throw new Error('Seçilen dosya boş veya okunamadı.');
+        throw new Error(
+          pick('Seçilen dosya boş veya okunamadı.', 'Selected file is empty or unreadable.')
+        );
       }
 
       await importFullDataJSON(text.trim());
@@ -817,16 +899,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'success',
-        title: 'Başarılı!',
-        message: 'Antrenman geçmişi, programlar, egzersizler ve rekorlar seçilen dosyadan başarıyla geri yüklendi.',
+        title: pick('Başarılı!', 'Success!'),
+        message: pick(
+          'Antrenman geçmişi, programlar, egzersizler ve rekorlar seçilen dosyadan başarıyla geri yüklendi.',
+          'Workout history, routines, exercises, and records were restored from the selected file.'
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     } catch (error) {
       setCustomAlert({
         visible: true,
         type: 'danger',
-        title: 'Hata',
-        message: error instanceof Error ? error.message : 'Yedek dosyası okunurken veya geri yüklenirken bir hata oluştu.',
+        title: pick('Hata', 'Error'),
+        message:
+          error instanceof Error
+            ? error.message
+            : pick(
+                'Yedek dosyası okunurken veya geri yüklenirken bir hata oluştu.',
+                'An error occurred while reading or restoring the backup file.'
+              ),
         onConfirm: () => setCustomAlert(null),
       });
     }
@@ -842,16 +933,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'success',
-        title: 'Başarılı!',
-        message: 'Antrenman geçmişi, programlar, egzersizler, rekorlar ve uygulama ayarları başarıyla geri yüklendi.',
+        title: pick('Başarılı!', 'Success!'),
+        message: pick(
+          'Antrenman geçmişi, programlar, egzersizler, rekorlar ve uygulama ayarları başarıyla geri yüklendi.',
+          'Workout history, routines, exercises, records, and app settings were restored successfully.'
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     } catch (error) {
       setCustomAlert({
         visible: true,
         type: 'danger',
-        title: 'Hata',
-        message: error instanceof Error ? error.message : 'Yedek dosyası içe aktarılırken bir hata oluştu.',
+        title: pick('Hata', 'Error'),
+        message:
+          error instanceof Error
+            ? error.message
+            : pick(
+                'Yedek dosyası içe aktarılırken bir hata oluştu.',
+                'An error occurred while importing the backup file.'
+              ),
         onConfirm: () => setCustomAlert(null),
       });
     }
@@ -865,16 +965,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setCustomAlert({
         visible: true,
         type: 'success',
-        title: 'Akıllı Saat Eşitlemesi',
-        message: `${routines.length} antrenman rutini ve ayarlarınız akıllı saatinize aktarıldı.`,
+        title: pick('Akıllı Saat Eşitlemesi', 'Smartwatch Sync'),
+        message: pick(
+          `${routines.length} antrenman rutini ve ayarlarınız akıllı saatinize aktarıldı.`,
+          `${routines.length} workout routines and settings synced to your watch.`
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     } catch (error) {
       setCustomAlert({
         visible: true,
         type: 'danger',
-        title: 'Eşitleme Hatası',
-        message: 'Saatle bağlantı kurulamadı. Saatinizin Bluetooth ile bağlı olduğunu kontrol edin.',
+        title: pick('Eşitleme Hatası', 'Sync Error'),
+        message: pick(
+          'Saatle bağlantı kurulamadı. Saatinizin Bluetooth ile bağlı olduğunu kontrol edin.',
+          'Could not connect to watch. Make sure your watch is connected via Bluetooth.'
+        ),
         onConfirm: () => setCustomAlert(null),
       });
     }
@@ -887,7 +993,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <View style={styles.header}>
           <View style={styles.headerTitleRow}>
             <Ionicons name="settings-outline" size={20} color={colors.textPrimary} />
-            <Text style={styles.title}>Uygulama Ayarları</Text>
+            <Text style={styles.title}>{pick('Uygulama Ayarları', 'App Settings')}</Text>
           </View>
           <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
             <Ionicons name="close" size={18} color={colors.textPrimary} />
@@ -913,8 +1019,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </View>
               <View>
-                <Text style={styles.sectionTitle}>Görünüm & Tema Sistemi</Text>
-                <Text style={styles.sectionSub}>Shadcn Koyu veya Swiss Açık arayüz modu</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Görünüm & Tema Sistemi', 'Appearance & Theme')}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  {pick('Shadcn Koyu veya Swiss Açık arayüz modu', 'Shadcn Dark or Swiss Light interface mode')}
+                </Text>
               </View>
             </View>
 
@@ -930,7 +1040,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   color={mode === 'dark' ? colors.primaryText : colors.textSecondary}
                 />
                 <Text style={[styles.pillBtnText, mode === 'dark' && styles.pillBtnTextSelected]}>
-                  Koyu (Shadcn Zinc)
+                  {pick('Koyu (Shadcn Zinc)', 'Dark (Shadcn Zinc)')}
                 </Text>
               </TouchableOpacity>
 
@@ -945,9 +1055,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   color={mode === 'light' ? colors.primaryText : colors.textSecondary}
                 />
                 <Text style={[styles.pillBtnText, mode === 'light' && styles.pillBtnTextSelected]}>
-                  Açık (Swiss Paper)
+                  {pick('Açık (Swiss Paper)', 'Light (Swiss Paper)')}
                 </Text>
               </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* SECTION 0.5: LANGUAGE / DİL */}
+          <View style={styles.bentoSection} testID="language-settings-section">
+            <View style={styles.sectionTitleRow}>
+              <View style={styles.iconCircle}>
+                <Ionicons name="language-outline" size={16} color={colors.primaryText} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionTitle}>{pick('Dil / Language', 'Language')}</Text>
+                <Text style={styles.sectionSub}>
+                  {pick(
+                    `Varsayılan olarak sistem dili (${systemDetectedLangLabel}) kullanılır`,
+                    `Defaults to system language (${systemDetectedLangLabel})`
+                  )}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.pillsRow}>
+              {(
+                [
+                  {
+                    id: 'system' as LanguagePreference,
+                    label: pick('Sistem', 'System'),
+                    icon: 'phone-portrait-outline' as const,
+                  },
+                  {
+                    id: 'tr' as LanguagePreference,
+                    label: 'Türkçe',
+                    icon: 'globe-outline' as const,
+                  },
+                  {
+                    id: 'en' as LanguagePreference,
+                    label: 'English',
+                    icon: 'globe-outline' as const,
+                  },
+                ]
+              ).map(opt => {
+                const isSelected = languagePreference === opt.id;
+                return (
+                  <TouchableOpacity
+                    key={opt.id}
+                    style={[styles.themeBtn, isSelected && styles.pillBtnSelected]}
+                    onPress={() => handleSelectLanguage(opt.id)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    testID={`language-option-${opt.id}`}
+                  >
+                    <Ionicons
+                      name={opt.icon}
+                      size={14}
+                      color={isSelected ? colors.primaryText : colors.textSecondary}
+                    />
+                    <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextSelected]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </View>
 
@@ -958,13 +1130,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="timer-outline" size={16} color={colors.primaryText} />
               </View>
               <View>
-                <Text style={styles.sectionTitle}>Antrenman & Dinlenme Ayarları</Text>
-                <Text style={styles.sectionSub}>Sayaç ve set varsayılan tercihleri</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Antrenman & Dinlenme Ayarları', 'Workout & Rest Settings')}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  {pick('Sayaç ve set varsayılan tercihleri', 'Default timer and set preferences')}
+                </Text>
               </View>
             </View>
 
             {/* Default Rest Duration */}
-            <Text style={styles.label}>Varsayılan Dinlenme Süresi (Saniye)</Text>
+            <Text style={styles.label}>
+              {pick('Varsayılan Dinlenme Süresi (Saniye)', 'Default Rest Duration (Seconds)')}
+            </Text>
             <View style={styles.pillsRow}>
               {REST_TIME_OPTIONS.map(sec => {
                 const isSelected = defaultRestSeconds === sec;
@@ -975,7 +1153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onPress={() => setDefaultRestSeconds(sec)}
                   >
                     <Text style={[styles.pillBtnText, isSelected && styles.pillBtnTextSelected]}>
-                      {sec} sn
+                      {sec} {pick('sn', 's')}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -983,14 +1161,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </View>
 
             {/* Auto Start Rest Timer */}
-            <Text style={styles.label}>Set Onayında Otomatik Dinlenme Sayacı</Text>
+            <Text style={styles.label}>
+              {pick('Set Onayında Otomatik Dinlenme Sayacı', 'Auto-Start Rest Timer on Set Complete')}
+            </Text>
             <View style={styles.pillsRow}>
               <TouchableOpacity
                 style={[styles.pillBtn, autoStartRestTimer && styles.pillBtnSelected]}
                 onPress={() => setAutoStartRestTimer(true)}
               >
                 <Text style={[styles.pillBtnText, autoStartRestTimer && styles.pillBtnTextSelected]}>
-                  Açık (Önerilen)
+                  {pick('Açık (Önerilen)', 'On (Recommended)')}
                 </Text>
               </TouchableOpacity>
 
@@ -999,13 +1179,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onPress={() => setAutoStartRestTimer(false)}
               >
                 <Text style={[styles.pillBtnText, !autoStartRestTimer && styles.pillBtnTextSelected]}>
-                  Kapalı
+                  {pick('Kapalı', 'Off')}
                 </Text>
               </TouchableOpacity>
             </View>
 
             {/* Default RIR */}
-            <Text style={styles.label}>Varsayılan Hedef RIR (Tükeniş Mesafesi)</Text>
+            <Text style={styles.label}>
+              {pick('Varsayılan Hedef RIR (Tükeniş Mesafesi)', 'Default Target RIR (Reps in Reserve)')}
+            </Text>
             <View style={styles.pillsRow}>
               {RIR_OPTIONS.map(rir => {
                 const isSelected = defaultRir === rir;
@@ -1036,7 +1218,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               color={colors.primaryText}
             />
             <Text style={styles.saveSettingsBtnText}>
-              {saveSuccess ? 'Ayarlar Kaydedildi!' : 'Tüm Ayarları Kaydet'}
+              {saveSuccess
+                ? pick('Ayarlar Kaydedildi!', 'Settings Saved!')
+                : pick('Tüm Ayarları Kaydet', 'Save All Settings')}
             </Text>
           </TouchableOpacity>
 
@@ -1047,18 +1231,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="flag-outline" size={16} color={colors.primaryText} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>Beslenme Hedefleri</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Beslenme Hedefleri', 'Nutrition Goals')}
+                </Text>
                 <Text style={styles.sectionSub}>
-                  Beslenme sekmesindeki kalori/protein çubukları bu hedefleri kullanır. Boş
-                  bırakılan hedef için sayı uydurulmaz; sekmede &quot;Hedef belirle&quot; bağlantısı
-                  görünür.
+                  {pick(
+                    'Beslenme sekmesindeki kalori/protein çubukları bu hedefleri kullanır. Boş bırakılan hedef için sayı uydurulmaz; sekmede "Hedef belirle" bağlantısı görünür.',
+                    'Calorie and protein progress bars use these targets. Left blank, no target is guessed; a "Set goal" link appears instead.'
+                  )}
                 </Text>
               </View>
             </View>
 
             <View style={styles.goalsGrid}>
               <View style={styles.goalField}>
-                <Text style={styles.label}>Günlük Kalori (kcal)</Text>
+                <Text style={styles.label}>{pick('Günlük Kalori (kcal)', 'Daily Calories (kcal)')}</Text>
                 <TextInput
                   style={styles.textField}
                   value={kcalTargetInput}
@@ -1066,11 +1253,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   placeholder="2200"
                   placeholderTextColor={colors.textMuted}
                   keyboardType="numeric"
-                  accessibilityLabel="Günlük kalori hedefi"
+                  accessibilityLabel={pick('Günlük kalori hedefi', 'Daily calorie target')}
                 />
               </View>
               <View style={styles.goalField}>
-                <Text style={styles.label}>Günlük Protein (g)</Text>
+                <Text style={styles.label}>{pick('Günlük Protein (g)', 'Daily Protein (g)')}</Text>
                 <TextInput
                   style={styles.textField}
                   value={proteinTargetInput}
@@ -1078,21 +1265,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   placeholder="160"
                   placeholderTextColor={colors.textMuted}
                   keyboardType="numeric"
-                  accessibilityLabel="Günlük protein hedefi"
+                  accessibilityLabel={pick('Günlük protein hedefi', 'Daily protein target')}
                 />
               </View>
             </View>
 
             <View style={styles.goalField}>
-              <Text style={styles.label}>Vücut Ağırlığı (kg)</Text>
+              <Text style={styles.label}>{pick('Vücut Ağırlığı (kg)', 'Body Weight (kg)')}</Text>
               <TextInput
                 style={styles.textField}
                 value={bodyWeightInput}
                 onChangeText={setBodyWeightInput}
-                placeholder="Protein hedefi için (isteğe bağlı)"
+                placeholder={pick('Protein hedefi için (isteğe bağlı)', 'For protein target (optional)')}
                 placeholderTextColor={colors.textMuted}
                 keyboardType="decimal-pad"
-                accessibilityLabel="Vücut ağırlığı"
+                accessibilityLabel={pick('Vücut ağırlığı', 'Body weight')}
               />
             </View>
           </View>
@@ -1113,10 +1300,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="nutrition-outline" size={16} color={colors.primaryText} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>FatSecret Hesabı</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('FatSecret Hesabı', 'FatSecret Account')}
+                </Text>
                 <Text style={styles.sectionSub}>
-                  Doğrudan cihazdan OAuth 1.0a ile bağlanır; kimlik bilgileri güvenli depoda
-                  saklanır.
+                  {pick(
+                    'Doğrudan cihazdan OAuth 1.0a ile bağlanır; kimlik bilgileri güvenli depoda saklanır.',
+                    'Connects directly on-device via OAuth 1.0a; credentials are stored in secure storage.'
+                  )}
                 </Text>
               </View>
             </View>
@@ -1143,7 +1334,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       { color: colors.pastel.green, fontWeight: '700' },
                     ]}
                   >
-                    Bağlı
+                    {pick('Bağlı', 'Connected')}
                   </Text>
                 </View>
 
@@ -1152,10 +1343,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onPress={handleDisconnectFatSecret}
                   activeOpacity={0.8}
                   accessibilityRole="button"
-                  accessibilityLabel="Bağlantıyı kes"
+                  accessibilityLabel={pick('Bağlantıyı kes', 'Disconnect')}
                 >
                   <Ionicons name="unlink-outline" size={16} color={colors.textPrimary} />
-                  <Text style={styles.connectionClearBtnText}>Bağlantıyı kes</Text>
+                  <Text style={styles.connectionClearBtnText}>
+                    {pick('Bağlantıyı kes', 'Disconnect')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -1200,8 +1393,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     accessibilityRole="button"
                     accessibilityLabel={
                       showConsumerSecret
-                        ? 'Consumer Secret gizle'
-                        : 'Consumer Secret göster'
+                        ? pick('Consumer Secret gizle', 'Hide Consumer Secret')
+                        : pick('Consumer Secret göster', 'Show Consumer Secret')
                     }
                   >
                     <Ionicons
@@ -1219,7 +1412,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     disabled={isConnectingFatSecret}
                     activeOpacity={0.8}
                     accessibilityRole="button"
-                    accessibilityLabel="Bağlan"
+                    accessibilityLabel={pick('Bağlan', 'Connect')}
                   >
                     {isConnectingFatSecret ? (
                       <ActivityIndicator size="small" color={colors.primaryText} />
@@ -1227,12 +1420,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <Ionicons name="link-outline" size={16} color={colors.primaryText} />
                     )}
                     <Text style={styles.connectionSaveBtnText}>
-                      {isConnectingFatSecret ? 'İstek gönderiliyor...' : 'Bağlan'}
+                      {isConnectingFatSecret
+                        ? pick('İstek gönderiliyor...', 'Sending request...')
+                        : pick('Bağlan', 'Connect')}
                     </Text>
                   </TouchableOpacity>
                 ) : (
                   <View style={{ marginTop: 8 }}>
-                    <Text style={styles.label}>Doğrulama PIN Kodu</Text>
+                    <Text style={styles.label}>
+                      {pick('Doğrulama PIN Kodu', 'Verification PIN Code')}
+                    </Text>
                     <TextInput
                       style={styles.textField}
                       value={pinInput}
@@ -1240,13 +1437,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         setPinInput(text);
                         if (fatSecretStatus) setFatSecretStatus(null);
                       }}
-                      placeholder="FatSecret ekranındaki PIN"
+                      placeholder={pick('FatSecret ekranındaki PIN', 'PIN from FatSecret screen')}
                       placeholderTextColor={colors.textMuted}
                       keyboardType="default"
                       autoCapitalize="none"
                       autoCorrect={false}
                       editable={!isConnectingFatSecret}
-                      accessibilityLabel="Doğrulama PIN Kodu"
+                      accessibilityLabel={pick('Doğrulama PIN Kodu', 'Verification PIN Code')}
                     />
 
                     <View style={styles.connectionActionRow}>
@@ -1266,7 +1463,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           />
                         )}
                         <Text style={styles.connectionSaveBtnText}>
-                          {isConnectingFatSecret ? 'Doğrulanıyor...' : 'PIN ile Bağlan'}
+                          {isConnectingFatSecret
+                            ? pick('Doğrulanıyor...', 'Verifying...')
+                            : pick('PIN ile Bağlan', 'Connect with PIN')}
                         </Text>
                       </TouchableOpacity>
 
@@ -1281,7 +1480,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         activeOpacity={0.8}
                       >
                         <Ionicons name="close-outline" size={16} color={colors.textPrimary} />
-                        <Text style={styles.connectionClearBtnText}>İptal</Text>
+                        <Text style={styles.connectionClearBtnText}>{pick('İptal', 'Cancel')}</Text>
                       </TouchableOpacity>
                     </View>
 
@@ -1294,7 +1493,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <Ionicons name="open-outline" size={15} color={colors.textPrimary} />
                       <Text style={styles.secondaryActionBtnText}>
-                        Yetkilendirme sayfasını tekrar aç
+                        {pick('Yetkilendirme sayfasını tekrar aç', 'Re-open authorization page')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1360,9 +1559,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <View style={styles.advancedProxyDivider} />
             <View style={styles.advancedToggleRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.advancedToggleTitle}>Gelişmiş - proxy kullan</Text>
+                <Text style={styles.advancedToggleTitle}>
+                  {pick('Gelişmiş - proxy kullan', 'Advanced — use proxy')}
+                </Text>
                 <Text style={styles.advancedToggleSub}>
-                  Varsayılan olarak kapalıdır. Yalnızca özel bir proxy sunucusu kullanıyorsanız açın.
+                  {pick(
+                    'Varsayılan olarak kapalıdır. Yalnızca özel bir proxy sunucusu kullanıyorsanız açın.',
+                    'Off by default. Enable only if you run a custom proxy server.'
+                  )}
                 </Text>
               </View>
               <Switch
@@ -1370,7 +1574,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onValueChange={handleToggleUseProxyMode}
                 trackColor={{ false: colors.border, true: colors.primary }}
                 thumbColor={colors.surface}
-                accessibilityLabel="Gelişmiş - proxy kullan"
+                accessibilityLabel={pick('Gelişmiş - proxy kullan', 'Advanced — use proxy')}
               />
             </View>
 
@@ -1378,11 +1582,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <View style={{ marginTop: 10 }}>
                 {!hasRuntimeOverride && envFallbackUrl ? (
                   <Text style={styles.connectionHintText}>
-                    Varsayılan derleme adresi aktif: {envFallbackUrl}
+                    {pick(
+                      `Varsayılan derleme adresi aktif: ${envFallbackUrl}`,
+                      `Default build URL active: ${envFallbackUrl}`
+                    )}
                   </Text>
                 ) : null}
 
-                <Text style={styles.label}>Proxy adresi</Text>
+                <Text style={styles.label}>{pick('Proxy adresi', 'Proxy URL')}</Text>
                 <TextInput
                   style={styles.textField}
                   value={proxyUrlInput}
@@ -1395,10 +1602,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   keyboardType="url"
                   autoCapitalize="none"
                   autoCorrect={false}
-                  accessibilityLabel="Proxy adresi"
+                  accessibilityLabel={pick('Proxy adresi', 'Proxy URL')}
                 />
 
-                <Text style={styles.label}>API anahtarı</Text>
+                <Text style={styles.label}>{pick('API anahtarı', 'API key')}</Text>
                 <View style={styles.secretInputRow}>
                   <TextInput
                     style={styles.secretInputField}
@@ -1407,19 +1614,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       setApiKeyInput(text);
                       if (connectionStatus) setConnectionStatus(null);
                     }}
-                    placeholder="İsteğe bağlı (boş bırakılabilir)"
+                    placeholder={pick('İsteğe bağlı (boş bırakılabilir)', 'Optional (may be left blank)')}
                     placeholderTextColor={colors.textMuted}
                     secureTextEntry={!showApiKey}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    accessibilityLabel="API anahtarı"
+                    accessibilityLabel={pick('API anahtarı', 'API key')}
                   />
                   <TouchableOpacity
                     style={styles.secretToggleBtn}
                     onPress={() => setShowApiKey(prev => !prev)}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityRole="button"
-                    accessibilityLabel={showApiKey ? 'API anahtarını gizle' : 'API anahtarını göster'}
+                    accessibilityLabel={
+                      showApiKey
+                        ? pick('API anahtarını gizle', 'Hide API key')
+                        : pick('API anahtarını göster', 'Show API key')
+                    }
                   >
                     <Ionicons
                       name={showApiKey ? 'eye-off-outline' : 'eye-outline'}
@@ -1494,7 +1705,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Ionicons name="pulse-outline" size={16} color={colors.textPrimary} />
                   )}
                   <Text style={styles.secondaryActionBtnText}>
-                    {isTestingConnection ? 'Test ediliyor...' : 'Bağlantıyı test et'}
+                    {isTestingConnection
+                      ? pick('Test ediliyor...', 'Testing...')
+                      : pick('Bağlantıyı test et', 'Test connection')}
                   </Text>
                 </TouchableOpacity>
 
@@ -1505,7 +1718,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     activeOpacity={0.8}
                   >
                     <Ionicons name="save-outline" size={16} color={colors.primaryText} />
-                    <Text style={styles.connectionSaveBtnText}>Kaydet</Text>
+                    <Text style={styles.connectionSaveBtnText}>{pick('Kaydet', 'Save')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -1514,7 +1727,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     activeOpacity={0.8}
                   >
                     <Ionicons name="trash-outline" size={16} color={colors.textPrimary} />
-                    <Text style={styles.connectionClearBtnText}>Temizle</Text>
+                    <Text style={styles.connectionClearBtnText}>{pick('Temizle', 'Clear')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1528,9 +1741,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="sparkles-outline" size={16} color={colors.primaryText} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>AI ile yemek kaydı</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('AI ile yemek kaydı', 'AI Meal Logging')}
+                </Text>
                 <Text style={styles.sectionSub}>
-                  Anahtar yalnızca bu cihazda saklanır.
+                  {pick('Anahtar yalnızca bu cihazda saklanır.', 'Your key is stored only on this device.')}
                 </Text>
               </View>
             </View>
@@ -1563,11 +1778,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   },
                 ]}
               >
-                {aiKeyConfigured ? 'Anahtar tanımlı' : 'Anahtar yok'}
+                {aiKeyConfigured
+                  ? pick('Anahtar tanımlı', 'Key configured')
+                  : pick('Anahtar yok', 'No key set')}
               </Text>
             </View>
 
-            <Text style={styles.label}>API anahtarı</Text>
+            <Text style={styles.label}>{pick('API anahtarı', 'API key')}</Text>
             <View style={styles.secretInputRow}>
               <TextInput
                 style={styles.secretInputField}
@@ -1578,14 +1795,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 placeholder={
                   aiKeyConfigured
-                    ? 'Yeni anahtar girin (değiştirmek için)'
-                    : 'Gemini API anahtarı'
+                    ? pick('Yeni anahtar girin (değiştirmek için)', 'Enter new key (to replace)')
+                    : pick('Gemini API anahtarı', 'Gemini API key')
                 }
                 placeholderTextColor={colors.textMuted}
                 secureTextEntry={!showAiKey}
                 autoCapitalize="none"
                 autoCorrect={false}
-                accessibilityLabel="AI API anahtarı"
+                accessibilityLabel={pick('AI API anahtarı', 'AI API key')}
                 testID="ai-key-input"
               />
               <TouchableOpacity
@@ -1594,7 +1811,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
                 accessibilityLabel={
-                  showAiKey ? 'API anahtarını gizle' : 'API anahtarını göster'
+                  showAiKey
+                    ? pick('API anahtarını gizle', 'Hide API key')
+                    : pick('API anahtarını göster', 'Show API key')
                 }
               >
                 <Ionicons
@@ -1617,7 +1836,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
-              accessibilityLabel="AI model adı"
+              accessibilityLabel={pick('AI model adı', 'AI model name')}
               testID="ai-model-input"
             />
 
@@ -1681,11 +1900,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onPress={handleSaveAiSettings}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="AI ayarlarını kaydet"
+                accessibilityLabel={pick('AI ayarlarını kaydet', 'Save AI settings')}
                 testID="ai-settings-save"
               >
                 <Ionicons name="save-outline" size={16} color={colors.primaryText} />
-                <Text style={styles.connectionSaveBtnText}>Kaydet</Text>
+                <Text style={styles.connectionSaveBtnText}>{pick('Kaydet', 'Save')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1693,11 +1912,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onPress={handleClearAiSettings}
                 activeOpacity={0.8}
                 accessibilityRole="button"
-                accessibilityLabel="AI anahtarını temizle"
+                accessibilityLabel={pick('AI anahtarını temizle', 'Clear AI key')}
                 testID="ai-settings-clear"
               >
                 <Ionicons name="trash-outline" size={16} color={colors.textPrimary} />
-                <Text style={styles.connectionClearBtnText}>Temizle</Text>
+                <Text style={styles.connectionClearBtnText}>{pick('Temizle', 'Clear')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -1706,11 +1925,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onPress={handleTestAiConnection}
               activeOpacity={0.8}
               accessibilityRole="button"
-              accessibilityLabel="AI bağlantısını test et"
+              accessibilityLabel={pick('AI bağlantısını test et', 'Test AI connection')}
               testID="ai-settings-test"
             >
               <Ionicons name="pulse-outline" size={16} color={colors.primaryText} />
-              <Text style={styles.connectionSaveBtnText}>Bağlantıyı test et</Text>
+              <Text style={styles.connectionSaveBtnText}>
+                {pick('Bağlantıyı test et', 'Test connection')}
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -1721,8 +1942,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="fitness-outline" size={16} color={colors.primaryText} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>Health Connect Entegrasyonu</Text>
-                <Text style={styles.sectionSub}>Yakılan kalori ve antrenman geçmişini senkronize et</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Health Connect Entegrasyonu', 'Health Connect Integration')}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  {pick(
+                    'Yakılan kalori ve antrenman geçmişini senkronize et',
+                    'Sync burned calories and workout history'
+                  )}
+                </Text>
               </View>
             </View>
 
@@ -1742,10 +1970,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
                 <View>
                   <Text style={[styles.modelName, healthConnectEnabled && styles.modelNameSelected]}>
-                    Health Connect {healthConnectEnabled ? 'Aktif' : 'Pasif'}
+                    Health Connect {healthConnectEnabled ? pick('Aktif', 'Enabled') : pick('Pasif', 'Disabled')}
                   </Text>
                   <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    {healthConnectEnabled ? 'Otomatik senkronize edilir' : 'Dokunarak izin verin'}
+                    {healthConnectEnabled
+                      ? pick('Otomatik senkronize edilir', 'Syncs automatically')
+                      : pick('Dokunarak izin verin', 'Tap to grant permissions')}
                   </Text>
                 </View>
               </View>
@@ -1763,7 +1993,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <Ionicons name="sync" size={16} color={colors.primaryText} />
               <Text style={styles.importBtnText}>
-                {isSyncingHC ? 'Aktarılıyor...' : "Tüm Geçmişi Health Connect'e Aktar"}
+                {isSyncingHC
+                  ? pick('Aktarılıyor...', 'Syncing...')
+                  : pick("Tüm Geçmişi Health Connect'e Aktar", 'Sync All History to Health Connect')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1775,8 +2007,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="watch-outline" size={16} color={colors.primaryText} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.sectionTitle}>Wear OS Akıllı Saat Senkronizasyonu</Text>
-                <Text style={styles.sectionSub}>Rutinlerinizi ve sayaç ayarlarınızı saatinize aktarın</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Wear OS Akıllı Saat Senkronizasyonu', 'Wear OS Smartwatch Sync')}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  {pick(
+                    'Rutinlerinizi ve sayaç ayarlarınızı saatinize aktarın',
+                    'Transfer your routines and timer settings to your watch'
+                  )}
+                </Text>
               </View>
             </View>
 
@@ -1787,7 +2026,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <Ionicons name="refresh" size={16} color={colors.primaryText} />
               <Text style={styles.importBtnText}>
-                Rutinleri Saate Şimdi Eşitle
+                {pick('Rutinleri Saate Şimdi Eşitle', 'Sync Routines to Watch Now')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -1799,8 +2038,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Ionicons name="swap-horizontal" size={16} color={colors.primaryText} />
               </View>
               <View>
-                <Text style={styles.sectionTitle}>Veri Yedekleme & Aktarım</Text>
-                <Text style={styles.sectionSub}>Antrenman geçmişinizi dışa aktarın veya geri yükleyin</Text>
+                <Text style={styles.sectionTitle}>
+                  {pick('Veri Yedekleme & Aktarım', 'Data Backup & Transfer')}
+                </Text>
+                <Text style={styles.sectionSub}>
+                  {pick(
+                    'Antrenman geçmişinizi dışa aktarın veya geri yükleyin',
+                    'Export or restore your workout history'
+                  )}
+                </Text>
               </View>
             </View>
 
@@ -1811,8 +2057,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onPress={handleExportJSON}
               >
                 <Ionicons name="document-text-outline" size={20} color={colors.textPrimary} />
-                <Text style={styles.exportCardTitle}>JSON Dışa Aktar</Text>
-                <Text style={styles.exportCardSub}>Tam sistem yedeği al</Text>
+                <Text style={styles.exportCardTitle}>{pick('JSON Dışa Aktar', 'Export JSON')}</Text>
+                <Text style={styles.exportCardSub}>{pick('Tam sistem yedeği al', 'Full system backup')}</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1820,8 +2066,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onPress={handleExportCSV}
               >
                 <Ionicons name="grid-outline" size={20} color={colors.textPrimary} />
-                <Text style={styles.exportCardTitle}>CSV Dışa Aktar</Text>
-                <Text style={styles.exportCardSub}>Excel / Tablo formatı</Text>
+                <Text style={styles.exportCardTitle}>{pick('CSV Dışa Aktar', 'Export CSV')}</Text>
+                <Text style={styles.exportCardSub}>{pick('Excel / Tablo formatı', 'Excel / Spreadsheet')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -1830,7 +2076,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onPress={() => setShowImportModal(true)}
             >
               <Ionicons name="cloud-upload-outline" size={16} color={colors.primaryText} />
-              <Text style={styles.importBtnText}>Yedekten Geri Yükle (JSON İçe Aktar)</Text>
+              <Text style={styles.importBtnText}>
+                {pick('Yedekten Geri Yükle (JSON İçe Aktar)', 'Restore from Backup (Import JSON)')}
+              </Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -1841,7 +2089,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <View style={styles.overlay}>
               <View style={[styles.modalContainer, { paddingBottom: Math.max(insets.bottom, 16) + 16 }]}>
                 <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>{exportType} Dışa Aktarılan Veri</Text>
+                  <Text style={styles.modalTitle}>
+                    {pick(`${exportType} Dışa Aktarılan Veri`, `Exported ${exportType} Data`)}
+                  </Text>
                   <TouchableOpacity onPress={() => setShowExportModal(false)} style={styles.closeBtn}>
                     <Ionicons name="close" size={18} color={colors.textPrimary} />
                   </TouchableOpacity>
@@ -1864,7 +2114,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   >
                     <Ionicons name="download-outline" size={16} color={colors.primaryText} />
                     <Text style={styles.downloadFileBtnText}>
-                      Dosya Olarak İndir (.{exportType.toLowerCase()})
+                      {pick(
+                        `Dosya Olarak İndir (.${exportType.toLowerCase()})`,
+                        `Download File (.${exportType.toLowerCase()})`
+                      )}
                     </Text>
                   </TouchableOpacity>
 
@@ -1873,7 +2126,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onPress={handleCopyClipboard}
                   >
                     <Ionicons name="copy-outline" size={16} color={colors.textPrimary} />
-                    <Text style={styles.copyBtnText}>Kopyala</Text>
+                    <Text style={styles.copyBtnText}>{pick('Kopyala', 'Copy')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1887,14 +2140,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <View style={styles.overlay}>
               <View style={[styles.modalContainer, { paddingBottom: Math.max(insets.bottom, 16) + 16 }]}>
                 <View style={styles.modalHeader}>
-                  <Text style={styles.modalTitle}>JSON Yedeği İçe Aktar</Text>
+                  <Text style={styles.modalTitle}>
+                    {pick('JSON Yedeği İçe Aktar', 'Import JSON Backup')}
+                  </Text>
                   <TouchableOpacity onPress={() => setShowImportModal(false)} style={styles.closeBtn}>
                     <Ionicons name="close" size={18} color={colors.textPrimary} />
                   </TouchableOpacity>
                 </View>
 
                 <Text style={styles.importInstruction}>
-                  Daha önce dışa aktardığınız JSON yedek metnini aşağıdaki alana yapıştırın:
+                  {pick(
+                    'Daha önce dışa aktardığınız JSON yedek metnini aşağıdaki alana yapıştırın:',
+                    'Paste your previously exported JSON backup text into the field below:'
+                  )}
                 </Text>
 
                 <View style={{ gap: 10, marginTop: 4 }}>
@@ -1903,12 +2161,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onPress={handlePickBackupFile}
                   >
                     <Ionicons name="folder-open-outline" size={16} color={colors.primaryText} />
-                    <Text style={styles.pickFileBtnText}>Dosyadan Seç (.json)</Text>
+                    <Text style={styles.pickFileBtnText}>
+                      {pick('Dosyadan Seç (.json)', 'Pick File (.json)')}
+                    </Text>
                   </TouchableOpacity>
 
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginVertical: 4 }}>
                     <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
-                    <Text style={{ fontSize: 11, color: colors.textMuted, fontWeight: '600' }}>VEYA METİN YAPIŞTIR</Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted, fontWeight: '600' }}>
+                      {pick('VEYA METİN YAPIŞTIR', 'OR PASTE TEXT')}
+                    </Text>
                     <View style={{ flex: 1, height: 1, backgroundColor: colors.border }} />
                   </View>
                 </View>
@@ -1928,7 +2190,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onPress={handleImportSubmit}
                   >
                     <Ionicons name="checkmark-circle-outline" size={18} color={colors.primaryText} />
-                    <Text style={styles.restoreSubmitText}>Verileri Geri Yükle</Text>
+                    <Text style={styles.restoreSubmitText}>
+                      {pick('Verileri Geri Yükle', 'Restore Data')}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </View>

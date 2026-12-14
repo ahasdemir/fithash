@@ -12,6 +12,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import {
+  useI18n,
+  translateCategory,
+  translateEquipment,
+  translateExerciseName,
+  translateTargetMuscle,
+} from '../i18n';
 import { Exercise, MuscleCategory, WorkoutSession, PersonalRecord } from '../types/fitness';
 import { getExercises, saveCustomExercise, deleteCustomExercise } from '../services/storage';
 import { AddExerciseModal } from '../components/AddExerciseModal';
@@ -35,6 +42,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   embedded = false,
 }) => {
   const { mode } = useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,13 +97,17 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
   };
 
   const handlePromptDeleteCustom = (exercise: Exercise) => {
+    const displayName = translateExerciseName(exercise.name, language);
     setCustomAlert({
       visible: true,
       type: 'danger',
-      title: 'Özel Egzersiz Silinsin mi?',
-      message: `"${exercise.name}" egzersizi kütüphaneden kalıcı olarak silinecektir. Emin misiniz?`,
-      confirmText: 'Evet, Sil',
-      cancelText: 'Vazgeç',
+      title: pick('Özel Egzersiz Silinsin mi?', 'Delete Custom Exercise?'),
+      message: pick(
+        `"${displayName}" egzersizi kütüphaneden kalıcı olarak silinecektir. Emin misiniz?`,
+        `"${displayName}" will be permanently deleted from your library. Are you sure?`
+      ),
+      confirmText: pick('Evet, Sil', 'Yes, Delete'),
+      cancelText: pick('Vazgeç', 'Cancel'),
       onConfirm: async () => {
         setCustomAlert(null);
         const updated = await deleteCustomExercise(exercise.id);
@@ -115,25 +127,31 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       const matchesSearch =
         !query ||
         ex.name.toLowerCase().includes(query) ||
-        (!!ex.targetMuscle && ex.targetMuscle.toLowerCase().includes(query));
+        translateExerciseName(ex.name, language).toLowerCase().includes(query) ||
+        (!!ex.targetMuscle &&
+          (ex.targetMuscle.toLowerCase().includes(query) ||
+            translateTargetMuscle(ex.targetMuscle, language).toLowerCase().includes(query)));
       return matchesCat && matchesSearch;
     });
-  }, [exercises, selectedCategory, searchQuery]);
+  }, [exercises, selectedCategory, searchQuery, language]);
 
   return (
     <View style={[styles.container, embedded && styles.containerEmbedded]}>
       {/* Top Title & Add Button */}
       <View style={styles.headerRow}>
         <View>
-          {!embedded && <Text style={styles.title}>Kütüphane</Text>}
+          {!embedded && <Text style={styles.title}>{pick('Kütüphane', 'Library')}</Text>}
           <Text style={styles.subtitle}>
-            {filteredExercises.length} / {exercises.length} egzersiz
+            {pick(
+              `${filteredExercises.length} / ${exercises.length} egzersiz`,
+              `${filteredExercises.length} / ${exercises.length} exercises`
+            )}
           </Text>
         </View>
 
         <TouchableOpacity style={styles.addBtn} onPress={() => setShowAddModal(true)}>
           <Ionicons name="add" size={15} color={COLORS.primaryText} />
-          <Text style={styles.addBtnText}>Egzersiz Ekle</Text>
+          <Text style={styles.addBtnText}>{pick('Egzersiz Ekle', 'Add Exercise')}</Text>
         </TouchableOpacity>
       </View>
 
@@ -142,7 +160,10 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <Ionicons name="search" size={16} color={COLORS.textMuted} />
         <TextInput
           style={styles.searchInput}
-          placeholder="Egzersiz adı veya hedef kas ara..."
+          placeholder={pick(
+            'Egzersiz adı veya hedef kas ara...',
+            'Search exercise or target muscle...'
+          )}
           placeholderTextColor={COLORS.textMuted}
           value={searchQuery}
           onChangeText={setSearchQuery}
@@ -159,7 +180,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
         <FlatList
           horizontal
           data={FILTER_CATEGORIES}
-          extraData={`${mode}_${selectedCategory}`}
+          extraData={`${mode}_${selectedCategory}_${language}`}
           keyExtractor={item => item}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.categoryListContent}
@@ -176,7 +197,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     isSelected && styles.categoryChipTextSelected,
                   ]}
                 >
-                  {item}
+                  {item === 'Hepsi' ? pick('Hepsi', 'All') : translateCategory(item, language)}
                 </Text>
               </TouchableOpacity>
             );
@@ -187,7 +208,7 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
       {/* Compact Scannable Exercise List */}
       <FlatList
         data={filteredExercises}
-        extraData={mode}
+        extraData={`${mode}_${language}`}
         keyExtractor={item => item.id}
         contentContainerStyle={[
           styles.listContent,
@@ -208,12 +229,12 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               <View style={styles.cardLeft}>
                 <View style={styles.titleRow}>
                   <Text style={styles.exName} numberOfLines={1} ellipsizeMode="tail">
-                    {item.name}
+                    {translateExerciseName(item.name, language)}
                   </Text>
                   {item.isCustom && (
                     <View style={[styles.customBadge, { backgroundColor: COLORS.pastel.lavenderBg }]}>
                       <Text style={[styles.customBadgeText, { color: COLORS.pastel.lavender }]}>
-                        Özel
+                        {pick('Özel', 'Custom')}
                       </Text>
                     </View>
                   )}
@@ -221,11 +242,15 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
                 <View style={styles.badgeRow}>
                   <View style={[styles.catBadge, { backgroundColor: catColor + '20' }]}>
-                    <Text style={[styles.catBadgeText, { color: catColor }]}>{item.category}</Text>
+                    <Text style={[styles.catBadgeText, { color: catColor }]}>
+                      {translateCategory(item.category, language)}
+                    </Text>
                   </View>
                   <Text style={styles.metaText} numberOfLines={1}>
-                    {item.equipment}
-                    {item.targetMuscle ? ` · ${item.targetMuscle}` : ''}
+                    {translateEquipment(item.equipment, language)}
+                    {item.targetMuscle
+                      ? ` · ${translateTargetMuscle(item.targetMuscle, language)}`
+                      : ''}
                   </Text>
                 </View>
               </View>
@@ -273,7 +298,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
               onPress={e => e.stopPropagation()}
             >
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>{selectedExercise.name}</Text>
+                <Text style={styles.modalTitle}>
+                  {translateExerciseName(selectedExercise.name, language)}
+                </Text>
                 <TouchableOpacity onPress={() => setSelectedExercise(null)}>
                   <Ionicons name="close-circle" size={24} color={COLORS.textMuted} />
                 </TouchableOpacity>
@@ -303,18 +330,20 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                         },
                       ]}
                     >
-                      {selectedExercise.category}
+                      {translateCategory(selectedExercise.category, language)}
                     </Text>
                   </View>
                   <View style={styles.eqBadge}>
-                    <Text style={styles.eqBadgeText}>{selectedExercise.equipment}</Text>
+                    <Text style={styles.eqBadgeText}>
+                      {translateEquipment(selectedExercise.equipment, language)}
+                    </Text>
                   </View>
                   {selectedExercise.isCustom && (
                     <View
                       style={[styles.customBadge, { backgroundColor: COLORS.pastel.lavenderBg }]}
                     >
                       <Text style={[styles.customBadgeText, { color: COLORS.pastel.lavender }]}>
-                        Özel Egzersiz
+                        {pick('Özel Egzersiz', 'Custom Exercise')}
                       </Text>
                     </View>
                   )}
@@ -322,14 +351,18 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
 
                 {selectedExercise.targetMuscle && (
                   <View style={styles.infoBox}>
-                    <Text style={styles.infoBoxLabel}>Hedef Kas</Text>
-                    <Text style={styles.infoBoxVal}>{selectedExercise.targetMuscle}</Text>
+                    <Text style={styles.infoBoxLabel}>{pick('Hedef Kas', 'Target Muscle')}</Text>
+                    <Text style={styles.infoBoxVal}>
+                      {translateTargetMuscle(selectedExercise.targetMuscle, language)}
+                    </Text>
                   </View>
                 )}
 
                 {selectedExercise.instructions && (
                   <View style={styles.infoBox}>
-                    <Text style={styles.infoBoxLabel}>Nasıl Yapılır / İpuçları</Text>
+                    <Text style={styles.infoBoxLabel}>
+                      {pick('Nasıl Yapılır / İpuçları', 'How To / Tips')}
+                    </Text>
                     <Text style={styles.infoBoxText}>{selectedExercise.instructions}</Text>
                   </View>
                 )}
@@ -346,8 +379,8 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                   <Ionicons name="stats-chart-outline" size={15} color={COLORS.primaryText} />
                   <Text style={styles.prInspectActionBtnText}>
                     {exercisePRMap[selectedExercise.name.toLowerCase().trim()]
-                      ? 'Kişisel Rekor & Gelişim Analizi'
-                      : 'Performans & 1RM Projeksiyonu'}
+                      ? pick('Kişisel Rekor & Gelişim Analizi', 'Personal Record & Progress')
+                      : pick('Performans & 1RM Projeksiyonu', 'Performance & 1RM Projection')}
                   </Text>
                 </TouchableOpacity>
 
@@ -357,7 +390,9 @@ export const LibraryTab: React.FC<LibraryTabProps> = ({
                     onPress={() => handlePromptDeleteCustom(selectedExercise)}
                   >
                     <Ionicons name="trash-outline" size={15} color={COLORS.pastel.rose} />
-                    <Text style={styles.deleteModalBtnText}>Bu Özel Egzersizi Sil</Text>
+                    <Text style={styles.deleteModalBtnText}>
+                      {pick('Bu Özel Egzersizi Sil', 'Delete Custom Exercise')}
+                    </Text>
                   </TouchableOpacity>
                 )}
               </ScrollView>

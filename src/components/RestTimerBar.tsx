@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Vibration, AppState } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import { useI18n } from '../i18n';
 
 interface RestTimerProps {
   initialSeconds?: number;
@@ -18,6 +19,7 @@ export const RestTimerBar: React.FC<RestTimerProps> = ({
   onDeadlineChange,
 }) => {
   useTheme();
+  const { pick } = useI18n();
   const [targetEndTime, setTargetEndTime] = useState<number>(() => Date.now() + initialSeconds * 1000);
   const [secondsLeft, setSecondsLeft] = useState<number>(initialSeconds);
   const [isActive, setIsActive] = useState<boolean>(true);
@@ -133,7 +135,7 @@ export const RestTimerBar: React.FC<RestTimerProps> = ({
       <View style={styles.content}>
         <View style={styles.leftInfo}>
           <Ionicons name="timer-outline" size={16} color={COLORS.textPrimary} />
-          <Text style={styles.label} numberOfLines={1}>Dinlenme:</Text>
+          <Text style={styles.label} numberOfLines={1}>{pick('Dinlenme:', 'Rest:')}</Text>
           <Text style={styles.timeText}>{formatTime(secondsLeft)}</Text>
         </View>
 

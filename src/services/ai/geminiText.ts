@@ -6,6 +6,7 @@
  * confidence, cooking state, and optional notes — NEVER nutrition facts or IDs.
  */
 
+import { pick } from '../../i18n/core';
 import { getAiKey, getAiModel } from './keyStore';
 
 export const DEFAULT_GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com';
@@ -93,14 +94,14 @@ export const GEMINI_RESPONSE_SCHEMA = {
 } as const;
 
 export class AiNotConfiguredError extends Error {
-  constructor(message = 'AI API anahtarı tanımlı değil.') {
+  constructor(message = pick('AI API anahtarı tanımlı değil.', 'AI API key is not configured.')) {
     super(message);
     this.name = 'AiNotConfiguredError';
   }
 }
 
 export class AiTimeoutError extends Error {
-  constructor(message = 'AI isteği zaman aşımına uğradı.') {
+  constructor(message = pick('AI isteği zaman aşımına uğradı.', 'AI request timed out.')) {
     super(message);
     this.name = 'AiTimeoutError';
   }
@@ -110,14 +111,20 @@ export class AiUpstreamError extends Error {
   public readonly status: number;
 
   constructor(status: number, message?: string) {
-    super(message ?? `AI servisi hata döndürdü (HTTP ${status}).`);
+    super(
+      message ??
+        pick(
+          `AI servisi hata döndürdü (HTTP ${status}).`,
+          `AI service returned an error (HTTP ${status}).`
+        )
+    );
     this.name = 'AiUpstreamError';
     this.status = status;
   }
 }
 
 export class AiBadOutputError extends Error {
-  constructor(message = 'AI yanıtı geçerli biçimde değil.') {
+  constructor(message = pick('AI yanıtı geçerli biçimde değil.', 'AI response is not in a valid format.')) {
     super(message);
     this.name = 'AiBadOutputError';
   }
@@ -292,12 +299,12 @@ async function readResponseTextBounded(response: Response): Promise<string> {
   if (contentLength) {
     const parsedLen = Number(contentLength);
     if (Number.isFinite(parsedLen) && parsedLen > MAX_UPSTREAM_RESPONSE_BYTES) {
-      throw new AiUpstreamError(response.status, 'AI servisi yanıtı boyut sınırını aştı.');
+      throw new AiUpstreamError(response.status, pick('AI servisi yanıtı boyut sınırını aştı.', 'AI service response exceeded the size limit.'));
     }
   }
   const text = await response.text();
   if (getUtf8ByteLength(text) > MAX_UPSTREAM_RESPONSE_BYTES) {
-    throw new AiUpstreamError(response.status, 'AI servisi yanıtı boyut sınırını aştı.');
+    throw new AiUpstreamError(response.status, pick('AI servisi yanıtı boyut sınırını aştı.', 'AI service response exceeded the size limit.'));
   }
   return text;
 }
@@ -382,12 +389,12 @@ async function callModelOnce(
       (err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message)));
     if (isAbort) {
       throw new AiTimeoutError(
-        timedOut ? 'AI isteği zaman aşımına uğradı.' : 'AI isteği iptal edildi.'
+        timedOut ? pick('AI isteği zaman aşımına uğradı.', 'AI request timed out.') : pick('AI isteği iptal edildi.', 'AI request was cancelled.')
       );
     }
 
     const rawMsg = err instanceof Error ? err.message : 'Network error calling AI provider';
-    throw new AiUpstreamError(0, `AI ağ hatası: ${redactAiSecret(rawMsg, apiKey)}`);
+    throw new AiUpstreamError(0, pick(`AI ağ hatası: ${redactAiSecret(rawMsg, apiKey)}`, `AI network error: ${redactAiSecret(rawMsg, apiKey)}`));
   } finally {
     if (timer !== undefined) {
       clearTimeout(timer);
@@ -402,8 +409,8 @@ async function callModelOnce(
     throw new AiUpstreamError(
       response.status,
       snippet
-        ? `AI servisi HTTP ${response.status} döndürdü: ${snippet}`
-        : `AI servisi HTTP ${response.status} döndürdü.`
+        ? pick(`AI servisi HTTP ${response.status} döndürdü: ${snippet}`, `AI service returned HTTP ${response.status}: ${snippet}`)
+        : pick(`AI servisi HTTP ${response.status} döndürdü.`, `AI service returned HTTP ${response.status}.`)
     );
   }
 
@@ -411,7 +418,7 @@ async function callModelOnce(
   try {
     payload = JSON.parse(responseText);
   } catch {
-    throw new AiBadOutputError('AI servisi geçersiz JSON zarfı döndürdü.');
+    throw new AiBadOutputError(pick('AI servisi geçersiz JSON zarfı döndürdü.', 'AI service returned an invalid JSON envelope.'));
   }
 
   const modelText = extractGeminiText(payload);
@@ -434,7 +441,7 @@ export async function parseMealText(
 
   const trimmedText = String(text ?? '').trim();
   if (!trimmedText) {
-    throw new AiBadOutputError('Yemek açıklaması boş olamaz.');
+    throw new AiBadOutputError(pick('Yemek açıklaması boş olamaz.', 'Meal description cannot be empty.'));
   }
 
   const primaryModel = await getAiModel();
@@ -494,5 +501,5 @@ export async function parseMealText(
     }
   }
 
-  throw lastError ?? new AiUpstreamError(0, 'AI servisi yanıt vermedi.');
+  throw lastError ?? new AiUpstreamError(0, pick('AI servisi yanıt vermedi.', 'AI service did not respond.'));
 }

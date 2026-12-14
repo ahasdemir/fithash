@@ -14,6 +14,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getActiveLocaleTag, pick } from '../../i18n/core';
 import { foldTurkishDiacritics } from './client';
 import { dateToEpochDay } from './date';
 import {
@@ -41,8 +42,15 @@ export const FAVORITE_FOODS_STORAGE_KEY = '@fithash/fatsecret_favorite_foods_v1'
 
 export const FAVORITE_LIMIT_MESSAGE = `En fazla ${MAX_FAVORITE_FOODS} favori besin sabitleyebilirsin.`;
 
+export function getFavoriteLimitMessage(): string {
+  return pick(
+    FAVORITE_LIMIT_MESSAGE,
+    `You can pin up to ${MAX_FAVORITE_FOODS} favorite foods.`
+  );
+}
+
 /**
- * Extracts a clean Turkish amount string for a logged `DiaryEntry`,
+ * Extracts a clean localized amount string for a logged `DiaryEntry`,
  * e.g. `"150 g"`, `"200 ml"`, `"2 adet"`, `"1 dilim"`, `"1 porsiyon"`.
  *
  * The amount is rebuilt from the entry's serving lineage: with authoritative
@@ -211,7 +219,7 @@ export async function pinFavoriteFood(
       favorites: existing,
       added: false,
       limitReached: true,
-      message: FAVORITE_LIMIT_MESSAGE,
+      message: getFavoriteLimitMessage(),
     };
   }
 
@@ -472,6 +480,7 @@ export function computeRecentFrequentFoods(
     }
   }
 
+  const localeTag = getActiveLocaleTag();
   const ranked = [...byKey.values()].sort((a, b) => {
     if (a.isFavorite !== b.isFavorite) {
       return a.isFavorite ? -1 : 1;
@@ -484,7 +493,7 @@ export function computeRecentFrequentFoods(
     if (b.frequency !== a.frequency) return b.frequency - a.frequency;
     if (b.lastEpochDay !== a.lastEpochDay) return b.lastEpochDay - a.lastEpochDay;
     if (b.lastOrder !== a.lastOrder) return b.lastOrder - a.lastOrder;
-    return a.name.localeCompare(b.name, 'tr-TR');
+    return a.name.localeCompare(b.name, localeTag);
   });
 
   return ranked.slice(0, limit).map(item => ({
@@ -717,14 +726,17 @@ export type QuickRelogResolution =
   | {
       kind: 'composer_fallback';
       meal: MealType;
-      /** Turkish notice shown to the user after the composer prefill fallback. */
+      /** Localized notice shown to the user after the composer prefill fallback. */
       message: string;
       composerPrefillText: string;
     };
 
-/** Turkish copy for a chip whose stored food can no longer be resolved. */
+/** Localized copy for a chip whose stored food can no longer be resolved. */
 export function formatQuickRelogUnavailableMessage(foodName: string): string {
-  return `${foodName} FatSecret'te bulunamadı; miktarı yazı alanına eklendi.`;
+  return pick(
+    `${foodName} FatSecret'te bulunamadı; miktarı yazı alanına eklendi.`,
+    `${foodName} wasn't found in FatSecret; its amount was added to the input.`
+  );
 }
 
 /**
@@ -734,7 +746,7 @@ export function formatQuickRelogUnavailableMessage(foodName: string): string {
  * Reads the permanent food cache first, then the network. When the food cannot be
  * resolved (deleted from FatSecret, or offline with no cache) it returns an explicit
  * `composer_fallback` outcome so the caller can prefill the text composer with a
- * Turkish message instead of opening an empty sheet or crashing.
+ * localized message instead of opening an empty sheet or crashing.
  *
  * This function performs reads only: it NEVER logs food and NEVER mutates the diary.
  */

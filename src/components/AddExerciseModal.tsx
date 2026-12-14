@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import { useI18n, translateCategory, translateEquipment } from '../i18n';
 import { Exercise, MuscleCategory, EquipmentType } from '../types/fitness';
 import { EXERCISE_CATEGORIES } from '../utils/exerciseHelpers';
 import { classifySubMuscles } from '../services/muscleTaxonomy';
@@ -38,6 +39,7 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
   onSave,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const [name, setName] = useState('');
   const [category, setCategory] = useState<MuscleCategory>('Göğüs');
   const [equipment, setEquipment] = useState<EquipmentType>('Barbell');
@@ -86,23 +88,25 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
       <View style={styles.overlay}>
         <View style={styles.container}>
           <View style={styles.header}>
-            <Text style={styles.title}>Yeni Egzersiz Ekle</Text>
+            <Text style={styles.title}>{pick('Yeni Egzersiz Ekle', 'Add New Exercise')}</Text>
             <TouchableOpacity onPress={handleClose}>
               <Ionicons name="close-circle" size={26} color={COLORS.textMuted} />
             </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.form} showsVerticalScrollIndicator={false}>
-            <Text style={styles.label}>Egzersiz Adı *</Text>
+            <Text style={styles.label}>{pick('Egzersiz Adı *', 'Exercise Name *')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Örn. Incline Cable Fly"
+              placeholder={pick('Örn. Incline Cable Fly', 'e.g. Incline Cable Fly')}
               placeholderTextColor={COLORS.textMuted}
               value={name}
               onChangeText={setName}
             />
 
-            <Text style={styles.label}>Kas Grubu (Kategori)</Text>
+            <Text style={styles.label}>
+              {pick('Kas Grubu (Kategori)', 'Muscle Group (Category)')}
+            </Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
               {CATEGORIES.map(cat => (
                 <TouchableOpacity
@@ -119,13 +123,13 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
                       category === cat && styles.chipTextSelected,
                     ]}
                   >
-                    {cat}
+                    {translateCategory(cat, language)}
                   </Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
 
-            <Text style={styles.label}>Ekipman Türü</Text>
+            <Text style={styles.label}>{pick('Ekipman Türü', 'Equipment Type')}</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow}>
               {EQUIPMENTS.map(eq => (
                 <TouchableOpacity
@@ -142,25 +146,29 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
                       equipment === eq && styles.chipTextSelected,
                     ]}
                   >
-                    {eq}
+                    {translateEquipment(eq, language)}
                   </Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
 
-            <Text style={styles.label}>Hedef Alt Kas (İsteğe Bağlı)</Text>
+            <Text style={styles.label}>
+              {pick('Hedef Alt Kas (İsteğe Bağlı)', 'Target Sub-Muscle (Optional)')}
+            </Text>
             <TextInput
               style={styles.input}
-              placeholder="Örn. Üst Göğüs İç Kısım"
+              placeholder={pick('Örn. Üst Göğüs İç Kısım', 'e.g. Upper Inner Chest')}
               placeholderTextColor={COLORS.textMuted}
               value={targetMuscle}
               onChangeText={setTargetMuscle}
             />
 
-            <Text style={styles.label}>Uygulama Açıklaması / İpuçları</Text>
+            <Text style={styles.label}>
+              {pick('Uygulama Açıklaması / İpuçları', 'Instructions / Form Cues')}
+            </Text>
             <TextInput
               style={[styles.input, styles.textArea]}
-              placeholder="Egzersiz ipuçları..."
+              placeholder={pick('Egzersiz ipuçları...', 'Form cues and tips...')}
               placeholderTextColor={COLORS.textMuted}
               multiline
               numberOfLines={3}
@@ -171,7 +179,7 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
 
           <View style={styles.footer}>
             <TouchableOpacity style={styles.cancelBtn} onPress={onClose}>
-              <Text style={styles.cancelBtnText}>İptal</Text>
+              <Text style={styles.cancelBtnText}>{pick('İptal', 'Cancel')}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -179,7 +187,7 @@ export const AddExerciseModal: React.FC<AddExerciseModalProps> = ({
               onPress={handleSave}
               disabled={!name.trim()}
             >
-              <Text style={styles.saveBtnText}>Kaydet</Text>
+              <Text style={styles.saveBtnText}>{pick('Kaydet', 'Save')}</Text>
             </TouchableOpacity>
           </View>
         </View>

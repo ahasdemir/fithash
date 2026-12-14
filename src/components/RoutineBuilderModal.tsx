@@ -11,6 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import { useI18n, translateExerciseName } from '../i18n';
 import { Routine, RoutineExercise, Exercise } from '../types/fitness';
 import { ExercisePickerModal } from './ExercisePickerModal';
 import { ExerciseSwapModal } from './ExerciseSwapModal';
@@ -33,10 +34,11 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
   onSave,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('Özel Program');
+  const [category, setCategory] = useState(() => pick('Özel Program', 'Custom Routine'));
   const [selectedExercises, setSelectedExercises] = useState<RoutineExercise[]>([]);
   const [showPicker, setShowPicker] = useState(false);
   const [swappingIndex, setSwappingIndex] = useState<number | null>(null);
@@ -61,10 +63,10 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     } else {
       setName('');
       setDescription('');
-      setCategory('Özel Program');
+      setCategory(pick('Özel Program', 'Custom Routine'));
       setSelectedExercises([]);
     }
-  }, [initialRoutine, visible]);
+  }, [initialRoutine, visible, pick]);
 
   const isFormDirty = () => {
     if (!initialRoutine) {
@@ -88,11 +90,13 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     setCustomAlert({
       visible: true,
       type: 'warning',
-      title: 'Değişiklikler Kaydedilmedi!',
-      message:
+      title: pick('Değişiklikler Kaydedilmedi!', 'Unsaved Changes!'),
+      message: pick(
         'Programda yaptığınız değişiklikler kaydedilmedi. Kaydetmeden çıkmak istediğinize emin misiniz?',
-      confirmText: 'Evet, Çık',
-      cancelText: 'Düzenlemeye Devam Et',
+        'Your changes to this routine have not been saved. Discard changes and exit?'
+      ),
+      confirmText: pick('Evet, Çık', 'Discard'),
+      cancelText: pick('Düzenlemeye Devam Et', 'Keep Editing'),
       onConfirm: () => {
         setCustomAlert(null);
         onClose();
@@ -191,7 +195,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
     const routine: Routine = {
       id: initialRoutine ? initialRoutine.id : `routine_${Date.now()}`,
       name: name.trim(),
-      description: description.trim() || 'Özel oluşturulmuş antrenman programı',
+      description:
+        description.trim() ||
+        pick('Özel oluşturulmuş antrenman programı', 'Custom workout routine'),
       category: category.trim() || 'Özel',
       exercises: selectedExercises,
       createdAt: initialRoutine ? initialRoutine.createdAt : new Date().toISOString(),
@@ -210,7 +216,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
         <View style={styles.container}>
           <View style={styles.header}>
             <Text style={styles.title}>
-              {initialRoutine ? 'Programı Düzenle' : 'Yeni Program Oluştur'}
+              {initialRoutine
+                ? pick('Programı Düzenle', 'Edit Routine')
+                : pick('Yeni Program Oluştur', 'Create New Routine')}
             </Text>
             <TouchableOpacity onPress={handleCloseAttempt}>
               <Ionicons name="close-circle" size={26} color={COLORS.textMuted} />
@@ -226,28 +234,37 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
             ]}
             showsVerticalScrollIndicator={false}
           >
-            <Text style={styles.label}>Program Adı *</Text>
+            <Text style={styles.label}>{pick('Program Adı *', 'Routine Name *')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Örn: Göğüs & Omuz (Program C)..."
+              placeholder={pick(
+                'Örn: Göğüs & Omuz (Program C)...',
+                'e.g. Chest & Shoulders (Day A)...'
+              )}
               placeholderTextColor={COLORS.textMuted}
               value={name}
               onChangeText={setName}
             />
 
-            <Text style={styles.label}>Açıklama</Text>
+            <Text style={styles.label}>{pick('Açıklama', 'Description')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Örn: RIR 0-1 odaklı hipertrofi serisi"
+              placeholder={pick(
+                'Örn: RIR 0-1 odaklı hipertrofi serisi',
+                'e.g. RIR 0-1 focused hypertrophy block'
+              )}
               placeholderTextColor={COLORS.textMuted}
               value={description}
               onChangeText={setDescription}
             />
 
-            <Text style={styles.label}>Kategori</Text>
+            <Text style={styles.label}>{pick('Kategori', 'Category')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Örn: PPL, Split, Güç & Hacim"
+              placeholder={pick(
+                'Örn: PPL, Split, Güç & Hacim',
+                'e.g. PPL, Split, Strength & Mass'
+              )}
               placeholderTextColor={COLORS.textMuted}
               value={category}
               onChangeText={setCategory}
@@ -257,15 +274,20 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
             <View style={styles.sectionHeader}>
               <View>
                 <Text style={styles.sectionTitle}>
-                  Egzersiz Listesi ({selectedExercises.length})
+                  {pick(
+                    `Egzersiz Listesi (${selectedExercises.length})`,
+                    `Exercises (${selectedExercises.length})`
+                  )}
                 </Text>
                 {selectedExercises.length > 1 && (
-                  <Text style={styles.sectionHint}>Sıralamak için tutamaçtan sürükle</Text>
+                  <Text style={styles.sectionHint}>
+                    {pick('Sıralamak için tutamaçtan sürükle', 'Drag handle to reorder')}
+                  </Text>
                 )}
               </View>
               <TouchableOpacity style={styles.addExBtn} onPress={() => setShowPicker(true)}>
                 <Ionicons name="add" size={16} color={COLORS.primaryText} />
-                <Text style={styles.addExBtnText}>Hareket Ekle</Text>
+                <Text style={styles.addExBtnText}>{pick('Hareket Ekle', 'Add Exercise')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -298,7 +320,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                         )}
 
                         <Text style={styles.exName} numberOfLines={1}>
-                          {index + 1}. {ex.exerciseName}
+                          {index + 1}. {translateExerciseName(ex.exerciseName, language)}
                         </Text>
 
                         <View style={styles.exCardActions}>
@@ -329,7 +351,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                       {isCardio ? (
                         <View style={styles.targetsRow}>
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Hedef Süre:</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Hedef Süre:', 'Duration:')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() =>
@@ -339,7 +363,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                               <Ionicons name="remove" size={12} color={COLORS.primaryText} />
                             </TouchableOpacity>
                             <Text style={styles.counterValue}>
-                              {ex.targetDurationMinutes || 15} dk
+                              {ex.targetDurationMinutes || 15} {pick('dk', 'min')}
                             </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
@@ -352,7 +376,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Hedef Mesafe:</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Hedef Mesafe:', 'Distance:')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() => handleUpdateTarget(index, 'targetDistanceKm', -1)}
@@ -384,7 +410,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                                 hasWarmup && styles.counterLabelWarmup,
                               ]}
                             >
-                              Isınma:
+                              {pick('Isınma:', 'Warm-up:')}
                             </Text>
                             <TouchableOpacity
                               style={[
@@ -415,7 +441,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Çalışma Seti:</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Çalışma Seti:', 'Working Sets:')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() => handleUpdateTarget(index, 'targetSets', -1)}
@@ -432,7 +460,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Süre (sn):</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Süre (sn):', 'Time (s):')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() =>
@@ -442,7 +472,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                               <Ionicons name="remove" size={12} color={COLORS.primaryText} />
                             </TouchableOpacity>
                             <Text style={styles.counterValue}>
-                              {ex.targetDurationSeconds || 60} sn
+                              {ex.targetDurationSeconds || 60} {pick('sn', 's')}
                             </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
@@ -455,7 +485,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Hedef RIR:</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Hedef RIR:', 'Target RIR:')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() => handleUpdateTarget(index, 'targetRir', -1)}
@@ -485,7 +517,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                                 hasWarmup && styles.counterLabelWarmup,
                               ]}
                             >
-                              Isınma:
+                              {pick('Isınma:', 'Warm-up:')}
                             </Text>
                             <TouchableOpacity
                               style={[
@@ -516,7 +548,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Çalışma Seti:</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Çalışma Seti:', 'Working Sets:')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() => handleUpdateTarget(index, 'targetSets', -1)}
@@ -533,7 +567,7 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Tekrar:</Text>
+                            <Text style={styles.counterLabel}>{pick('Tekrar:', 'Reps:')}</Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() => handleUpdateTarget(index, 'targetReps', -1)}
@@ -550,7 +584,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
                           </View>
 
                           <View style={styles.counterBox}>
-                            <Text style={styles.counterLabel}>Hedef RIR:</Text>
+                            <Text style={styles.counterLabel}>
+                              {pick('Hedef RIR:', 'Target RIR:')}
+                            </Text>
                             <TouchableOpacity
                               style={styles.counterBtn}
                               onPress={() => handleUpdateTarget(index, 'targetRir', -1)}
@@ -574,14 +610,16 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
             ) : (
               <TouchableOpacity style={styles.emptyAddBox} onPress={() => setShowPicker(true)}>
                 <Ionicons name="add-circle-outline" size={30} color={COLORS.textPrimary} />
-                <Text style={styles.emptyAddText}>Programa Egzersiz Ekle</Text>
+                <Text style={styles.emptyAddText}>
+                  {pick('Programa Egzersiz Ekle', 'Add Exercise to Routine')}
+                </Text>
               </TouchableOpacity>
             )}
           </ScrollView>
 
           <View style={styles.footer}>
             <TouchableOpacity style={styles.cancelBtn} onPress={handleCloseAttempt}>
-              <Text style={styles.cancelBtnText}>İptal</Text>
+              <Text style={styles.cancelBtnText}>{pick('İptal', 'Cancel')}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -593,7 +631,9 @@ export const RoutineBuilderModal: React.FC<RoutineBuilderModalProps> = ({
               disabled={!name.trim() || selectedExercises.length === 0}
             >
               <Text style={styles.saveBtnText}>
-                {initialRoutine ? 'Güncelle' : 'Programı Kaydet'}
+                {initialRoutine
+                  ? pick('Güncelle', 'Update')
+                  : pick('Programı Kaydet', 'Save Routine')}
               </Text>
             </TouchableOpacity>
           </View>

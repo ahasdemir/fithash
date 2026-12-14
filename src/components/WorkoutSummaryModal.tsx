@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import {
   Modal,
   View,
@@ -9,6 +9,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import { useI18n } from '../i18n';
 import { WorkoutSession } from '../types/fitness';
 
 interface WorkoutSummaryModalProps {
@@ -23,6 +24,7 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
   onClose,
 }) => {
   useTheme();
+  const { pick, locale } = useI18n();
   if (!session) return null;
 
   const durationMins = Math.max(1, Math.round((session.durationSeconds || 60) / 60));
@@ -40,35 +42,40 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
               <View style={styles.badgeIconCircle}>
                 <Ionicons name="trophy" size={28} color={COLORS.primaryText} />
               </View>
-              <Text style={styles.congratsText}>TEBRİKLER!</Text>
-              <Text style={styles.sessionTitle}>{session.name || 'Antrenman'}</Text>
-              <Text style={styles.subTitle}>Antrenman başarıyla kaydedildi ve senkronize edildi.</Text>
+              <Text style={styles.congratsText}>{pick('TEBRİKLER!', 'CONGRATS!')}</Text>
+              <Text style={styles.sessionTitle}>{session.name || pick('Antrenman', 'Workout')}</Text>
+              <Text style={styles.subTitle}>
+                {pick(
+                  'Antrenman başarıyla kaydedildi ve senkronize edildi.',
+                  'Workout saved and synced successfully.'
+                )}
+              </Text>
             </View>
 
             {/* Stats Bento Grid */}
             <View style={styles.statsGrid}>
               <View style={styles.statBox}>
                 <Ionicons name="time-outline" size={18} color={COLORS.primary} />
-                <Text style={styles.statVal}>{durationMins} dk</Text>
-                <Text style={styles.statLabel}>Süre</Text>
+                <Text style={styles.statVal}>{durationMins} {pick('dk', 'min')}</Text>
+                <Text style={styles.statLabel}>{pick('Süre', 'Duration')}</Text>
               </View>
 
               <View style={styles.statBox}>
                 <Ionicons name="flame-outline" size={18} color={COLORS.pastel.rose} />
                 <Text style={styles.statVal}>~{calories}</Text>
-                <Text style={styles.statLabel}>Yakılan kcal</Text>
+                <Text style={styles.statLabel}>{pick('Yakılan kcal', 'Burned kcal')}</Text>
               </View>
 
               <View style={styles.statBox}>
                 <Ionicons name="barbell-outline" size={18} color={COLORS.pastel.blue} />
-                <Text style={styles.statVal}>{volume.toLocaleString('tr-TR')} kg</Text>
-                <Text style={styles.statLabel}>Hacim</Text>
+                <Text style={styles.statVal}>{volume.toLocaleString(locale)} kg</Text>
+                <Text style={styles.statLabel}>{pick('Hacim', 'Volume')}</Text>
               </View>
 
               <View style={styles.statBox}>
                 <Ionicons name="checkmark-done-circle-outline" size={18} color={COLORS.pastel.green} />
-                <Text style={styles.statVal}>{sets} Set</Text>
-                <Text style={styles.statLabel}>Tamamlanan</Text>
+                <Text style={styles.statVal}>{sets} {pick('Set', sets === 1 ? 'Set' : 'Sets')}</Text>
+                <Text style={styles.statLabel}>{pick('Tamamlanan', 'Completed')}</Text>
               </View>
             </View>
 
@@ -76,13 +83,18 @@ export const WorkoutSummaryModal: React.FC<WorkoutSummaryModalProps> = ({
             {session.avgRir !== undefined && (
               <View style={styles.rirBanner}>
                 <Ionicons name="speedometer-outline" size={16} color={COLORS.textSecondary} />
-                <Text style={styles.rirBannerText}>Ortalama RIR (Tükeniş Mesafesi): <Text style={styles.rirVal}>{session.avgRir}</Text></Text>
+                <Text style={styles.rirBannerText}>
+                  {pick('Ortalama RIR (Tükeniş Mesafesi): ', 'Average RIR (Reps in Reserve): ')}
+                  <Text style={styles.rirVal}>{session.avgRir}</Text>
+                </Text>
               </View>
             )}
 
             {/* Action Button */}
             <TouchableOpacity style={styles.actionBtn} onPress={onClose} activeOpacity={0.8}>
-              <Text style={styles.actionBtnText}>Harika! Ana Sayfaya Dön</Text>
+              <Text style={styles.actionBtnText}>
+                {pick('Harika! Ana Sayfaya Dön', 'Awesome! Back to Home')}
+              </Text>
               <Ionicons name="arrow-forward" size={18} color={COLORS.primaryText} />
             </TouchableOpacity>
           </View>

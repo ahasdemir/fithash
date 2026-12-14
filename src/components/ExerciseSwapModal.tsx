@@ -11,13 +11,19 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import {
+  useI18n,
+  translateCategory,
+  translateEquipment,
+  translateExerciseName,
+  translateSubMuscle,
+} from '../i18n';
 import { Exercise, MuscleCategory, EquipmentType } from '../types/fitness';
-import { formatSubMusclesTR } from '../services/muscleTaxonomy';
 import {
   getExerciseSubstitutes,
   ExerciseSubstitutionCandidate,
 } from '../services/exerciseSubstitutionService';
-import { MOVEMENT_PATTERN_LABELS_TR } from '../services/movementPattern';
+import { MovementPattern, MOVEMENT_PATTERN_LABELS_TR } from '../services/movementPattern';
 
 // Full-height sheet: the header stays fixed and the list is the only flex:1 child,
 // so the final card can always be scrolled clear of the home indicator.
@@ -27,6 +33,29 @@ export {
   SWAP_HEADER_TOP_GAP,
 } from '../utils/swapSheetLayout';
 import { computeSwapSheetLayout } from '../utils/swapSheetLayout';
+
+const MOVEMENT_PATTERN_LABELS_EN: Record<MovementPattern, string> = {
+  HORIZONTAL_PUSH: 'Horizontal Push',
+  VERTICAL_PUSH: 'Vertical Push',
+  HORIZONTAL_PULL: 'Horizontal Pull',
+  VERTICAL_PULL: 'Vertical Pull',
+  PULLOVER: 'Pullover',
+  REAR_DELT: 'Rear Delt',
+  FLYE: 'Chest Fly',
+  LATERAL_RAISE: 'Lateral Raise',
+  SHRUG: 'Shrug',
+  BICEP_CURL: 'Bicep Curl',
+  TRICEP_EXTENSION: 'Tricep Extension',
+  SQUAT: 'Squat',
+  HINGE: 'Hip Hinge',
+  LUNGE: 'Unilateral (Lunge)',
+  LEG_EXTENSION: 'Leg Extension',
+  LEG_CURL: 'Leg Curl',
+  CALF: 'Calf',
+  CORE: 'Core / Abs',
+  CARRY: 'Carry / Push',
+  UNKNOWN: 'Other',
+};
 
 interface ExerciseSwapModalProps {
   visible: boolean;
@@ -53,6 +82,7 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
   onClose,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const [showLessSuitable, setShowLessSuitable] = useState(false);
@@ -64,7 +94,7 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
   const candidates: ExerciseSubstitutionCandidate[] = useMemo(() => {
     if (!sourceExercise) return [];
     return getExerciseSubstitutes(sourceExercise, allExercises);
-  }, [sourceExercise, allExercises]);
+  }, [sourceExercise, allExercises, language]);
 
   const primaryCandidates = useMemo(
     () => candidates.filter(c => !c.isLessSuitable),
@@ -83,13 +113,23 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
 
   if (!sourceExercise) return null;
 
+  const sourceDisplayName = translateExerciseName(sourceExercise.name, language);
+  const sourceCategoryLabel = translateCategory(sourceExercise.category, language);
+
   const renderCandidateCard = (cand: ExerciseSubstitutionCandidate) => {
     const isHighMatch = cand.matchScore >= 75;
     const isMidMatch = cand.matchScore >= 50 && cand.matchScore < 75;
     const isPatternMismatch = cand.patternMatch === 'MISMATCH';
     const showRecommendedWeight =
       cand.patternMatch === 'EXACT' && cand.recommendedStartingWeight > 0;
-    const primaryMuscleLabel = formatSubMusclesTR(cand.primaryMuscles);
+    const primaryMuscleLabel = cand.primaryMuscles
+      .filter(m => m !== 'unknown')
+      .map(m => translateSubMuscle(m, language))
+      .join(', ');
+    const patternLabel =
+      (language === 'tr' ? MOVEMENT_PATTERN_LABELS_TR : MOVEMENT_PATTERN_LABELS_EN)[
+        cand.movementPattern
+      ];
 
     return (
       <TouchableOpacity
@@ -104,10 +144,14 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
       >
         <View style={styles.cardTopRow}>
           <View style={styles.cardMainCol}>
-            <Text style={styles.candName}>{cand.exercise.name}</Text>
+            <Text style={styles.candName}>
+              {translateExerciseName(cand.exercise.name, language)}
+            </Text>
             <View style={styles.candBadgeRow}>
               <View style={styles.candEquipmentBadge}>
-                <Text style={styles.candEquipmentText}>{cand.exercise.equipment}</Text>
+                <Text style={styles.candEquipmentText}>
+                  {translateEquipment(cand.exercise.equipment, language)}
+                </Text>
               </View>
               {primaryMuscleLabel.length > 0 && (
                 <View style={styles.candMuscleBadge}>
@@ -118,13 +162,13 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
               )}
               {isPatternMismatch ? (
                 <View style={styles.patternMismatchBadge}>
-                  <Text style={styles.patternMismatchText}>Farklı hareket modeli</Text>
+                  <Text style={styles.patternMismatchText}>
+                    {pick('Farklı hareket modeli', 'Different movement pattern')}
+                  </Text>
                 </View>
               ) : (
                 <View style={styles.patternBadge}>
-                  <Text style={styles.patternBadgeText}>
-                    {MOVEMENT_PATTERN_LABELS_TR[cand.movementPattern]}
-                  </Text>
+                  <Text style={styles.patternBadgeText}>{patternLabel}</Text>
                 </View>
               )}
               <View
@@ -139,15 +183,17 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
               >
                 <Text style={styles.profileBadgeText}>
                   {cand.resistanceProfile === 'LENGTHENED'
-                    ? 'Uzamış / Stretch'
+                    ? pick('Uzamış / Stretch', 'Lengthened / Stretch')
                     : cand.resistanceProfile === 'SHORTENED'
-                    ? 'Kısalmış / Peak'
-                    : 'Üniform'}
+                    ? pick('Kısalmış / Peak', 'Shortened / Peak')
+                    : pick('Üniform', 'Uniform')}
                 </Text>
               </View>
               {cand.axialRating === 0 && (
                 <View style={styles.zeroAxialBadge}>
-                  <Text style={styles.zeroAxialText}>Sıfır Omurga Yükü</Text>
+                  <Text style={styles.zeroAxialText}>
+                    {pick('Sıfır Omurga Yükü', 'Zero Spinal Load')}
+                  </Text>
                 </View>
               )}
             </View>
@@ -174,9 +220,9 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
                   : styles.scoreTextLow,
               ]}
             >
-              %{cand.matchScore}
+              {pick(`%${cand.matchScore}`, `${cand.matchScore}%`)}
             </Text>
-            <Text style={styles.scoreSubLabel}>Uyum</Text>
+            <Text style={styles.scoreSubLabel}>{pick('Uyum', 'Match')}</Text>
           </View>
         </View>
 
@@ -188,8 +234,9 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
           <View style={styles.weightRecBox}>
             <Ionicons name="barbell-outline" size={14} color={COLORS.primary} />
             <Text style={styles.weightRecText}>
-              Tavsiye Başlangıç Yükü:{' '}
-              <Text style={styles.weightRecBold}>{cand.recommendedStartingWeight} kg</Text> (e1RM aktarımı)
+              {pick('Tavsiye Başlangıç Yükü:', 'Suggested Starting Load:')}{' '}
+              <Text style={styles.weightRecBold}>{cand.recommendedStartingWeight} kg</Text>{' '}
+              {pick('(e1RM aktarımı)', '(e1RM carry-over)')}
             </Text>
           </View>
         )}
@@ -218,10 +265,15 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
               <View style={styles.headerTextCol}>
                 <View style={styles.headerTitleRow}>
                   <Ionicons name="swap-horizontal" size={20} color={COLORS.primary} />
-                  <Text style={styles.headerTitle}>Biyomekanik Egzersiz Değişimi</Text>
+                  <Text style={styles.headerTitle}>
+                    {pick('Biyomekanik Egzersiz Değişimi', 'Biomechanical Exercise Swap')}
+                  </Text>
                 </View>
                 <Text style={styles.headerSubtitle} numberOfLines={1}>
-                  {sourceExercise.name} ({sourceExercise.category}) için uyumlu alternatifler
+                  {pick(
+                    `${sourceDisplayName} (${sourceCategoryLabel}) için uyumlu alternatifler`,
+                    `Compatible alternatives for ${sourceDisplayName} (${sourceCategoryLabel})`
+                  )}
                 </Text>
               </View>
               <TouchableOpacity
@@ -229,7 +281,7 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
                 style={styles.closeBtn}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
-                accessibilityLabel="Kapat"
+                accessibilityLabel={pick('Kapat', 'Close')}
               >
                 <Ionicons name="close" size={22} color={COLORS.textPrimary} />
               </TouchableOpacity>
@@ -238,14 +290,19 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
             {/* Source Exercise Info Box */}
             <View style={styles.sourceBox}>
               <View style={styles.sourceRow}>
-                <Text style={styles.sourceLabel}>Mevcut Egzersiz:</Text>
+                <Text style={styles.sourceLabel}>
+                  {pick('Mevcut Egzersiz:', 'Current Exercise:')}
+                </Text>
                 <Text style={styles.sourceValue} numberOfLines={1}>
-                  {sourceExercise.name}
+                  {sourceDisplayName}
                 </Text>
               </View>
               {sourceExercise.lastWeight && sourceExercise.lastWeight > 0 ? (
                 <Text style={styles.sourceSubText}>
-                  Son Performans: {sourceExercise.lastWeight} kg × {sourceExercise.lastReps || 10} tekrar
+                  {pick(
+                    `Son Performans: ${sourceExercise.lastWeight} kg × ${sourceExercise.lastReps || 10} tekrar`,
+                    `Last Set: ${sourceExercise.lastWeight} kg × ${sourceExercise.lastReps || 10} reps`
+                  )}
                 </Text>
               ) : null}
             </View>
@@ -267,8 +324,14 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
                 <Ionicons name="alert-circle-outline" size={32} color={COLORS.textMuted} />
                 <Text style={styles.emptyText}>
                   {lessSuitableCandidates.length > 0
-                    ? 'Aynı hareket modelinde doğrudan alternatif bulunamadı.'
-                    : 'Bu egzersiz için uygun alternatif bulunamadı.'}
+                    ? pick(
+                        'Aynı hareket modelinde doğrudan alternatif bulunamadı.',
+                        'No direct substitute found in the same movement pattern.'
+                      )
+                    : pick(
+                        'Bu egzersiz için uygun alternatif bulunamadı.',
+                        'No suitable substitute found for this exercise.'
+                      )}
                 </Text>
               </View>
             ) : (
@@ -288,9 +351,14 @@ export const ExerciseSwapModal: React.FC<ExerciseSwapModalProps> = ({
                 >
                   <View style={styles.lessSuitableTitleGroup}>
                     <Text style={styles.lessSuitableTitle}>
-                      Daha az uygun ({lessSuitableCandidates.length})
+                      {pick(
+                        `Daha az uygun (${lessSuitableCandidates.length})`,
+                        `Less suitable (${lessSuitableCandidates.length})`
+                      )}
                     </Text>
-                    <Text style={styles.lessSuitableSubtitle}>Farklı hareket modeli</Text>
+                    <Text style={styles.lessSuitableSubtitle}>
+                      {pick('Farklı hareket modeli', 'Different movement pattern')}
+                    </Text>
                   </View>
                   <Ionicons
                     name={showLessSuitable ? 'chevron-up' : 'chevron-down'}

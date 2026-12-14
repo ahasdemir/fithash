@@ -10,11 +10,12 @@ import {
   normalizeMovementText,
 } from './movementPattern';
 import {
-  SUB_MUSCLE_LABELS_TR,
   expandSubMuscleFamily,
   isUnknownMuscleSet,
   resolveExerciseMuscles,
 } from './muscleTaxonomy';
+import { pick } from '../i18n/core';
+import { translateEquipment, translateSubMuscle } from '../i18n/domain';
 
 export type PrimaryOverlap = 'FULL' | 'PARTIAL' | 'NONE';
 
@@ -70,6 +71,29 @@ const PATTERN_SORT_PRIORITY: Record<PatternRelation, number> = {
   MISMATCH: 0,
 };
 
+const MOVEMENT_PATTERN_LABELS_EN: Record<MovementPattern, string> = {
+  HORIZONTAL_PUSH: 'Horizontal Push',
+  VERTICAL_PUSH: 'Vertical Push',
+  HORIZONTAL_PULL: 'Horizontal Pull',
+  VERTICAL_PULL: 'Vertical Pull',
+  PULLOVER: 'Pullover',
+  REAR_DELT: 'Rear Delt',
+  FLYE: 'Chest Fly',
+  LATERAL_RAISE: 'Lateral Raise',
+  SHRUG: 'Shrug',
+  BICEP_CURL: 'Bicep Curl',
+  TRICEP_EXTENSION: 'Tricep Extension',
+  SQUAT: 'Squat',
+  HINGE: 'Hip Hinge',
+  LUNGE: 'Unilateral (Lunge)',
+  LEG_EXTENSION: 'Leg Extension',
+  LEG_CURL: 'Leg Curl',
+  CALF: 'Calf',
+  CORE: 'Core / Abs',
+  CARRY: 'Carry / Push',
+  UNKNOWN: 'Other',
+};
+
 const RESISTANCE_ADJACENT_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['LENGTHENED', 'UNIFORM'],
   ['UNIFORM', 'SHORTENED'],
@@ -94,8 +118,12 @@ function sameEquipmentFamily(a: string, b: string): boolean {
   return EQUIPMENT_FAMILIES.some(family => family.some(t => a.includes(t)) && family.some(t => b.includes(t)));
 }
 
+function getMovementPatternLabel(pattern: MovementPattern): string {
+  return pick(MOVEMENT_PATTERN_LABELS_TR[pattern], MOVEMENT_PATTERN_LABELS_EN[pattern]);
+}
+
 function labels(muscles: readonly SubMuscle[]): string {
-  return muscles.map(m => SUB_MUSCLE_LABELS_TR[m]).join(', ');
+  return muscles.map(m => translateSubMuscle(m)).join(', ');
 }
 
 /**
@@ -231,14 +259,19 @@ export function getExerciseSubstitutes(
     const reasons: string[] = [];
 
     // 1. Movement pattern
+    const patternLabel = getMovementPatternLabel(candPattern);
     if (patternRelation === 'EXACT') {
       score += W_PATTERN_EXACT;
-      reasons.push(`Aynı hareket modeli: ${MOVEMENT_PATTERN_LABELS_TR[candPattern]}`);
+      reasons.push(
+        pick(`Aynı hareket modeli: ${patternLabel}`, `Same movement pattern: ${patternLabel}`)
+      );
     } else if (patternRelation === 'RELATED') {
       score += W_PATTERN_RELATED;
-      reasons.push(`Yakın hareket modeli: ${MOVEMENT_PATTERN_LABELS_TR[candPattern]}`);
+      reasons.push(
+        pick(`Yakın hareket modeli: ${patternLabel}`, `Related movement pattern: ${patternLabel}`)
+      );
     } else {
-      reasons.push('Farklı hareket modeli');
+      reasons.push(pick('Farklı hareket modeli', 'Different movement pattern'));
     }
 
     // 2. Primary sub-muscle overlap (the actual gate)
@@ -253,21 +286,29 @@ export function getExerciseSubstitutes(
       const sharedLabel = labels(primaryCredit);
       reasons.push(
         primaryOverlap === 'FULL'
-          ? `Birincil kas tam örtüşme: ${sharedLabel}`
-          : `Birincil kas kısmi örtüşme: ${sharedLabel}`
+          ? pick(`Birincil kas tam örtüşme: ${sharedLabel}`, `Full primary muscle match: ${sharedLabel}`)
+          : pick(`Birincil kas kısmi örtüşme: ${sharedLabel}`, `Partial primary muscle match: ${sharedLabel}`)
       );
     } else {
+      const candPrimaryLabel = labels(candMuscles.primaryMuscles);
+      const srcPrimaryLabel = labels(srcMuscles.primaryMuscles);
       reasons.push(
-        `Farklı birincil kas bölgesi: ${labels(candMuscles.primaryMuscles)} vs ${labels(
-          srcMuscles.primaryMuscles
-        )}`
+        pick(
+          `Farklı birincil kas bölgesi: ${candPrimaryLabel} vs ${srcPrimaryLabel}`,
+          `Different primary muscle region: ${candPrimaryLabel} vs ${srcPrimaryLabel}`
+        )
       );
     }
 
     // 3. Resistance profile
     if (candidateBiomech.resistanceProfile === srcBiomech.resistanceProfile) {
       score += W_RESISTANCE_SAME;
-      reasons.push(`Direnç profili eşleşiyor: ${candidateBiomech.resistanceProfile}`);
+      reasons.push(
+        pick(
+          `Direnç profili eşleşiyor: ${candidateBiomech.resistanceProfile}`,
+          `Matching resistance profile: ${candidateBiomech.resistanceProfile}`
+        )
+      );
     } else if (isAdjacentResistanceProfile(candidateBiomech.resistanceProfile, srcBiomech.resistanceProfile)) {
       score += W_RESISTANCE_ADJACENT;
     }
@@ -276,7 +317,8 @@ export function getExerciseSubstitutes(
     const candEqNorm = normalizeMovementText(ex.equipment);
     if (srcEqNorm && candEqNorm && srcEqNorm === candEqNorm) {
       score += W_EQUIPMENT_SAME;
-      reasons.push(`Aynı ekipman: ${ex.equipment}`);
+      const equipmentLabel = translateEquipment(ex.equipment);
+      reasons.push(pick(`Aynı ekipman: ${equipmentLabel}`, `Same equipment: ${equipmentLabel}`));
     } else if (sameEquipmentFamily(srcEqNorm, candEqNorm)) {
       score += W_EQUIPMENT_FAMILY;
     }
@@ -285,7 +327,10 @@ export function getExerciseSubstitutes(
     if (candidateBiomech.axialLoadingIndex < srcBiomech.axialLoadingIndex) {
       score += W_AXIAL_LOWER;
       reasons.push(
-        `Daha düşük omurga/aksiyel yük (A:${candidateBiomech.axialLoadingIndex} vs A:${srcBiomech.axialLoadingIndex})`
+        pick(
+          `Daha düşük omurga/aksiyel yük (A:${candidateBiomech.axialLoadingIndex} vs A:${srcBiomech.axialLoadingIndex})`,
+          `Lower spinal/axial load (A:${candidateBiomech.axialLoadingIndex} vs A:${srcBiomech.axialLoadingIndex})`
+        )
       );
     } else if (candidateBiomech.axialLoadingIndex === srcBiomech.axialLoadingIndex) {
       score += W_AXIAL_EQUAL;
@@ -295,7 +340,10 @@ export function getExerciseSubstitutes(
     const secondaryShared = setsIntersect(candMuscles.secondaryMuscles, srcAll);
     if (secondaryShared.length > 0) {
       score += W_SECONDARY;
-      reasons.push(`İkincil kas desteği: ${labels(secondaryShared)}`);
+      const secondaryLabel = labels(secondaryShared);
+      reasons.push(
+        pick(`İkincil kas desteği: ${secondaryLabel}`, `Secondary muscle support: ${secondaryLabel}`)
+      );
     }
 
     // 7. Same coarse group (UI grouping still carries real signal)

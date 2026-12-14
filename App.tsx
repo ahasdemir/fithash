@@ -12,6 +12,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, ThemeMode, ThemeProvider, setThemeMode, useTheme } from './src/theme';
+import { I18nProvider, setLanguagePreference, useI18n } from './src/i18n';
 import { Header } from './src/components/Header';
 import { HomeTab } from './src/screens/HomeTab';
 import { WorkoutTab, WorkoutSubTab } from './src/screens/WorkoutTab';
@@ -66,6 +67,7 @@ import { updateStreakWidget } from './src/services/widgetService';
 
 function AppContent() {
   const { mode, colors } = useTheme();
+  const { pick } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [currentTab, setCurrentTab] = useState<'home' | 'workout' | 'nutrition' | 'analytics'>(
@@ -240,6 +242,7 @@ function AppContent() {
     hasLoadedRef.current = true;
     const resolvedTheme: ThemeMode = appSettingsData.themeMode === 'light' ? 'light' : 'dark';
     setThemeMode(resolvedTheme);
+    setLanguagePreference(appSettingsData.language ?? 'system');
 
     setAppSettings(appSettingsData);
     setWorkouts(wData);
@@ -376,9 +379,10 @@ function AppContent() {
   };
 
   const handleReuseWorkout = (pastSession: WorkoutSession) => {
+    const repeatSuffix = pick('(Tekrar)', '(Repeat)');
     const newSession: WorkoutSession = {
       id: `session_${Date.now()}`,
-      name: `${pastSession.name} (Tekrar)`,
+      name: `${pastSession.name} ${repeatSuffix}`,
       date: getLocalDateString(),
       startTime: Date.now(),
       durationSeconds: 0,
@@ -431,9 +435,9 @@ function AppContent() {
 
   const headerTitle =
     currentTab === 'home'
-      ? `Bugün · ${formatDayMonth(getLocalDateString())}`
+      ? `${pick('Bugün', 'Today')} · ${formatDayMonth(getLocalDateString())}`
       : currentTab === 'workout'
-      ? 'Antrenman'
+      ? pick('Antrenman', 'Workout')
       : 'FitHash';
 
   /**
@@ -575,10 +579,10 @@ function AppContent() {
           <View style={styles.segmentedBar}>
             {(
               [
-                { id: 'home', label: 'Bugün', icon: 'home-outline', iconActive: 'home' },
-                { id: 'workout', label: 'Antrenman', icon: 'barbell-outline', iconActive: 'barbell' },
-                { id: 'nutrition', label: 'Beslenme', icon: 'nutrition-outline', iconActive: 'nutrition' },
-                { id: 'analytics', label: 'Analiz', icon: 'stats-chart-outline', iconActive: 'stats-chart' },
+                { id: 'home', label: pick('Bugün', 'Today'), icon: 'home-outline', iconActive: 'home' },
+                { id: 'workout', label: pick('Antrenman', 'Workout'), icon: 'barbell-outline', iconActive: 'barbell' },
+                { id: 'nutrition', label: pick('Beslenme', 'Nutrition'), icon: 'nutrition-outline', iconActive: 'nutrition' },
+                { id: 'analytics', label: pick('Analiz', 'Analytics'), icon: 'stats-chart-outline', iconActive: 'stats-chart' },
               ] as const
             ).map(tab => {
               const isActive = currentTab === tab.id;
@@ -674,9 +678,11 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AppContent />
-    </ThemeProvider>
+    <I18nProvider>
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
+    </I18nProvider>
   );
 }
 

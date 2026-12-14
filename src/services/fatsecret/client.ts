@@ -27,10 +27,12 @@ import {
   FatSecretCredentials,
   loadFatSecretCredentials,
 } from './credentials';
+import { pick } from '../../i18n/core';
 import { dateToEpochDay, formatLocalDate, getTodayDateString } from './date';
 import {
   FATSECRET_API_URL,
   FATSECRET_AUTH_INVALID_MESSAGE,
+  getFatSecretAuthInvalidMessage,
   FatSecretOAuthError,
   signedPost,
 } from './oauth1';
@@ -485,7 +487,7 @@ export function mapDiaryResponse(raw: RawDiaryResponse, fallbackDate: string): D
   if (isSilentEmptyDiaryPayload(raw)) {
     throw new FatSecretClientError(
       'INVALID_RESPONSE',
-      'FatSecret boş veya eksik günlük yanıtı döndürdü (olası hız sınırı).',
+      pick('FatSecret boş veya eksik günlük yanıtı döndürdü (olası hız sınırı).', 'FatSecret returned an empty or incomplete diary response (possible rate limit).'),
       429,
       SILENT_EMPTY_THROTTLE_CODE
     );
@@ -629,7 +631,7 @@ function mapOAuthErrorToClientError(err: unknown): FatSecretClientError {
       case 'AUTH_ERROR':
         return new FatSecretClientError(
           'HTTP_ERROR',
-          FATSECRET_AUTH_INVALID_MESSAGE,
+          getFatSecretAuthInvalidMessage(),
           401,
           'UPSTREAM_AUTH_ERROR',
           err.upstreamCode
@@ -670,7 +672,7 @@ function mapOAuthErrorToClientError(err: unknown): FatSecretClientError {
         );
     }
   }
-  const msg = err instanceof Error ? err.message : 'FatSecret isteği başarısız oldu.';
+  const msg = err instanceof Error ? err.message : pick('FatSecret isteği başarısız oldu.', 'FatSecret request failed.');
   return new FatSecretClientError('NETWORK_ERROR', msg);
 }
 
@@ -703,7 +705,7 @@ function extractFatSecretDeleteSuccess(raw: {
 function defaultAbortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     return Promise.reject(
-      new FatSecretClientError('TIMEOUT', 'FatSecret isteği iptal edildi.')
+      new FatSecretClientError('TIMEOUT', pick('FatSecret isteği iptal edildi.', 'FatSecret request was cancelled.'))
     );
   }
   if (ms <= 0) {
@@ -712,7 +714,7 @@ function defaultAbortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
   return new Promise((resolve, reject) => {
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new FatSecretClientError('TIMEOUT', 'FatSecret isteği iptal edildi.'));
+      reject(new FatSecretClientError('TIMEOUT', pick('FatSecret isteği iptal edildi.', 'FatSecret request was cancelled.')));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
@@ -802,12 +804,12 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
     if (hasExplicitBaseUrl) {
       const effectiveBaseUrl = staticBaseUrl ?? '';
       if (!effectiveBaseUrl) {
-        throw new FatSecretClientError('CONFIG_ERROR', 'Beslenme bağlantısı ayarlanmadı.');
+        throw new FatSecretClientError('CONFIG_ERROR', pick('Beslenme bağlantısı ayarlanmadı.', 'Nutrition connection is not configured.'));
       }
       if (!/^https?:\/\//i.test(effectiveBaseUrl)) {
         throw new FatSecretClientError(
           'CONFIG_ERROR',
-          'Yalnızca http:// veya https:// proxy adresleri desteklenir.'
+          pick(pick(pick('Yalnızca http:// veya https:// proxy adresleri desteklenir.', 'Only http:// or https:// proxy URLs are supported.'), 'Only http:// or https:// proxy URLs are supported.'), 'Only http:// or https:// proxy URLs are supported.')
         );
       }
       lastResolvedBaseUrl = effectiveBaseUrl;
@@ -843,7 +845,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
         return { mode: 'direct', credentials };
       }
       lastResolvedBaseUrl = '';
-      throw new FatSecretClientError('CONFIG_ERROR', 'Beslenme bağlantısı ayarlanmadı.');
+      throw new FatSecretClientError('CONFIG_ERROR', pick('Beslenme bağlantısı ayarlanmadı.', 'Nutrition connection is not configured.'));
     }
 
     // Default on-device direct path
@@ -875,7 +877,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
     lastResolvedBaseUrl = '';
     throw new FatSecretClientError(
       'CONFIG_ERROR',
-      "FatSecret hesabı bağlı değil. Ayarlar'dan bağlanın."
+      pick("FatSecret hesabı bağlı değil. Ayarlar'dan bağlanın.", 'FatSecret account is not connected. Connect in Settings.')
     );
   }
 
@@ -982,11 +984,11 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
       if (isAbort) {
         throw new FatSecretClientError(
           'TIMEOUT',
-          'FatSecret proxy isteği zaman aşımına uğradı.'
+          pick('FatSecret proxy isteği zaman aşımına uğradı.', 'FatSecret proxy request timed out.')
         );
       }
       const message =
-        err instanceof Error ? err.message : 'FatSecret proxy sunucusuna ulaşılamadı.';
+        err instanceof Error ? err.message : pick('FatSecret proxy sunucusuna ulaşılamadı.', 'Could not reach FatSecret proxy server.');
       throw new FatSecretClientError('NETWORK_ERROR', message);
     } finally {
       if (timer) clearTimeout(timer);
@@ -1011,7 +1013,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
     } catch {
       throw new FatSecretClientError(
         'INVALID_RESPONSE',
-        'FatSecret proxy geçersiz JSON yanıtı döndürdü.',
+        pick('FatSecret proxy geçersiz JSON yanıtı döndürdü.', 'FatSecret proxy returned an invalid JSON response.'),
         response.status
       );
     }
@@ -1199,7 +1201,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
           if (!serving) {
             throw new FatSecretClientError(
               'HTTP_ERROR',
-              'Seçili porsiyon bu besin için bulunamadı.',
+              pick('Seçili porsiyon bu besin için bulunamadı.', 'Selected serving was not found for this food.'),
               400,
               'INVALID_SERVING'
             );
@@ -1212,7 +1214,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
           } catch (err: unknown) {
             throw new FatSecretClientError(
               'HTTP_ERROR',
-              err instanceof Error ? err.message : 'Geçersiz porsiyon dönüşümü.',
+              err instanceof Error ? err.message : pick('Geçersiz porsiyon dönüşümü.', 'Invalid serving conversion.'),
               400,
               'UNCONVERTIBLE_SERVING'
             );
@@ -1226,7 +1228,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
           } catch (err: unknown) {
             throw new FatSecretClientError(
               'HTTP_ERROR',
-              err instanceof Error ? err.message : 'Geçersiz miktar.',
+              err instanceof Error ? err.message : pick('Geçersiz miktar.', 'Invalid amount.'),
               400,
               'UNIT_UNDERFLOW'
             );
@@ -1247,7 +1249,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
         } else {
           throw new FatSecretClientError(
             'HTTP_ERROR',
-            'Kayıt için gram, ml veya adet bilgisi gereklidir.',
+            pick('Kayıt için gram, ml veya adet bilgisi gereklidir.', 'Grams, ml, or unit count is required to log.'),
             400,
             'BAD_REQUEST'
           );
@@ -1279,7 +1281,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
         if (!entryId) {
           throw new FatSecretClientError(
             'INVALID_RESPONSE',
-            'FatSecret food_entry.create yanıtı food_entry_id içermiyor.'
+            pick('FatSecret food_entry.create yanıtı food_entry_id içermiyor.', 'FatSecret food_entry.create response did not include food_entry_id.')
           );
         }
 
@@ -1340,7 +1342,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
       if (!entryId) {
         throw new FatSecretClientError(
           'INVALID_RESPONSE',
-          'POST /log yanıtı food_entry_id içermiyor.'
+          pick('POST /log yanıtı food_entry_id içermiyor.', 'POST /log response did not include food_entry_id.')
         );
       }
 
@@ -1380,7 +1382,7 @@ export function createFatSecretClient(config: FatSecretClientConfig = {}): FatSe
         if (!extractFatSecretDeleteSuccess(raw)) {
           throw new FatSecretClientError(
             'INVALID_RESPONSE',
-            'FatSecret food_entry.delete yanıtı silme işlemini doğrulamadı.'
+            pick('FatSecret food_entry.delete yanıtı silme işlemini doğrulamadı.', 'FatSecret food_entry.delete response did not confirm deletion.')
           );
         }
         return {

@@ -15,6 +15,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { pick } from '../../i18n/core';
 import {
   FatSecretClient,
   FatSecretClientError,
@@ -247,7 +248,7 @@ export function buildLogFoodRequest(
 ): LogFoodRequest {
   const candidate = item.candidates[item.selectedCandidateIndex];
   if (!candidate) {
-    throw new Error('Seçili besin adayı yok.');
+    throw new Error(pick('Seçili besin adayı yok.', 'No food candidate selected.'));
   }
 
   const base: LogFoodRequest = {
@@ -373,7 +374,7 @@ export function detectDuplicateConfirmItems(
   return { items: annotated, duplicateCount };
 }
 
-// --- Turkish Error Copy Mapping (UI Spec §4) ---
+// --- Localized Error Copy Mapping (UI Spec §4) ---
 
 export interface TurkishErrorCopy {
   title: string;
@@ -389,9 +390,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
   if (err instanceof FatSecretClientError) {
     if (err.code === 'CONFIG_ERROR') {
       return {
-        title: 'FatSecret hesabı bağlı değil',
-        body: "Besin kaydı için Ayarlar'dan FatSecret hesabınızı bağlayın.",
-        rowBadge: 'Yazılamadı · Hesap bağlı değil',
+        title: pick('FatSecret hesabı bağlı değil', 'FatSecret account not connected'),
+        body: pick(
+          "Besin kaydı için Ayarlar'dan FatSecret hesabınızı bağlayın.",
+          'Connect your FatSecret account in Settings to log food.'
+        ),
+        rowBadge: pick('Yazılamadı · Hesap bağlı değil', 'Not saved · Account disconnected'),
         isAuthError: false,
         isConfigError: true,
         isRateLimited: false,
@@ -400,9 +404,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
     }
     if (err.code === 'TIMEOUT') {
       return {
-        title: 'FatSecret sunucusuna ulaşılamadı',
-        body: 'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
-        rowBadge: 'Yazılamadı · Bağlantı zaman aşımı',
+        title: pick('FatSecret sunucusuna ulaşılamadı', 'Could not reach FatSecret'),
+        body: pick(
+          'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
+          "FatSecret isn't responding right now. Try again shortly; your entry wasn't lost."
+        ),
+        rowBadge: pick('Yazılamadı · Bağlantı zaman aşımı', 'Not saved · Connection timed out'),
         isAuthError: false,
         isConfigError: false,
         isRateLimited: false,
@@ -411,9 +418,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
     }
     if (err.code === 'NETWORK_ERROR') {
       return {
-        title: 'FatSecret sunucusuna ulaşılamadı',
-        body: 'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
-        rowBadge: 'Yazılamadı · Ağ bağlantısı yok',
+        title: pick('FatSecret sunucusuna ulaşılamadı', 'Could not reach FatSecret'),
+        body: pick(
+          'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
+          "FatSecret isn't responding right now. Try again shortly; your entry wasn't lost."
+        ),
+        rowBadge: pick('Yazılamadı · Ağ bağlantısı yok', 'Not saved · No network connection'),
         isAuthError: false,
         isConfigError: false,
         isRateLimited: false,
@@ -422,9 +432,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
     }
     if (err.status === 401 || err.serverCode === 'UPSTREAM_AUTH_ERROR' || err.serverCode === 'UNAUTHORIZED') {
       return {
-        title: 'FatSecret oturumu geçersiz, yeniden bağlan',
-        body: "FatSecret erişim jetonu veya imzası geçersiz. Ayarlar'dan hesabınızı yeniden bağlayın.",
-        rowBadge: 'Yazılamadı · Oturum hatası',
+        title: pick('FatSecret oturumu geçersiz, yeniden bağlan', 'FatSecret session expired, reconnect'),
+        body: pick(
+          "FatSecret erişim jetonu veya imzası geçersiz. Ayarlar'dan hesabınızı yeniden bağlayın.",
+          'Your FatSecret access token or signature is invalid. Reconnect your account in Settings.'
+        ),
+        rowBadge: pick('Yazılamadı · Oturum hatası', 'Not saved · Session error'),
         isAuthError: true,
         isConfigError: false,
         isRateLimited: false,
@@ -433,9 +446,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
     }
     if (err.serverCode === SILENT_EMPTY_THROTTLE_CODE) {
       return {
-        title: 'Bu gün doğrulanamadı',
-        body: 'FatSecret eksik yanıt döndürdü (istek sınırı). Birkaç saniye sonra tekrar yenile.',
-        rowBadge: 'Doğrulanamadı · Eksik yanıt',
+        title: pick('Bu gün doğrulanamadı', 'Could not verify this day'),
+        body: pick(
+          'FatSecret eksik yanıt döndürdü (istek sınırı). Birkaç saniye sonra tekrar yenile.',
+          'FatSecret returned an incomplete response (rate limit). Refresh again in a few seconds.'
+        ),
+        rowBadge: pick('Doğrulanamadı · Eksik yanıt', 'Unverified · Incomplete response'),
         isAuthError: false,
         isConfigError: false,
         isRateLimited: true,
@@ -444,9 +460,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
     }
     if (err.status === 429 || err.serverCode === 'RATE_LIMITED') {
       return {
-        title: 'Çok fazla istek gönderildi',
-        body: 'FatSecret geçici sınırına ulaşıldı. Birkaç saniye bekleyip tekrar dene.',
-        rowBadge: 'Yazılamadı · İstek sınırı',
+        title: pick('Çok fazla istek gönderildi', 'Too many requests'),
+        body: pick(
+          'FatSecret geçici sınırına ulaşıldı. Birkaç saniye bekleyip tekrar dene.',
+          'FatSecret temporary limit reached. Wait a few seconds and try again.'
+        ),
+        rowBadge: pick('Yazılamadı · İstek sınırı', 'Not saved · Rate limit'),
         isAuthError: false,
         isConfigError: false,
         isRateLimited: true,
@@ -455,9 +474,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
     }
     if (err.status === 400) {
       return {
-        title: 'Geçersiz porsiyon bilgisi',
-        body: 'Seçili porsiyon veya miktar FatSecret tarafından kabul edilmedi.',
-        rowBadge: 'Yazılamadı · Geçersiz porsiyon',
+        title: pick('Geçersiz porsiyon bilgisi', 'Invalid serving details'),
+        body: pick(
+          'Seçili porsiyon veya miktar FatSecret tarafından kabul edilmedi.',
+          'The selected serving or amount was rejected by FatSecret.'
+        ),
+        rowBadge: pick('Yazılamadı · Geçersiz porsiyon', 'Not saved · Invalid serving'),
         isAuthError: false,
         isConfigError: false,
         isRateLimited: false,
@@ -465,9 +487,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
       };
     }
     return {
-      title: 'FatSecret sunucusuna ulaşılamadı',
-      body: 'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
-      rowBadge: 'Yazılamadı · Sunucu hatası',
+      title: pick('FatSecret sunucusuna ulaşılamadı', 'Could not reach FatSecret'),
+      body: pick(
+        'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
+        "FatSecret isn't responding right now. Try again shortly; your entry wasn't lost."
+      ),
+      rowBadge: pick('Yazılamadı · Sunucu hatası', 'Not saved · Server error'),
       isAuthError: false,
       isConfigError: false,
       isRateLimited: false,
@@ -476,9 +501,12 @@ export function mapFatSecretErrorToTurkish(err: unknown): TurkishErrorCopy {
   }
 
   return {
-    title: 'FatSecret sunucusuna ulaşılamadı',
-    body: 'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
-    rowBadge: 'Yazılamadı · Sunucu hatası',
+    title: pick('FatSecret sunucusuna ulaşılamadı', 'Could not reach FatSecret'),
+    body: pick(
+      'FatSecret şu an yanıt vermiyor. Biraz sonra tekrar dene; yazdıkların silinmedi.',
+      "FatSecret isn't responding right now. Try again shortly; your entry wasn't lost."
+    ),
+    rowBadge: pick('Yazılamadı · Sunucu hatası', 'Not saved · Server error'),
     isAuthError: false,
     isConfigError: false,
     isRateLimited: false,
@@ -592,7 +620,7 @@ export async function executeConfirmWrite(
       workingItems[idx] = {
         ...item,
         status: 'failed',
-        errorReason: 'Yazılamadı · Seçili besin yok',
+        errorReason: pick('Yazılamadı · Seçili besin yok', 'Not saved · No food selected'),
       };
       onItemsUpdated?.([...workingItems]);
       continue;
@@ -607,7 +635,7 @@ export async function executeConfirmWrite(
       workingItems[idx] = {
         ...item,
         status: 'failed',
-        errorReason: 'Yazılamadı · Geçersiz porsiyon',
+        errorReason: pick('Yazılamadı · Geçersiz porsiyon', 'Not saved · Invalid serving'),
       };
       onItemsUpdated?.([...workingItems]);
       continue;

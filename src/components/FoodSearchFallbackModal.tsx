@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ThemeColors, useTheme } from '../theme';
+import { useI18n } from '../i18n';
 import {
   CUSTOM_FOOD_TYPE,
   CUSTOM_FOOD_UI_COPY,
@@ -37,12 +38,12 @@ export interface FoodSearchFallbackModalProps {
   onClose: () => void;
 }
 
-function toDisplayTitleCase(value: string): string {
+function toDisplayTitleCase(value: string, locale: string): string {
   return value
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map(word => word.charAt(0).toLocaleUpperCase('tr-TR') + word.slice(1))
+    .map(word => word.charAt(0).toLocaleUpperCase(locale) + word.slice(1))
     .join(' ');
 }
 
@@ -55,6 +56,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
   onClose,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -170,7 +172,12 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
     try {
       const hydrated = await hydrateSearchResultCandidate(hit, client, preferMl);
       if (!hydrated) {
-        setErrorText('Bu besin için porsiyon bilgisi bulunamadı.');
+        setErrorText(
+          pick(
+            'Bu besin için porsiyon bilgisi bulunamadı.',
+            'No serving information found for this food.'
+          )
+        );
         return;
       }
       onSelectCandidate(hydrated);
@@ -184,8 +191,8 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
   const handleOpenBindCustomForm = (hit: FoodSearchResult) => {
     const cleaned = normalizeSearchQuery(query).cleanedTurkishQuery || query.trim();
     setBindingHit(hit);
-    setCustomBrandInput(matchedBrand ? toDisplayTitleCase(matchedBrand) : '');
-    setCustomNameInput(toDisplayTitleCase(cleaned || hit.name));
+    setCustomBrandInput(matchedBrand ? toDisplayTitleCase(matchedBrand, locale) : '');
+    setCustomNameInput(toDisplayTitleCase(cleaned || hit.name, locale));
     setCustomFormError(null);
     setCustomNotice(null);
   };
@@ -195,11 +202,15 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
     const brandName = customBrandInput.trim();
     const displayName = customNameInput.trim();
     if (!brandName) {
-      setCustomFormError(CUSTOM_FOOD_UI_COPY.validationEmptyBrand);
+      setCustomFormError(
+        pick(CUSTOM_FOOD_UI_COPY.validationEmptyBrand, 'Please enter a brand name.')
+      );
       return;
     }
     if (!displayName) {
-      setCustomFormError(CUSTOM_FOOD_UI_COPY.validationEmptyName);
+      setCustomFormError(
+        pick(CUSTOM_FOOD_UI_COPY.validationEmptyName, 'Please enter a food name.')
+      );
       return;
     }
 
@@ -208,7 +219,12 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
     try {
       const hydrated = await hydrateSearchResultCandidate(bindingHit, client, preferMl);
       if (!hydrated) {
-        setCustomFormError('Bu besin için porsiyon bilgisi bulunamadı.');
+        setCustomFormError(
+          pick(
+            'Bu besin için porsiyon bilgisi bulunamadı.',
+            'No serving information found for this food.'
+          )
+        );
         return;
       }
 
@@ -221,7 +237,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
       });
 
       setBindingHit(null);
-      setCustomNotice(CUSTOM_FOOD_UI_COPY.savedNotice);
+      setCustomNotice(pick(CUSTOM_FOOD_UI_COPY.savedNotice, 'Custom food saved.'));
       // Re-run augmented search so the newly saved custom food immediately ranks first with "Özel Kayıt".
       await runSearch(query);
     } catch (err) {
@@ -246,6 +262,15 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
     return normalized.englishQuery;
   }, [query]);
 
+  const localizedNoBrandHint = useMemo(() => {
+    if (!noBrandMatchHint) return null;
+    if (language === 'tr') return noBrandMatchHint;
+    if (matchedBrand) {
+      return `No exact FatSecret match for "${toDisplayTitleCase(matchedBrand, locale)}". Showing similar generic foods — you can save a custom brand match below.`;
+    }
+    return 'No exact brand match in FatSecret. Showing similar generic foods — you can save a custom brand match below.';
+  }, [noBrandMatchHint, matchedBrand, language, locale]);
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.scrim}>
@@ -264,13 +289,13 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
             </View>
 
             <View style={styles.header}>
-              <Text style={styles.title}>Başka besin ara</Text>
+              <Text style={styles.title}>{pick('Başka besin ara', 'Search another food')}</Text>
               <TouchableOpacity
                 onPress={onClose}
                 style={styles.closeBtn}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"
-                accessibilityLabel="Aramayı kapat"
+                accessibilityLabel={pick('Aramayı kapat', 'Close search')}
               >
                 <Ionicons name="close" size={18} color={colors.textSecondary} />
               </TouchableOpacity>
@@ -281,7 +306,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                 <Ionicons name="search" size={16} color={colors.textMuted} />
                 <TextInput
                   style={styles.searchInput}
-                  placeholder="Besin adı veya marka yaz…"
+                  placeholder={pick('Besin adı veya marka yaz…', 'Type a food name or brand…')}
                   placeholderTextColor={colors.textMuted}
                   value={query}
                   onChangeText={text => {
@@ -325,10 +350,16 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                   }}
                   activeOpacity={0.75}
                   accessibilityRole="button"
-                  accessibilityLabel={`Şunu mu aradınız: ${didYouMeanEnglish}`}
+                  accessibilityLabel={pick(
+                    `Şunu mu aradınız: ${didYouMeanEnglish}`,
+                    `Did you mean: ${didYouMeanEnglish}`
+                  )}
                 >
                   <Text style={styles.aliasHint}>
-                    Şunu mu aradınız: &quot;{didYouMeanEnglish}&quot;?
+                    {pick(
+                      `Şunu mu aradınız: "${didYouMeanEnglish}"?`,
+                      `Did you mean: "${didYouMeanEnglish}"?`
+                    )}
                   </Text>
                 </TouchableOpacity>
               ) : null}
@@ -350,14 +381,14 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                 </View>
               ) : null}
 
-              {noBrandMatchHint ? (
+              {localizedNoBrandHint ? (
                 <View style={styles.noBrandBanner}>
                   <Ionicons
                     name="information-circle-outline"
                     size={16}
                     color={colors.pastel.amber}
                   />
-                  <Text style={styles.noBrandBannerText}>{noBrandMatchHint}</Text>
+                  <Text style={styles.noBrandBannerText}>{localizedNoBrandHint}</Text>
                 </View>
               ) : null}
 
@@ -366,7 +397,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                 <View style={styles.customFormCard}>
                   <View style={styles.customFormHeader}>
                     <Text style={styles.customFormTitle}>
-                      {CUSTOM_FOOD_UI_COPY.createModalTitle}
+                      {pick(CUSTOM_FOOD_UI_COPY.createModalTitle, 'Save Custom Branded Food')}
                     </Text>
                     <TouchableOpacity
                       onPress={() => setBindingHit(null)}
@@ -377,31 +408,31 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                   </View>
 
                   <Text style={styles.customBoundHint} numberOfLines={1}>
-                    {CUSTOM_FOOD_UI_COPY.boundSourcePrefix}: {bindingHit.name}
+                    {pick(CUSTOM_FOOD_UI_COPY.boundSourcePrefix, 'Nutrition source')}: {bindingHit.name}
                   </Text>
 
                   <View style={styles.customFieldRow}>
                     <View style={styles.customFieldCol}>
                       <Text style={styles.customFieldLabel}>
-                        {CUSTOM_FOOD_UI_COPY.brandFieldLabel}
+                        {pick(CUSTOM_FOOD_UI_COPY.brandFieldLabel, 'Brand')}
                       </Text>
                       <TextInput
                         style={styles.customFieldInput}
                         value={customBrandInput}
                         onChangeText={setCustomBrandInput}
-                        placeholder={CUSTOM_FOOD_UI_COPY.brandPlaceholder}
+                        placeholder={pick(CUSTOM_FOOD_UI_COPY.brandPlaceholder, 'e.g. Chobani')}
                         placeholderTextColor={colors.textMuted}
                       />
                     </View>
                     <View style={[styles.customFieldCol, { flex: 1.4 }]}>
                       <Text style={styles.customFieldLabel}>
-                        {CUSTOM_FOOD_UI_COPY.nameFieldLabel}
+                        {pick(CUSTOM_FOOD_UI_COPY.nameFieldLabel, 'Food name')}
                       </Text>
                       <TextInput
                         style={styles.customFieldInput}
                         value={customNameInput}
                         onChangeText={setCustomNameInput}
-                        placeholder={CUSTOM_FOOD_UI_COPY.namePlaceholder}
+                        placeholder={pick(CUSTOM_FOOD_UI_COPY.namePlaceholder, 'e.g. Greek Yogurt')}
                         placeholderTextColor={colors.textMuted}
                       />
                     </View>
@@ -417,7 +448,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                       onPress={() => setBindingHit(null)}
                       disabled={isSavingCustom}
                     >
-                      <Text style={styles.customCancelBtnText}>Vazgeç</Text>
+                      <Text style={styles.customCancelBtnText}>{pick('Vazgeç', 'Cancel')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.customSaveBtn}
@@ -429,7 +460,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                         <ActivityIndicator size="small" color={colors.primaryText} />
                       ) : (
                         <Text style={styles.customSaveBtnText}>
-                          {CUSTOM_FOOD_UI_COPY.saveButtonLabel}
+                          {pick(CUSTOM_FOOD_UI_COPY.saveButtonLabel, 'Save')}
                         </Text>
                       )}
                     </TouchableOpacity>
@@ -440,7 +471,9 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
               {isSearching ? (
                 <View style={styles.centerState}>
                   <ActivityIndicator size="small" color={colors.primary} />
-                  <Text style={styles.mutedText}>Besinler aranıyor…</Text>
+                  <Text style={styles.mutedText}>
+                    {pick('Besinler aranıyor…', 'Searching foods…')}
+                  </Text>
                 </View>
               ) : errorText ? (
                 <View style={styles.centerState}>
@@ -449,13 +482,16 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                     style={styles.retryBtn}
                     onPress={() => runSearch(query)}
                   >
-                    <Text style={styles.retryBtnText}>Tekrar dene</Text>
+                    <Text style={styles.retryBtnText}>{pick('Tekrar dene', 'Try again')}</Text>
                   </TouchableOpacity>
                 </View>
               ) : hasSearched && results.length === 0 ? (
                 <View style={styles.centerState}>
                   <Text style={styles.mutedText}>
-                    &quot;{query.trim()}&quot; için sonuç bulunamadı.
+                    {pick(
+                      `"${query.trim()}" için sonuç bulunamadı.`,
+                      `No results found for "${query.trim()}".`
+                    )}
                   </Text>
                 </View>
               ) : (
@@ -498,7 +534,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                                   ]}
                                   numberOfLines={1}
                                 >
-                                  {CUSTOM_FOOD_UI_COPY.badgeLabel}
+                                  {pick(CUSTOM_FOOD_UI_COPY.badgeLabel, 'Custom')}
                                 </Text>
                               </View>
                             ) : (
@@ -523,7 +559,9 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                                   ]}
                                   numberOfLines={1}
                                 >
-                                  {isBrand ? hit.brandName || 'Marka' : 'Genel'}
+                                  {isBrand
+                                    ? hit.brandName || pick('Marka', 'Brand')
+                                    : pick('Genel', 'Generic')}
                                 </Text>
                               </View>
                             )}
@@ -549,7 +587,10 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                           disabled={hydratingFoodId !== null || isSavingCustom}
                           activeOpacity={0.75}
                           accessibilityRole="button"
-                          accessibilityLabel={CUSTOM_FOOD_UI_COPY.createCtaLabel}
+                          accessibilityLabel={pick(
+                            CUSTOM_FOOD_UI_COPY.createCtaLabel,
+                            'Save as custom brand'
+                          )}
                         >
                           <Ionicons
                             name="bookmark-outline"
@@ -557,7 +598,7 @@ export const FoodSearchFallbackModal: React.FC<FoodSearchFallbackModalProps> = (
                             color={colors.pastel.amber}
                           />
                           <Text style={styles.bindCustomRowBtnText}>
-                            {CUSTOM_FOOD_UI_COPY.createCtaLabel}
+                            {pick(CUSTOM_FOOD_UI_COPY.createCtaLabel, 'Save as custom brand')}
                           </Text>
                         </TouchableOpacity>
                       ) : null}

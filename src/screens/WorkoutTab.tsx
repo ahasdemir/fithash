@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Modal } from 'rea
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, useTheme, subscribeTheme } from '../theme';
+import { useI18n, translateExerciseName, translateRoutineCategory } from '../i18n';
 import { PersonalRecord, Routine, WorkoutSession } from '../types/fitness';
 import { RoutineBuilderModal } from '../components/RoutineBuilderModal';
 import { DraggableList, DragGripHandle } from '../components/DraggableList';
@@ -14,10 +15,10 @@ import { buildFreestyleSession, buildSessionFromRoutine } from '../utils/session
 
 export type WorkoutSubTab = 'routines' | 'history' | 'library';
 
-const WORKOUT_SUB_TABS: ReadonlyArray<{ id: WorkoutSubTab; label: string }> = [
-  { id: 'routines', label: 'Programlar' },
-  { id: 'history', label: 'Geçmiş' },
-  { id: 'library', label: 'Kütüphane' },
+const WORKOUT_SUB_TABS: ReadonlyArray<{ id: WorkoutSubTab; tr: string; en: string }> = [
+  { id: 'routines', tr: 'Programlar', en: 'Routines' },
+  { id: 'history', tr: 'Geçmiş', en: 'History' },
+  { id: 'library', tr: 'Kütüphane', en: 'Library' },
 ];
 
 interface WorkoutTabProps {
@@ -55,6 +56,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
   onUpdateWorkout,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const [showRoutineBuilder, setShowRoutineBuilder] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState<Routine | null>(null);
@@ -117,7 +119,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                   style={[styles.subTabBtnText, isSelected && styles.subTabBtnTextSelected]}
                   numberOfLines={1}
                 >
-                  {tab.label}
+                  {pick(tab.tr, tab.en)}
                 </Text>
               </TouchableOpacity>
             );
@@ -144,7 +146,9 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           <View style={styles.activeBannerLeft}>
             <View style={[styles.activePulseDot, { backgroundColor: COLORS.pastel.green }]} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.activeTitle}>DEVAM EDEN ANTRENMAN</Text>
+              <Text style={styles.activeTitle}>
+                {pick('DEVAM EDEN ANTRENMAN', 'WORKOUT IN PROGRESS')}
+              </Text>
               <Text style={styles.activeSubtitle} numberOfLines={1}>
                 {activeSession.name}
               </Text>
@@ -152,7 +156,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           </View>
 
           <View style={styles.activeBannerRight}>
-            <Text style={styles.resumeText}>Devam Et</Text>
+            <Text style={styles.resumeText}>{pick('Devam Et', 'Resume')}</Text>
             <Ionicons name="chevron-forward" size={14} color={COLORS.primaryText} />
           </View>
         </TouchableOpacity>
@@ -161,10 +165,12 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
       {/* Compact Quick-Start Bar */}
       <View style={styles.quickStartCard}>
         <View style={styles.quickStartLeft}>
-          <Text style={styles.kicker}>HIZLI BAŞLAT</Text>
-          <Text style={styles.quickStartTitle}>Serbest Antrenman</Text>
+          <Text style={styles.kicker}>{pick('HIZLI BAŞLAT', 'QUICK START')}</Text>
+          <Text style={styles.quickStartTitle}>
+            {pick('Serbest Antrenman', 'Freestyle Workout')}
+          </Text>
           <Text style={styles.quickStartSub} numberOfLines={1}>
-            Program seçmeden anında kaydet
+            {pick('Program seçmeden anında kaydet', 'Log on the fly without a routine')}
           </Text>
         </View>
 
@@ -174,16 +180,18 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           onPress={handleStartFreestyle}
         >
           <Ionicons name="flash-outline" size={15} color={COLORS.primaryText} />
-          <Text style={styles.quickStartBtnText}>Başlat</Text>
+          <Text style={styles.quickStartBtnText}>{pick('Başlat', 'Start')}</Text>
         </TouchableOpacity>
       </View>
 
       {/* Routine Section Header */}
       <View style={styles.sectionHeader}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.sectionTitle}>Programlarım</Text>
+          <Text style={styles.sectionTitle}>{pick('Programlarım', 'My Routines')}</Text>
           {routines.length > 1 && (
-            <Text style={styles.sectionSubtitle}>Sıralamak için tutamaçtan sürükle</Text>
+            <Text style={styles.sectionSubtitle}>
+              {pick('Sıralamak için tutamaçtan sürükle', 'Drag handle to reorder')}
+            </Text>
           )}
         </View>
 
@@ -195,7 +203,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
           }}
         >
           <Ionicons name="add" size={15} color={COLORS.primaryText} />
-          <Text style={styles.createRoutineBtnText}>Yeni Program</Text>
+          <Text style={styles.createRoutineBtnText}>{pick('Yeni Program', 'New Routine')}</Text>
         </TouchableOpacity>
       </View>
 
@@ -208,6 +216,10 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
         gap={9}
         renderItem={({ item: routine, isDragging, dragHandleProps }) => {
           const totalSets = (routine.exercises ?? []).reduce((sum, e) => sum + (e.targetSets || 0), 0);
+          const categoryLabel =
+            routine.category === 'Özel Program'
+              ? pick('Özel Program', 'Custom Routine')
+              : translateRoutineCategory(routine.category, language);
           return (
             <View style={[styles.routineCard, isDragging && styles.routineCardDragging]}>
               <View style={styles.routineHeader}>
@@ -227,11 +239,16 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                       ]}
                     >
                       <Text style={[styles.routineTagText, { color: COLORS.pastel.blue }]}>
-                        {routine.category}
+                        {categoryLabel}
                       </Text>
                     </View>
                     <Text style={styles.routineMetaCount}>
-                      {routine.exercises.length} hareket · {totalSets} set
+                      {pick(
+                        `${routine.exercises.length} hareket · ${totalSets} set`,
+                        `${routine.exercises.length} ${
+                          routine.exercises.length === 1 ? 'exercise' : 'exercises'
+                        } · ${totalSets} ${totalSets === 1 ? 'set' : 'sets'}`
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -261,15 +278,17 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                       !isCardio &&
                       (isIsometricExerciseName(ex.exerciseName) || !!ex.targetDurationSeconds);
                     const detail = isCardio
-                      ? `${ex.targetDurationMinutes || 15} dk${ex.targetDistanceKm ? ` · ${ex.targetDistanceKm} km` : ''}`
+                      ? `${ex.targetDurationMinutes || 15} ${pick('dk', 'min')}${
+                          ex.targetDistanceKm ? ` · ${ex.targetDistanceKm} km` : ''
+                        }`
                       : isIso
-                      ? `${ex.targetSets}×${ex.targetDurationSeconds || 60} sn`
+                      ? `${ex.targetSets}×${ex.targetDurationSeconds || 60} ${pick('sn', 's')}`
                       : `${ex.targetWarmupSets ? `${ex.targetWarmupSets}W+` : ''}${ex.targetSets}×${ex.targetReps}`;
 
                     return (
                       <View key={idx} style={styles.exPill}>
                         <Text style={styles.exPillText} numberOfLines={1}>
-                          {ex.exerciseName} ({detail})
+                          {translateExerciseName(ex.exerciseName, language)} ({detail})
                         </Text>
                       </View>
                     );
@@ -288,7 +307,9 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                 onPress={() => handleStartRoutine(routine)}
               >
                 <Ionicons name="play" size={13} color={COLORS.primaryText} />
-                <Text style={styles.startRoutineBtnText}>Programı Başlat</Text>
+                <Text style={styles.startRoutineBtnText}>
+                  {pick('Programı Başlat', 'Start Routine')}
+                </Text>
               </TouchableOpacity>
             </View>
           );
@@ -320,7 +341,9 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                 onPress={() => handleOpenEdit(selectedRoutineForMenu)}
               >
                 <Ionicons name="create-outline" size={19} color={COLORS.textPrimary} />
-                <Text style={styles.actionSheetText}>Programı Düzenle</Text>
+                <Text style={styles.actionSheetText}>
+                  {pick('Programı Düzenle', 'Edit Routine')}
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -329,7 +352,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
               >
                 <Ionicons name="trash-outline" size={19} color={COLORS.pastel.rose} />
                 <Text style={[styles.actionSheetText, { color: COLORS.pastel.rose }]}>
-                  Programı Sil
+                  {pick('Programı Sil', 'Delete Routine')}
                 </Text>
               </TouchableOpacity>
 
@@ -337,7 +360,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                 style={styles.actionSheetCancel}
                 onPress={() => setSelectedRoutineForMenu(null)}
               >
-                <Text style={styles.actionSheetCancelText}>İptal</Text>
+                <Text style={styles.actionSheetCancelText}>{pick('İptal', 'Cancel')}</Text>
               </TouchableOpacity>
             </TouchableOpacity>
           </TouchableOpacity>
@@ -364,9 +387,12 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
             >
               <View style={{ alignItems: 'center', gap: 6, marginBottom: 8 }}>
                 <Ionicons name="trash-outline" size={28} color={COLORS.pastel.rose} />
-                <Text style={styles.actionSheetTitle}>Programı Sil</Text>
+                <Text style={styles.actionSheetTitle}>{pick('Programı Sil', 'Delete Routine')}</Text>
                 <Text style={{ fontSize: 13, color: COLORS.textMuted, textAlign: 'center' }}>
-                  "{deletingRoutine.name}" programını silmek istediğinize emin misiniz?
+                  {pick(
+                    `"${deletingRoutine.name}" programını silmek istediğinize emin misiniz?`,
+                    `Are you sure you want to delete "${deletingRoutine.name}"?`
+                  )}
                 </Text>
               </View>
 
@@ -379,7 +405,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
               >
                 <Ionicons name="trash" size={17} color={COLORS.pastel.rose} />
                 <Text style={[styles.actionSheetText, { color: COLORS.pastel.rose }]}>
-                  Evet, Programı Sil
+                  {pick('Evet, Programı Sil', 'Yes, Delete Routine')}
                 </Text>
               </TouchableOpacity>
 
@@ -387,7 +413,7 @@ export const WorkoutTab: React.FC<WorkoutTabProps> = ({
                 style={styles.actionSheetCancel}
                 onPress={() => setDeletingRoutine(null)}
               >
-                <Text style={styles.actionSheetCancelText}>Vazgeç</Text>
+                <Text style={styles.actionSheetCancelText}>{pick('Vazgeç', 'Cancel')}</Text>
               </TouchableOpacity>
             </TouchableOpacity>
           </TouchableOpacity>

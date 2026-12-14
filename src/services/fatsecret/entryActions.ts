@@ -9,6 +9,7 @@
  *    `food_entry_id`s created by that session.
  */
 
+import { pick } from '../../i18n/core';
 import {
   FatSecretClient,
   FatSecretClientError,
@@ -54,8 +55,8 @@ function formatCompactNumber(value: number): string {
 }
 
 /**
- * Builds the Turkish delete confirmation prompt for a diary entry, e.g.:
- * title: `"Kaydı sil?"`
+ * Builds the localized delete confirmation prompt for a diary entry, e.g.:
+ * title: `"Kaydı sil?"` / `"Delete entry?"`
  * message: `"150 g Tavuk Göğsü - 293 kcal"`
  * fullText: `"Kaydı sil? 150 g Tavuk Göğsü - 293 kcal"`
  */
@@ -65,7 +66,7 @@ export function formatDeleteConfirmation(entry: DiaryEntry): {
   fullText: string;
   amountAndName: string;
 } {
-  const title = 'Kaydı sil?';
+  const title = pick('Kaydı sil?', 'Delete entry?');
   const desc = (entry.servingDescription ?? '').trim();
   const name = (entry.name ?? '').trim();
 
@@ -83,7 +84,7 @@ export function formatDeleteConfirmation(entry: DiaryEntry): {
   } else if (name) {
     amountAndName = `${formatCompactNumber(entry.numberOfUnits)} ${name}`;
   } else {
-    amountAndName = `${formatCompactNumber(entry.numberOfUnits)} kayıt`;
+    amountAndName = `${formatCompactNumber(entry.numberOfUnits)} ${pick('kayıt', 'entry')}`;
   }
 
   const kcal = Math.round(Number.isFinite(entry.calories) ? entry.calories : 0);
@@ -259,9 +260,12 @@ export async function undoDeletedEntry(
     return {
       status: 'failed',
       errorCopy: {
-        title: 'Kayıt geri alınamadı',
-        body: 'Porsiyon kimliği bulunamadığı için kayıt yeniden oluşturulamadı.',
-        rowBadge: 'Geri alma hatası',
+        title: pick('Kayıt geri alınamadı', 'Could not restore entry'),
+        body: pick(
+          'Porsiyon kimliği bulunamadığı için kayıt yeniden oluşturulamadı.',
+          'The entry could not be recreated because its serving ID is missing.'
+        ),
+        rowBadge: pick('Geri alma hatası', 'Undo failed'),
         isAuthError: false,
         isConfigError: false,
         isRateLimited: false,
@@ -385,7 +389,7 @@ export function computeEditedEntryPreview(
     return {
       macros: { calories: 0, protein: 0, carbs: 0, fat: 0 },
       convertedUnits: null,
-      conversionError: 'Geçerli bir miktar girin.',
+      conversionError: pick('Geçerli bir miktar girin.', 'Enter a valid amount.'),
     };
   }
 
@@ -411,8 +415,11 @@ export function computeEditedEntryPreview(
       convertedUnits: null,
       conversionError:
         err instanceof RangeError
-          ? 'Miktar bu porsiyon için çok küçük.'
-          : 'Miktar bu porsiyon için dönüştürülemedi.',
+          ? pick('Miktar bu porsiyon için çok küçük.', 'Amount is too small for this serving.')
+          : pick(
+              'Miktar bu porsiyon için dönüştürülemedi.',
+              'Could not convert amount for this serving.'
+            ),
     };
   }
 }
@@ -431,7 +438,7 @@ export function buildEditFoodEntryRequest(params: {
   const { entry, model, amount, meal, date } = params;
   const servingId = (entry.servingId || model.serving.servingId || '').trim();
   if (!servingId) {
-    throw new Error('Porsiyon kimliği bulunamadı.');
+    throw new Error(pick('Porsiyon kimliği bulunamadı.', 'Serving ID not found.'));
   }
 
   const base: EditFoodEntryRequest = {

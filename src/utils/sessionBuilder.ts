@@ -1,6 +1,7 @@
 import { Routine, WorkoutSession } from '../types/fitness';
 import { isIsometricExerciseName } from './exerciseHelpers';
 import { getLocalDateString } from '../services/storage';
+import { pick } from '../i18n/core';
 
 /**
  * Builds a fresh (not completed) workout session from a saved routine.
@@ -70,11 +71,11 @@ export function buildSessionFromRoutine(
   };
 }
 
-/** Empty freestyle session ("Serbest Antrenman"). */
+/** Empty freestyle session ("Serbest Antrenman" / "Freestyle Workout"). */
 export function buildFreestyleSession(now: number = Date.now()): WorkoutSession {
   return {
     id: `session_${now}`,
-    name: 'Serbest Antrenman',
+    name: pick('Serbest Antrenman', 'Freestyle Workout'),
     date: getLocalDateString(),
     startTime: now,
     durationSeconds: 0,

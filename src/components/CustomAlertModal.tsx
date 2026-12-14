@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import { useI18n } from '../i18n';
 
 export interface CustomAlertOptions {
   visible: boolean;
@@ -19,13 +20,16 @@ export const CustomAlertModal: React.FC<CustomAlertOptions> = ({
   type = 'info',
   title,
   message,
-  confirmText = 'Tamam',
+  confirmText,
   cancelText,
   onConfirm,
   onCancel,
 }) => {
   useTheme();
+  const { pick } = useI18n();
   if (!visible) return null;
+
+  const resolvedConfirmText = confirmText ?? pick('Tamam', 'OK');
 
   const getIconProps = () => {
     switch (type) {
@@ -83,7 +87,7 @@ export const CustomAlertModal: React.FC<CustomAlertOptions> = ({
                   (type === 'danger' || type === 'success') && styles.whiteConfirmText,
                 ]}
               >
-                {confirmText}
+                {resolvedConfirmText}
               </Text>
             </TouchableOpacity>
           </View>

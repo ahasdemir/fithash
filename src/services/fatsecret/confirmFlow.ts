@@ -5,6 +5,7 @@
  * and undo path can be unit-tested.
  */
 
+import { pick } from '../../i18n/core';
 import { FatSecretClient } from './client';
 import { buildLogFoodRequest, computeItemExpectedUnits } from './logQueue';
 import {
@@ -186,26 +187,26 @@ export function getConfirmPrimaryCta(
   const counts = getConfirmItemCounts(items);
 
   if (phase === 'PARSING_AND_RESOLVING') {
-    return { label: 'Çözümleniyor…', disabled: true };
+    return { label: pick('Çözümleniyor…', 'Resolving…'), disabled: true };
   }
 
   if (phase === 'CHECKING_DUPLICATES') {
-    return { label: 'Kontrol ediliyor…', disabled: true };
+    return { label: pick('Kontrol ediliyor…', 'Checking…'), disabled: true };
   }
 
   if (phase === 'WRITING') {
-    return { label: 'Kaydediliyor…', disabled: true };
+    return { label: pick('Kaydediliyor…', 'Saving…'), disabled: true };
   }
 
   if (phase === 'REFRESH_FAILED') {
-    return { label: 'Yenile', disabled: false };
+    return { label: pick('Yenile', 'Refresh'), disabled: false };
   }
 
   if (phase === 'PROXY_ERROR') {
     if (options?.isConfigError) {
-      return { label: 'Tekrar dene', disabled: true, hidden: true };
+      return { label: pick('Tekrar dene', 'Try again'), disabled: true, hidden: true };
     }
-    return { label: 'Tekrar dene', disabled: false };
+    return { label: pick('Tekrar dene', 'Try again'), disabled: false };
   }
 
   if (phase === 'PARTIAL_FAILURE') {
@@ -213,50 +214,60 @@ export function getConfirmPrimaryCta(
     return {
       label:
         remaining > 0
-          ? `Kalan ${remaining} öğeyi tekrar dene`
-          : 'Kalan öğeleri tekrar dene',
+          ? pick(
+              `Kalan ${remaining} öğeyi tekrar dene`,
+              remaining === 1 ? 'Retry remaining 1 item' : `Retry remaining ${remaining} items`
+            )
+          : pick('Kalan öğeleri tekrar dene', 'Retry remaining items'),
       disabled: remaining === 0 || counts.invalidAmountCount > 0,
     };
   }
 
   if (phase === 'DUPLICATE_WARNING') {
     if (counts.unresolvedCount > 0 || counts.invalidAmountCount > 0) {
-      return { label: 'Eksik öğeyi tamamla', disabled: true };
+      return { label: pick('Eksik öğeyi tamamla', 'Complete missing item'), disabled: true };
     }
     if (counts.writeableCount === 0) {
-      return { label: 'Kaydedilecek yeni öğe yok', disabled: true };
+      return { label: pick('Kaydedilecek yeni öğe yok', 'No new items to save'), disabled: true };
     }
     // If all writeable items are explicitly overridden duplicates:
     if (counts.overriddenDuplicateCount === counts.writeableCount && counts.overriddenDuplicateCount > 0) {
       return {
-        label: `Yine de kaydet (${counts.writeableCount})`,
+        label: pick(`Yine de kaydet (${counts.writeableCount})`, `Save anyway (${counts.writeableCount})`),
         disabled: false,
       };
     }
     if (counts.skippedCount > 0) {
       return {
-        label: `Yalnızca yeni öğeleri kaydet (${counts.writeableCount})`,
+        label: pick(
+          `Yalnızca yeni öğeleri kaydet (${counts.writeableCount})`,
+          `Save new items only (${counts.writeableCount})`
+        ),
         disabled: false,
       };
     }
     return {
-      label: `Yine de kaydet (${counts.writeableCount})`,
+      label: pick(`Yine de kaydet (${counts.writeableCount})`, `Save anyway (${counts.writeableCount})`),
       disabled: false,
     };
   }
 
   // REVIEWING
   if (counts.unresolvedCount > 0 || counts.invalidAmountCount > 0) {
-    return { label: 'Eksik öğeyi tamamla', disabled: true };
+    return { label: pick('Eksik öğeyi tamamla', 'Complete missing item'), disabled: true };
   }
   if (counts.writeableCount === 0) {
-    return { label: 'Kaydet', disabled: true };
+    return { label: pick('Kaydet', 'Save'), disabled: true };
   }
   return {
-    label:
+    label: pick(
       counts.writeableCount === 1
         ? 'Kaydet · 1 öğe'
         : `Kaydet · ${counts.writeableCount} öğe`,
+      counts.writeableCount === 1
+        ? 'Save · 1 item'
+        : `Save · ${counts.writeableCount} items`
+    ),
     disabled: false,
   };
 }

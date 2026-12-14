@@ -1,6 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { COLORS } from '../theme';
+import { pick } from '../i18n/core';
 
 const CHANNEL_DEFAULT = 'fithash';
 const CHANNEL_TIMERS = 'fithash_timers';
@@ -24,7 +25,7 @@ export const configureNotifications = async (): Promise<void> => {
 
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync(CHANNEL_DEFAULT, {
-        name: 'FitHash Genel Hatırlatmalar',
+        name: pick('FitHash Genel Hatırlatmalar', 'FitHash General Reminders'),
         importance: Notifications.AndroidImportance.DEFAULT,
         vibrationPattern: [0, 250, 250, 250],
         enableVibrate: true,
@@ -34,7 +35,7 @@ export const configureNotifications = async (): Promise<void> => {
       });
 
       await Notifications.setNotificationChannelAsync(CHANNEL_TIMERS, {
-        name: 'FitHash Dinlenme Zamanlayıcısı',
+        name: pick('FitHash Dinlenme Zamanlayıcısı', 'FitHash Rest Timer'),
         importance: Notifications.AndroidImportance.MAX,
         vibrationPattern: [0, 600, 200, 600, 200, 600],
         enableVibrate: true,
@@ -47,7 +48,7 @@ export const configureNotifications = async (): Promise<void> => {
       });
 
       await Notifications.setNotificationChannelAsync(CHANNEL_ACHIEVEMENTS, {
-        name: 'FitHash Başarı ve PR Bildirimleri',
+        name: pick('FitHash Başarı ve PR Bildirimleri', 'FitHash Achievements & PR Alerts'),
         importance: Notifications.AndroidImportance.HIGH,
         vibrationPattern: [0, 300, 100, 300, 100, 300],
         enableVibrate: true,
@@ -117,8 +118,11 @@ export const scheduleRestTimerNotification = async (endTime: number): Promise<vo
     await Notifications.scheduleNotificationAsync({
       identifier: REST_TIMER_ID,
       content: {
-        title: 'Dinlenme Süresi Doldu!',
-        body: 'Dinlenme süreniz bitti. Bir sonraki setinizi yapmaya hazır mısınız?',
+        title: pick('Dinlenme Süresi Doldu!', 'Rest Time Complete!'),
+        body: pick(
+          'Dinlenme süreniz bitti. Bir sonraki setinizi yapmaya hazır mısınız?',
+          'Your rest timer has finished. Ready for your next set?'
+        ),
         data: { type: 'rest_timer_finish', endTime },
         sound: 'default',
         priority: Notifications.AndroidNotificationPriority.MAX,
@@ -150,8 +154,11 @@ export const scheduleSessionReminder = async (sessionName: string): Promise<void
   await scheduleNotification(
     SESSION_REMINDER_ID,
     {
-      title: 'Antrenman Devam Ediyor',
-      body: `"${sessionName}" hala devam ediyor. Tamamlamak için uygulamayı aç.`,
+      title: pick('Antrenman Devam Ediyor', 'Workout In Progress'),
+      body: pick(
+        `"${sessionName}" hala devam ediyor. Tamamlamak için uygulamayı aç.`,
+        `"${sessionName}" is still active. Open the app to finish your session.`
+      ),
       data: { type: 'session_reminder' },
     },
     { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 1800, repeats: false, channelId: CHANNEL_DEFAULT }
@@ -179,8 +186,11 @@ export const triggerPRNotification = async (
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: 'YENİ KİŞİSEL REKOR (PR)!',
-        body: `Tebrikler! ${exerciseName} hareketinde ${weight} kg x ${reps} tekrar ile yeni bir rekor kırdınız!`,
+        title: pick('YENİ KİŞİSEL REKOR (PR)!', 'NEW PERSONAL RECORD (PR)!'),
+        body: pick(
+          `Tebrikler! ${exerciseName} hareketinde ${weight} kg x ${reps} tekrar ile yeni bir rekor kırdınız!`,
+          `Congrats! You hit a new PR on ${exerciseName} with ${weight} kg × ${reps} reps!`
+        ),
         data: { type: 'pr_achievement', exerciseName, weight, reps },
         sound: true,
         priority: Notifications.AndroidNotificationPriority.HIGH,
@@ -194,7 +204,7 @@ export const triggerPRNotification = async (
       },
     });
   } catch (error) {
-    console.warn('PR bildirimi gönderilemedi:', error);
+    console.warn('PR notification failed:', error);
   }
 };
 
@@ -206,8 +216,11 @@ export const triggerStreakMilestoneNotification = async (streakDays: number): Pr
   try {
     await Notifications.scheduleNotificationAsync({
       content: {
-        title: `${streakDays} GÜNLÜK ANTRENMAN SERİSİ!`,
-        body: `${streakDays} gündür antrenman serinizi bozmuyorsunuz! Disiplininiz ve başarınız harika!`,
+        title: pick(`${streakDays} GÜNLÜK ANTRENMAN SERİSİ!`, `${streakDays}-DAY WORKOUT STREAK!`),
+        body: pick(
+          `${streakDays} gündür antrenman serinizi bozmuyorsunuz! Disiplininiz ve başarınız harika!`,
+          `You've kept your workout streak going for ${streakDays} days! Awesome discipline!`
+        ),
         data: { type: 'streak_milestone', streakDays },
         sound: true,
         priority: Notifications.AndroidNotificationPriority.HIGH,
@@ -221,7 +234,7 @@ export const triggerStreakMilestoneNotification = async (streakDays: number): Pr
       },
     });
   } catch (error) {
-    console.warn('Seri bildirimi gönderilemedi:', error);
+    console.warn('Streak notification failed:', error);
   }
 };
 
@@ -235,8 +248,11 @@ export const scheduleDailyWorkoutReminder = async (hour: number = 18, minute: nu
     await Notifications.scheduleNotificationAsync({
       identifier: DAILY_REMINDER_ID,
       content: {
-        title: 'Bugünü Boş Geçme!',
-        body: 'Günün antrenman seansı seni bekliyor. Hedeflerine ulaşmak için harekete geç!',
+        title: pick('Bugünü Boş Geçme!', "Don't Miss Today!"),
+        body: pick(
+          'Günün antrenman seansı seni bekliyor. Hedeflerine ulaşmak için harekete geç!',
+          "Today's workout session is waiting for you. Time to move toward your goals!"
+        ),
         data: { type: 'daily_workout_reminder' },
         sound: true,
         priority: Notifications.AndroidNotificationPriority.DEFAULT,
@@ -249,7 +265,7 @@ export const scheduleDailyWorkoutReminder = async (hour: number = 18, minute: nu
       },
     });
   } catch (error) {
-    console.warn('Günlük hatırlatıcı planlanamadı:', error);
+    console.warn('Daily reminder scheduling failed:', error);
   }
 };
 

@@ -10,6 +10,13 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import {
+  useI18n,
+  translateCategory,
+  translateEquipment,
+  translateExerciseName,
+  translateTargetMuscle,
+} from '../i18n';
 import { Exercise, MuscleCategory } from '../types/fitness';
 import { FILTER_CATEGORIES } from '../utils/exerciseHelpers';
 import { getExercises, saveCustomExercise, deleteCustomExercise } from '../services/storage';
@@ -31,6 +38,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
   onSelectExercise,
 }) => {
   useTheme();
+  const { pick, language } = useI18n();
   const insets = useSafeAreaInsets();
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,13 +58,17 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
   };
 
   const handlePromptDeleteCustom = (exercise: Exercise) => {
+    const displayName = translateExerciseName(exercise.name, language);
     setCustomAlert({
       visible: true,
       type: 'danger',
-      title: 'Özel Egzersiz Silinsin mi?',
-      message: `"${exercise.name}" egzersizi kütüphaneden kalıcı olarak silinecektir. Emin misiniz?`,
-      confirmText: 'Evet, Sil',
-      cancelText: 'Vazgeç',
+      title: pick('Özel Egzersiz Silinsin mi?', 'Delete Custom Exercise?'),
+      message: pick(
+        `"${displayName}" egzersizi kütüphaneden kalıcı olarak silinecektir. Emin misiniz?`,
+        `"${displayName}" will be permanently deleted from your library. Are you sure?`
+      ),
+      confirmText: pick('Evet, Sil', 'Yes, Delete'),
+      cancelText: pick('Vazgeç', 'Cancel'),
       onConfirm: async () => {
         setCustomAlert(null);
         const updated = await deleteCustomExercise(exercise.id);
@@ -73,10 +85,13 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
       const matchesSearch =
         !q ||
         ex.name.toLowerCase().includes(q) ||
-        (ex.targetMuscle && ex.targetMuscle.toLowerCase().includes(q));
+        translateExerciseName(ex.name, language).toLowerCase().includes(q) ||
+        (ex.targetMuscle &&
+          (ex.targetMuscle.toLowerCase().includes(q) ||
+            translateTargetMuscle(ex.targetMuscle, language).toLowerCase().includes(q)));
       return matchesCategory && matchesSearch;
     });
-  }, [exercises, selectedCategory, searchQuery]);
+  }, [exercises, selectedCategory, searchQuery, language]);
 
   const handleCustomExerciseSaved = async (newEx: Exercise) => {
     const updated = await saveCustomExercise(newEx);
@@ -91,7 +106,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
         <View style={styles.container}>
           {/* Header */}
           <View style={styles.header}>
-            <Text style={styles.title}>Hareket Seç</Text>
+            <Text style={styles.title}>{pick('Hareket Seç', 'Select Exercise')}</Text>
             <TouchableOpacity onPress={onClose}>
               <Ionicons name="close-circle" size={26} color={COLORS.textMuted} />
             </TouchableOpacity>
@@ -103,7 +118,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
               <Ionicons name="search" size={18} color={COLORS.textMuted} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Egzersiz ara..."
+                placeholder={pick('Egzersiz ara...', 'Search exercises...')}
                 placeholderTextColor={COLORS.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -125,6 +140,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
             <FlatList
               horizontal
               data={CATEGORIES}
+              extraData={`${selectedCategory}_${language}`}
               keyExtractor={item => item}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.categoryListContent}
@@ -144,7 +160,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                         isSelected && styles.categoryChipTextSelected,
                       ]}
                     >
-                      {item}
+                      {item === 'Hepsi' ? pick('Hepsi', 'All') : translateCategory(item, language)}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -156,6 +172,7 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
           <FlatList
             style={styles.exerciseFlatList}
             data={filteredExercises}
+            extraData={language}
             keyExtractor={item => item.id}
             contentContainerStyle={[
               styles.listContainer,
@@ -175,20 +192,26 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
                 >
                   <View style={styles.exerciseInfo}>
                     <View style={styles.titleRow}>
-                      <Text style={styles.exerciseName}>{item.name}</Text>
+                      <Text style={styles.exerciseName}>
+                        {translateExerciseName(item.name, language)}
+                      </Text>
                       {item.isCustom && (
                         <View style={styles.customTag}>
-                          <Text style={styles.customTagText}>Özel</Text>
+                          <Text style={styles.customTagText}>{pick('Özel', 'Custom')}</Text>
                         </View>
                       )}
                     </View>
 
                     <View style={styles.tagsRow}>
                       <View style={[styles.badge, { backgroundColor: catColor + '15' }]}>
-                        <Text style={[styles.badgeText, { color: catColor }]}>{item.category}</Text>
+                        <Text style={[styles.badgeText, { color: catColor }]}>
+                          {translateCategory(item.category, language)}
+                        </Text>
                       </View>
                       <View style={styles.badgeEquipment}>
-                        <Text style={styles.badgeEquipmentText}>{item.equipment}</Text>
+                        <Text style={styles.badgeEquipmentText}>
+                          {translateEquipment(item.equipment, language)}
+                        </Text>
                       </View>
                     </View>
                   </View>
@@ -214,12 +237,16 @@ export const ExercisePickerModal: React.FC<ExercisePickerModalProps> = ({
             ListEmptyComponent={
               <View style={styles.emptyContainer}>
                 <Ionicons name="barbell-outline" size={40} color={COLORS.textMuted} />
-                <Text style={styles.emptyText}>Aradığınız egzersiz bulunamadı</Text>
+                <Text style={styles.emptyText}>
+                  {pick('Aradığınız egzersiz bulunamadı', 'No matching exercises found')}
+                </Text>
                 <TouchableOpacity
                   style={styles.createBtnInline}
                   onPress={() => setShowAddModal(true)}
                 >
-                  <Text style={styles.createBtnInlineText}>+ Yeni Hareket Ekle</Text>
+                  <Text style={styles.createBtnInlineText}>
+                    {pick('+ Yeni Hareket Ekle', '+ Add New Exercise')}
+                  </Text>
                 </TouchableOpacity>
               </View>
             }

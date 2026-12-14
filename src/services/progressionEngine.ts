@@ -1,6 +1,8 @@
 import { WorkoutSession, PersonalRecord, UserStats, ExerciseSet, OverloadActionType, SetDynamicTarget, PlateauHistory, MuscleCategory, BiomechanicalProfile, MesocyclePhase, MesocycleState, IntraWorkoutBackOffRecommendation, ExerciseFeedback, HypertrophyFeedbackAdaptation } from '../types/fitness';
 import { calculateUserStats } from './storage';
 import { calculateAutoregulatedE1RM } from '../utils/e1rm';
+import { getActiveLocaleTag, pick } from '../i18n/core';
+import { translateCategory } from '../i18n/domain';
 export { calculateAutoregulatedE1RM };
 
 export interface SetTargetRecommendation {
@@ -72,7 +74,11 @@ export const getHypertrophyRepBracket = (
     name.includes('wrist') ||
     name.includes('forearm')
   ) {
-    return { minReps: 12, maxReps: 20, archetype: 'Metabolik & İzolasyon (12-20 Reps)' };
+    return {
+      minReps: 12,
+      maxReps: 20,
+      archetype: pick('Metabolik & İzolasyon (12-20 Reps)', 'Metabolic & Isolation (12-20 Reps)'),
+    };
   }
 
   // 2. Standard Hypertrophy Isolations (checked BEFORE equipment-wide compound catch-alls so
@@ -95,7 +101,11 @@ export const getHypertrophyRepBracket = (
     name.includes('abductor') ||
     name.includes('adductor')
   ) {
-    return { minReps: 10, maxReps: 15, archetype: 'Hipertrofi İzolasyonu (10-15 Reps)' };
+    return {
+      minReps: 10,
+      maxReps: 15,
+      archetype: pick('Hipertrofi İzolasyonu (10-15 Reps)', 'Hypertrophy Isolation (10-15 Reps)'),
+    };
   }
 
   const isFreeWeightBarbell =
@@ -119,7 +129,11 @@ export const getHypertrophyRepBracket = (
      name.includes('close-grip') ||
      name.includes('close grip'))
   ) {
-    return { minReps: 6, maxReps: 10, archetype: 'Ağır Serbest Bileşik (6-10 Reps)' };
+    return {
+      minReps: 6,
+      maxReps: 10,
+      archetype: pick('Ağır Serbest Bileşik (6-10 Reps)', 'Heavy Free-Weight Compound (6-10 Reps)'),
+    };
   }
 
   // 3b. Heavy Multi-Joint Free-Weight Compounds (5 - 8 Reps for primary SBD / OHP)
@@ -132,7 +146,11 @@ export const getHypertrophyRepBracket = (
      name.includes('overhead barbell press') ||
      name.includes('military'))
   ) {
-    return { minReps: 5, maxReps: 8, archetype: 'Ağır Serbest Bileşik (5-8 Reps)' };
+    return {
+      minReps: 5,
+      maxReps: 8,
+      archetype: pick('Ağır Serbest Bileşik (5-8 Reps)', 'Heavy Free-Weight Compound (5-8 Reps)'),
+    };
   }
 
   // 4. Machine & Cable Multi-Joint Compounds (8 - 12 Reps)
@@ -152,16 +170,28 @@ export const getHypertrophyRepBracket = (
     eq.includes('cable') ||
     eq.includes('kablo')
   ) {
-    return { minReps: 8, maxReps: 12, archetype: 'Makine & Kablo Bileşik (8-12 Reps)' };
+    return {
+      minReps: 8,
+      maxReps: 12,
+      archetype: pick('Makine & Kablo Bileşik (8-12 Reps)', 'Machine & Cable Compound (8-12 Reps)'),
+    };
   }
 
   // 5. Remaining arm-category isolations (10 - 15 Reps)
   if (cat.includes('ön kol') || cat.includes('arka kol')) {
-    return { minReps: 10, maxReps: 15, archetype: 'Hipertrofi İzolasyonu (10-15 Reps)' };
+    return {
+      minReps: 10,
+      maxReps: 15,
+      archetype: pick('Hipertrofi İzolasyonu (10-15 Reps)', 'Hypertrophy Isolation (10-15 Reps)'),
+    };
   }
 
   // Default Hypertrophy Sweet-Spot (8 - 12 Reps)
-  return { minReps: 8, maxReps: 12, archetype: 'Standart Hipertrofi (8-12 Reps)' };
+  return {
+    minReps: 8,
+    maxReps: 12,
+    archetype: pick('Standart Hipertrofi (8-12 Reps)', 'Standard Hypertrophy (8-12 Reps)'),
+  };
 };
 
 /**
@@ -275,9 +305,15 @@ export const detectPlateauAndDeload = (
 
   let recommendationNote: string | undefined;
   if (isDeloadRecommended) {
-    recommendationNote = `3 seanstır e1RM artışı sağlanamadı ve yüksek tükeniş (RIR ≤ 1) yaşandı. Santral sinir sistemi ve bağ dokusu toparlanması için Deload (yarı hacim, %10 daha hafif yük) önerilir.`;
+    recommendationNote = pick(
+      `3 seanstır e1RM artışı sağlanamadı ve yüksek tükeniş (RIR ≤ 1) yaşandı. Santral sinir sistemi ve bağ dokusu toparlanması için Deload (yarı hacim, %10 daha hafif yük) önerilir.`,
+      `No e1RM progress for 3 sessions with high fatigue (RIR ≤ 1). A Deload (half volume, 10% lighter load) is recommended for CNS and connective tissue recovery.`
+    );
   } else if (isStagnant) {
-    recommendationNote = `2 seanstır gelişim durağanlaştı. Form temposunu ve dinlenme aralıklarını kontrol edin.`;
+    recommendationNote = pick(
+      `2 seanstır gelişim durağanlaştı. Form temposunu ve dinlenme aralıklarını kontrol edin.`,
+      `Progress has stalled for 2 sessions. Check your form tempo and rest intervals.`
+    );
   }
 
   return {
@@ -405,9 +441,12 @@ export const calculateSmartAutoregulatedOverload = (
       minBracketReps: minReps,
       maxBracketReps: maxReps,
       actionType: 'MAINTAIN',
-      actionTitle: 'Yeni Egzersiz',
-      badgeLabel: `Yeni Egzersiz (${minReps}-${maxReps} Rep)`,
-      reason: `Geçmiş seans verisi bulunamadı. ${bracket.archetype} için ${minReps}-${maxReps} tekrar aralığında uygun bir ağırlıkla başlayın.`,
+      actionTitle: pick('Yeni Egzersiz', 'New Exercise'),
+      badgeLabel: pick(`Yeni Egzersiz (${minReps}-${maxReps} Rep)`, `New Exercise (${minReps}-${maxReps} Reps)`),
+      reason: pick(
+        `Geçmiş seans verisi bulunamadı. ${bracket.archetype} için ${minReps}-${maxReps} tekrar aralığında uygun bir ağırlıkla başlayın.`,
+        `No past session data found. Start with a suitable weight in the ${minReps}-${maxReps} rep range for ${bracket.archetype}.`
+      ),
       isDoubleProgression: false,
       setTargets: [1, 2, 3].map(n => ({
         setNumber: n,
@@ -415,7 +454,7 @@ export const calculateSmartAutoregulatedOverload = (
         reps: baseReps,
         targetRir: 1,
         status: 'MAINTAIN',
-        reason: 'Başlangıç seti',
+        reason: pick('Başlangıç seti', 'Starting set'),
       })),
     };
   }
@@ -450,7 +489,7 @@ export const calculateSmartAutoregulatedOverload = (
         reps: deloadReps,
         targetRir: 3, // Deload target RIR: 3+ (non-grinding)
         status: 'DELOAD',
-        reason: 'Aktif toparlanma ve yorgunluk boşaltımı (Deload)',
+        reason: pick('Aktif toparlanma ve yorgunluk boşaltımı (Deload)', 'Active recovery and fatigue dissipation (Deload)'),
       });
     }
 
@@ -464,9 +503,14 @@ export const calculateSmartAutoregulatedOverload = (
       minBracketReps: minReps,
       maxBracketReps: maxReps,
       actionType: 'DELOAD',
-      actionTitle: 'Deload (Toparlanma)',
-      badgeLabel: `Deload Önerisi (%50 Hacim, -%10 Yük)`,
-      reason: plateauHistory.recommendationNote || `Son 3 seansta platoya girildi. Kas dokusu ve eklemleri toparlamak için ağırlığı %10 düşürüp hacmi yarıya indirin.`,
+      actionTitle: pick('Deload (Toparlanma)', 'Deload (Recovery)'),
+      badgeLabel: pick(`Deload Önerisi (%50 Hacim, -%10 Yük)`, `Deload Recommended (50% Volume, -10% Load)`),
+      reason:
+        plateauHistory.recommendationNote ||
+        pick(
+          `Son 3 seansta platoya girildi. Kas dokusu ve eklemleri toparlamak için ağırlığı %10 düşürüp hacmi yarıya indirin.`,
+          `Plateaued over the last 3 sessions. Reduce weight by 10% and cut volume in half to let muscles and joints recover.`
+        ),
       isDoubleProgression: false,
       setTargets: deloadSetTargets,
       plateauHistory,
@@ -489,14 +533,17 @@ export const calculateSmartAutoregulatedOverload = (
     let targetReps = prevSetReps;
     let targetRir = 1;
     let setStatus: SetTargetRecommendation['status'] = 'MAINTAIN';
-    let setReason = 'Ağırlığı koruyun';
+    let setReason = pick('Ağırlığı koruyun', 'Maintain weight');
 
     // Condition A: Set hit ceiling rep range with adequate RIR (>= 1) -> Increase weight for THIS set
     if (prevSetReps >= maxReps && prevSetRir >= 1) {
       targetWeight = parseFloat((prevSetWeight + setIncrement).toFixed(1));
       targetReps = minReps;
       setStatus = 'INCREASE_WEIGHT';
-      setReason = `Tavana (${maxReps} tekrar) ulaşıldı: +${setIncrement}kg ekleyip ${minReps} tekrardan seriyi başlatın.`;
+      setReason = pick(
+        `Tavana (${maxReps} tekrar) ulaşıldı: +${setIncrement}kg ekleyip ${minReps} tekrardan seriyi başlatın.`,
+        `Rep ceiling (${maxReps} reps) reached: add +${setIncrement}kg and restart at ${minReps} reps.`
+      );
     }
     // Condition B: Underloaded / very easy set (RIR >= 3) -> Step up weight
     else if (prevSetRir >= 3) {
@@ -504,28 +551,40 @@ export const calculateSmartAutoregulatedOverload = (
       targetWeight = parseFloat((prevSetWeight + aggStep).toFixed(1));
       targetReps = Math.max(minReps, Math.min(maxReps, prevSetReps));
       setStatus = 'INCREASE_WEIGHT';
-      setReason = `Set çok rahat geçti (RIR ${prevSetRir}): +${aggStep}kg ağırlık artırın.`;
+      setReason = pick(
+        `Set çok rahat geçti (RIR ${prevSetRir}): +${aggStep}kg ağırlık artırın.`,
+        `Set felt very easy (RIR ${prevSetRir}): increase weight by +${aggStep}kg.`
+      );
     }
     // Condition C: Inside bracket (minReps <= reps < maxReps) with good RIR (>= 1) -> Increase reps for this set
     else if (prevSetRir >= 1 && prevSetReps >= minReps) {
       targetWeight = prevSetWeight;
       targetReps = Math.min(maxReps, prevSetReps + 1);
       setStatus = 'INCREASE_REPS';
-      setReason = `Ağırlığı koruyun (${prevSetWeight}kg), tavana doğru +1 tekrar hedefleyin (${targetReps} tekrar).`;
+      setReason = pick(
+        `Ağırlığı koruyun (${prevSetWeight}kg), tavana doğru +1 tekrar hedefleyin (${targetReps} tekrar).`,
+        `Maintain weight (${prevSetWeight}kg) and aim for +1 rep toward the ceiling (${targetReps} reps).`
+      );
     }
     // Condition D: Severe underperformance (reps < minReps - 1 and RIR 0) -> Micro-deload / reduce weight for this set
     else if (prevSetReps < minReps - 1 && prevSetRir === 0) {
       targetWeight = Math.max(0, parseFloat((prevSetWeight - setIncrement).toFixed(1)));
       targetReps = minReps;
       setStatus = 'REDUCE_WEIGHT';
-      setReason = `Yüksek yorgunluk/erken tükeniş: Ağırlığı bir kademe hafifletin (${targetWeight}kg).`;
+      setReason = pick(
+        `Yüksek yorgunluk/erken tükeniş: Ağırlığı bir kademe hafifletin (${targetWeight}kg).`,
+        `High fatigue / early failure: drop weight by one increment (${targetWeight}kg).`
+      );
     }
     // Condition E: Maintain weight & reps
     else {
       targetWeight = prevSetWeight;
       targetReps = Math.max(minReps, Math.min(maxReps, prevSetReps));
       setStatus = 'MAINTAIN';
-      setReason = `Temiz form ile ${prevSetWeight}kg'da toparlanarak devam edin.`;
+      setReason = pick(
+        `Temiz form ile ${prevSetWeight}kg'da toparlanarak devam edin.`,
+        `Continue recovering at ${prevSetWeight}kg with clean form.`
+      );
     }
 
     ddpSetTargets.push({
@@ -561,9 +620,12 @@ export const calculateSmartAutoregulatedOverload = (
         minBracketReps: minReps,
         maxBracketReps: maxReps,
         actionType: 'MAINTAIN',
-        actionTitle: 'Ağırlığı Koru',
-        badgeLabel: `Ağırlığı Koru (${prevMaxWeight} kg)`,
-        reason: `Geçmiş seans trendinize göre son seansta geçici bir yorgunluk/düşüş yaşandı. Serinizi korumak için ${prevMaxWeight} kg ile ${prevAvgReps} tekrar toparlanma hedefleyin.`,
+        actionTitle: pick('Ağırlığı Koru', 'Maintain Weight'),
+        badgeLabel: pick(`Ağırlığı Koru (${prevMaxWeight} kg)`, `Maintain Weight (${prevMaxWeight} kg)`),
+        reason: pick(
+          `Geçmiş seans trendinize göre son seansta geçici bir yorgunluk/düşüş yaşandı. Serinizi korumak için ${prevMaxWeight} kg ile ${prevAvgReps} tekrar toparlanma hedefleyin.`,
+          `Compared to your recent trend, the last session showed a temporary dip/fatigue. Target a recovery session at ${prevMaxWeight} kg for ${prevAvgReps} reps to protect your progression.`
+        ),
         isDoubleProgression: true,
         setTargets: ddpSetTargets,
         plateauHistory,
@@ -575,9 +637,12 @@ export const calculateSmartAutoregulatedOverload = (
   if (set1Recommendation.status === 'INCREASE_WEIGHT') {
     const isAggressive = (recentSets[0]?.rir ?? 1) >= 3;
     const actionType: OverloadActionType = isAggressive ? 'AGGRESSIVE_MORE_WEIGHT' : 'MORE_WEIGHT';
-    const actionTitle = 'Ağırlık Artır (Set 1)';
-    const badgeLabel = `Ağırlık Artır (${recWeight} kg)`;
-    const reason = `Set 1 tekrar tavanını aştı (DDP). 1. sette ${recWeight} kg'a çıkın; sonraki setleri bağımsız olarak kendi tavanlarına ulaştıkça artırın.`;
+    const actionTitle = pick('Ağırlık Artır (Set 1)', 'Increase Weight (Set 1)');
+    const badgeLabel = pick(`Ağırlık Artır (${recWeight} kg)`, `Increase Weight (${recWeight} kg)`);
+    const reason = pick(
+      `Set 1 tekrar tavanını aştı (DDP). 1. sette ${recWeight} kg'a çıkın; sonraki setleri bağımsız olarak kendi tavanlarına ulaştıkça artırın.`,
+      `Set 1 reached the rep ceiling (DDP). Move up to ${recWeight} kg on Set 1; progress subsequent sets independently as each hits its ceiling.`
+    );
 
     return {
       recWeight,
@@ -609,9 +674,12 @@ export const calculateSmartAutoregulatedOverload = (
       minBracketReps: minReps,
       maxBracketReps: maxReps,
       actionType: 'MORE_REPS',
-      actionTitle: 'Tekrar Artır',
-      badgeLabel: `Tekrar Artır (+1 Rep)`,
-      reason: `Ağırlığı koruyun (${lastMaxWeight} kg). Dinamik Çift Aşamalı Yükleme (DDP): Her set bağımsız olarak ${maxReps} tekrar tavanına ulaşana kadar önce tekrar artırın.`,
+      actionTitle: pick('Tekrar Artır', 'Increase Reps'),
+      badgeLabel: pick(`Tekrar Artır (+1 Rep)`, `Increase Reps (+1 Rep)`),
+      reason: pick(
+        `Ağırlığı koruyun (${lastMaxWeight} kg). Dinamik Çift Aşamalı Yükleme (DDP): Her set bağımsız olarak ${maxReps} tekrar tavanına ulaşana kadar önce tekrar artırın.`,
+        `Maintain weight (${lastMaxWeight} kg). Dynamic Double Progression (DDP): add reps first until each set independently reaches the ${maxReps}-rep ceiling.`
+      ),
       isDoubleProgression: true,
       setTargets: ddpSetTargets,
       plateauHistory,
@@ -629,9 +697,12 @@ export const calculateSmartAutoregulatedOverload = (
       minBracketReps: minReps,
       maxBracketReps: maxReps,
       actionType: 'LESS_WEIGHT',
-      actionTitle: 'Ağırlığı Azalt',
-      badgeLabel: `Ağırlığı Azalt (${recWeight} kg)`,
-      reason: `Son seans tükenişte ve hedefin altında kaldı. Kas toparlanması için ağırlığı hafifletin (${recWeight} kg).`,
+      actionTitle: pick('Ağırlığı Azalt', 'Reduce Weight'),
+      badgeLabel: pick(`Ağırlığı Azalt (${recWeight} kg)`, `Reduce Weight (${recWeight} kg)`),
+      reason: pick(
+        `Son seans tükenişte ve hedefin altında kaldı. Kas toparlanması için ağırlığı hafifletin (${recWeight} kg).`,
+        `Last session reached failure below target. Lighten the load (${recWeight} kg) to support muscle recovery.`
+      ),
       isDoubleProgression: false,
       setTargets: ddpSetTargets,
       plateauHistory,
@@ -648,9 +719,12 @@ export const calculateSmartAutoregulatedOverload = (
     minBracketReps: minReps,
     maxBracketReps: maxReps,
     actionType: 'MAINTAIN',
-    actionTitle: 'Ağırlığı Koru',
-    badgeLabel: `Ağırlığı Koru (Form Sabit)`,
-    reason: `Temiz hareket formu ve RIR 1-2 aralığında kalarak aynı ağırlıkta (${lastMaxWeight} kg) devam edin.`,
+    actionTitle: pick('Ağırlığı Koru', 'Maintain Weight'),
+    badgeLabel: pick(`Ağırlığı Koru (Form Sabit)`, `Maintain Weight (Keep Form)`),
+    reason: pick(
+      `Temiz hareket formu ve RIR 1-2 aralığında kalarak aynı ağırlıkta (${lastMaxWeight} kg) devam edin.`,
+      `Stay at ${lastMaxWeight} kg with clean technique and RIR 1-2.`
+    ),
     isDoubleProgression: true,
     setTargets: ddpSetTargets,
     plateauHistory,
@@ -706,20 +780,20 @@ export const evaluateWeeklyMuscleVolumeLandmarks = (
     if (muscle === 'Kardiyo') return;
     const sets = hardSetsMap[muscle];
     let status: 'BELOW_MEV' | 'MEV' | 'MAV' | 'MRV' | 'OVER_MRV' = 'BELOW_MEV';
-    let label = 'Hacim Yetersiz (<6 Set)';
+    let label = pick('Hacim Yetersiz (<6 Set)', 'Insufficient Volume (<6 Sets)');
 
     if (sets >= 22) {
       status = 'OVER_MRV';
-      label = 'Aşırı Yükleme (>22 Set / Overtraining Riski)';
+      label = pick('Aşırı Yükleme (>22 Set / Overtraining Riski)', 'Overload (>22 Sets / Overtraining Risk)');
     } else if (sets >= 19) {
       status = 'MRV';
-      label = 'Tavan Hacim (MRV: 19-22 Set)';
+      label = pick('Tavan Hacim (MRV: 19-22 Set)', 'Ceiling Volume (MRV: 19-22 Sets)');
     } else if (sets >= 10) {
       status = 'MAV';
-      label = 'İdeal Hipertrofi Aralığı (MAV: 10-18 Set)';
+      label = pick('İdeal Hipertrofi Aralığı (MAV: 10-18 Set)', 'Ideal Hypertrophy Range (MAV: 10-18 Sets)');
     } else if (sets >= 6) {
       status = 'MEV';
-      label = 'Minimum Etkili Hacim (MEV: 6-9 Set)';
+      label = pick('Minimum Etkili Hacim (MEV: 6-9 Set)', 'Minimum Effective Volume (MEV: 6-9 Sets)');
     }
 
     result[muscle] = { hardSets: sets, status, label };
@@ -737,18 +811,21 @@ export const generateLocalCoachAnalysis = (
   prs: Record<string, PersonalRecord>
 ): CoachAnalysisResult => {
   const stats = calculateUserStats(workouts);
-  const nowTime = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  const nowTime = new Date().toLocaleTimeString(getActiveLocaleTag(), { hour: '2-digit', minute: '2-digit' });
 
   if (workouts.length === 0) {
     return {
-      summary: 'Henüz antrenman kaydı bulunmuyor. İlk antrenmanınızı tamamladıktan sonra performans analiziniz burada görüntülenecektir.',
+      summary: pick(
+        'Henüz antrenman kaydı bulunmuyor. İlk antrenmanınızı tamamladıktan sonra performans analiziniz burada görüntülenecektir.',
+        'No workouts logged yet. Your performance analysis will appear here after you complete your first workout.'
+      ),
       recommendations: [
-        'Haftalık 3-4 gün antrenman hedefi belirleyin.',
-        'Her sert sette RIR 1-2 seviyesini hedefleyerek tükenişe yakın çalışın.',
-        'Kardiyo seanslarınızı antrenman sonrasına planlayın.'
+        pick('Haftalık 3-4 gün antrenman hedefi belirleyin.', 'Set a goal of 3-4 training days per week.'),
+        pick('Her sert sette RIR 1-2 seviyesini hedefleyerek tükenişe yakın çalışın.', 'Train close to failure by targeting RIR 1-2 on every hard set.'),
+        pick('Kardiyo seanslarınızı antrenman sonrasına planlayın.', 'Schedule your cardio sessions after lifting.'),
       ],
-      muscleBalanceComment: 'Henüz kas grubu verisi birikmedi.',
-      overloadTip: 'Temel bileşik (Barbell/Dumbbell) hareketlerle başlayın.',
+      muscleBalanceComment: pick('Henüz kas grubu verisi birikmedi.', 'Not enough muscle group data yet.'),
+      overloadTip: pick('Temel bileşik (Barbell/Dumbbell) hareketlerle başlayın.', 'Start with foundational compound (Barbell/Dumbbell) movements.'),
       score: 75,
       timestamp: nowTime,
     };
@@ -759,23 +836,41 @@ export const generateLocalCoachAnalysis = (
 
   // Identify any muscle groups in MAV, MEV, or approaching MRV
   const activeLandmarks = Object.entries(volumeLandmarks).filter(([_, v]) => v.hardSets > 0);
-  const mavGroups = activeLandmarks.filter(([_, v]) => v.status === 'MAV').map(([k]) => k);
-  const overMrvGroups = activeLandmarks.filter(([_, v]) => v.status === 'OVER_MRV').map(([k]) => k);
-  const belowMevGroups = activeLandmarks.filter(([_, v]) => v.status === 'BELOW_MEV').map(([k]) => k);
+  const mavGroups = activeLandmarks.filter(([_, v]) => v.status === 'MAV').map(([k]) => translateCategory(k));
+  const overMrvGroups = activeLandmarks.filter(([_, v]) => v.status === 'OVER_MRV').map(([k]) => translateCategory(k));
+  const belowMevGroups = activeLandmarks.filter(([_, v]) => v.status === 'BELOW_MEV').map(([k]) => translateCategory(k));
 
-  let summary = `Son 7 günde toplam ${stats.totalHardSets} sert set (RIR ≤ 3) tamamlandı. Aktif gerilim süresi (TUT): ${stats.activeWorkTimeMinutes} dk. Program uyum oranınız %${stats.avgWorkoutCompliance}.`;
+  let summary = pick(
+    `Son 7 günde toplam ${stats.totalHardSets} sert set (RIR ≤ 3) tamamlandı. Aktif gerilim süresi (TUT): ${stats.activeWorkTimeMinutes} dk. Program uyum oranınız %${stats.avgWorkoutCompliance}.`,
+    `Completed ${stats.totalHardSets} hard sets (RIR ≤ 3) in the last 7 days. Active time under tension (TUT): ${stats.activeWorkTimeMinutes} min. Program compliance: ${stats.avgWorkoutCompliance}%.`
+  );
   
-  let overloadTip = 'Dinamik Çift Aşamalı Yükleme (DDP): 1. set tavan tekrara ulaştığında sadece 1. setin yükünü artırın; diğer setler bağımsız ilerlesin.';
+  let overloadTip = pick(
+    'Dinamik Çift Aşamalı Yükleme (DDP): 1. set tavan tekrara ulaştığında sadece 1. setin yükünü artırın; diğer setler bağımsız ilerlesin.',
+    'Dynamic Double Progression (DDP): when Set 1 hits the rep ceiling, increase only Set 1; let remaining sets progress independently.'
+  );
   if (overMrvGroups.length > 0) {
-    overloadTip = `${overMrvGroups.join(', ')} bölgesi için haftalık hacim MRV (20+ set) sınırını aştı. Toparlanma için hacmi MAV seviyesine çekin.`;
+    overloadTip = pick(
+      `${overMrvGroups.join(', ')} bölgesi için haftalık hacim MRV (20+ set) sınırını aştı. Toparlanma için hacmi MAV seviyesine çekin.`,
+      `Weekly volume for ${overMrvGroups.join(', ')} exceeded MRV (20+ sets). Reduce volume back to MAV to recover.`
+    );
   }
 
-  let muscleBalance = 'Kas grupları genelinde çalışma seti dağılımı dengeli ilerliyor.';
+  let muscleBalance = pick(
+    'Kas grupları genelinde çalışma seti dağılımı dengeli ilerliyor.',
+    'Working set distribution is balanced across muscle groups.'
+  );
   if (mavGroups.length > 0) {
-    muscleBalance = `${mavGroups.join(', ')} grubu ideal hipertrofi hacminde (MAV: 10-18 set/hafta).`;
+    muscleBalance = pick(
+      `${mavGroups.join(', ')} grubu ideal hipertrofi hacminde (MAV: 10-18 set/hafta).`,
+      `${mavGroups.join(', ')} in the ideal hypertrophy volume range (MAV: 10-18 sets/week).`
+    );
   }
   if (belowMevGroups.length > 0 && belowMevGroups.length <= 3) {
-    muscleBalance += ` ${belowMevGroups.join(', ')} henüz MEV (<6 set) altında.`;
+    muscleBalance += pick(
+      ` ${belowMevGroups.join(', ')} henüz MEV (<6 set) altında.`,
+      ` ${belowMevGroups.join(', ')} still below MEV (<6 sets).`
+    );
   }
 
   let score = 85;
@@ -796,16 +891,35 @@ export const generateLocalCoachAnalysis = (
   });
 
   const recs = [
-    `Haftalık sert setleriniz (RIR ≤ 3) kas gelişimini tetikleyen efektif aralıkta.`,
-    `Dinamik Çift Aşamalı Yükleme (DDP) ile her seti bağımsız takip edin; hafif dambıllarda mikro yükleme uygulayın.`,
-    `Aynı kiloda 3 seans üst üste takılma yaşanırsa sistem otomatik Deload (yarı hacim, -%10 yük) önerecektir.`
+    pick(
+      `Haftalık sert setleriniz (RIR ≤ 3) kas gelişimini tetikleyen efektif aralıkta.`,
+      `Your weekly hard sets (RIR ≤ 3) are in the effective hypertrophy stimulus range.`
+    ),
+    pick(
+      `Dinamik Çift Aşamalı Yükleme (DDP) ile her seti bağımsız takip edin; hafif dambıllarda mikro yükleme uygulayın.`,
+      `Track each set independently with Dynamic Double Progression (DDP); use micro-loading on lighter dumbbells.`
+    ),
+    pick(
+      `Aynı kiloda 3 seans üst üste takılma yaşanırsa sistem otomatik Deload (yarı hacim, -%10 yük) önerecektir.`,
+      `If you stall at the same load for 3 consecutive sessions, the system will automatically recommend a Deload (half volume, -10% load).`
+    ),
   ];
 
   if (highAxialCount >= 3) {
-    recs.push(`Yüksek aksiyel yükleme (omurga basısı) tespit edildi: Ağır serbest bileşiklerde dinlenme süresini dinamik olarak 3+ dakikaya çıkarın.`);
+    recs.push(
+      pick(
+        `Yüksek aksiyel yükleme (omurga basısı) tespit edildi: Ağır serbest bileşiklerde dinlenme süresini dinamik olarak 3+ dakikaya çıkarın.`,
+        `High axial loading (spinal compression) detected: dynamically extend rest intervals to 3+ minutes on heavy free-weight compounds.`
+      )
+    );
   }
   if (lengthenedBiasedCount >= 4) {
-    recs.push(`Gerilmiş pozisyonda yüksek mekanik gerilim (Lengthened-Biased) tespit edildi: Kas toparlanma süresini 48-72 saat olarak koruyun.`);
+    recs.push(
+      pick(
+        `Gerilmiş pozisyonda yüksek mekanik gerilim (Lengthened-Biased) tespit edildi: Kas toparlanma süresini 48-72 saat olarak koruyun.`,
+        `High stretch-mediated tension (Lengthened-Biased) detected: allow 48-72 hours for muscle recovery.`
+      )
+    );
   }
 
   return {
@@ -1078,7 +1192,10 @@ export const suggestBackOffWeightDrop = (
       predictedReps,
       targetRepRange,
       dropPercentage: 0,
-      reason: `Neuromuscular decay normal: Rep fall-off (${predictedReps} reps) is within target bracket (≥ ${minReps} reps). Maintain ${currentWeight} kg.`,
+      reason: pick(
+        `Nöromüsküler düşüş normal: Tahmini tekrar (${predictedReps} tekrar) hedef aralığın içinde (≥ ${minReps} tekrar). ${currentWeight} kg ile devam edin.`,
+        `Neuromuscular decay normal: Rep fall-off (${predictedReps} reps) is within target bracket (≥ ${minReps} reps). Maintain ${currentWeight} kg.`
+      ),
     };
   }
 
@@ -1097,7 +1214,10 @@ export const suggestBackOffWeightDrop = (
     predictedReps,
     targetRepRange,
     dropPercentage: Math.round(dropPct * 100),
-    reason: `Intra-workout fatigue detected: Predicted reps (${predictedReps}) drop below min bracket (${minReps}). Back-off drop of ~${Math.round(dropPct * 100)}% recommended to stay in effective hypertrophy bracket.`,
+    reason: pick(
+      `Antrenman içi yorgunluk tespit edildi: Tahmini tekrar (${predictedReps}) alt sınırın (${minReps}) altına düşüyor. Etkili hipertrofi aralığında kalmak için ~%${Math.round(dropPct * 100)} ağırlık düşürme önerilir.`,
+      `Intra-workout fatigue detected: Predicted reps (${predictedReps}) drop below min bracket (${minReps}). Back-off drop of ~${Math.round(dropPct * 100)}% recommended to stay in effective hypertrophy bracket.`
+    ),
   };
 };
 
@@ -1125,43 +1245,61 @@ export const getMesocyclePhaseTarget = (
       return {
         phase: 'ACCUMULATION_W1',
         targetRir: 3,
-        volumeFocus: 'Minimum Etkili Hacim (MEV)',
-        intensityDescription: 'RIR 3 - Temiz hareket formu ve başlangıç yükleme temeli.',
+        volumeFocus: pick('Minimum Etkili Hacim (MEV)', 'Minimum Effective Volume (MEV)'),
+        intensityDescription: pick(
+          'RIR 3 - Temiz hareket formu ve başlangıç yükleme temeli.',
+          'RIR 3 - Clean movement technique and baseline loading.'
+        ),
       };
     case 'ACCUMULATION_W2':
       return {
         phase: 'ACCUMULATION_W2',
         targetRir: 2,
-        volumeFocus: 'Erken Birikim (MEV + 2 set)',
-        intensityDescription: 'RIR 2 - Dinamik çift aşamalı yükleme ile tekrar/ağırlık artışı.',
+        volumeFocus: pick('Erken Birikim (MEV + 2 set)', 'Early Accumulation (MEV + 2 sets)'),
+        intensityDescription: pick(
+          'RIR 2 - Dinamik çift aşamalı yükleme ile tekrar/ağırlık artışı.',
+          'RIR 2 - Rep and load progression via dynamic double progression.'
+        ),
       };
     case 'ACCUMULATION_W3':
       return {
         phase: 'ACCUMULATION_W3',
         targetRir: 2,
-        volumeFocus: 'Orta Birikim (MAV Alt Sınır)',
-        intensityDescription: 'RIR 2 - Temel bileşik hareketlerde set hacmini artırma.',
+        volumeFocus: pick('Orta Birikim (MAV Alt Sınır)', 'Mid Accumulation (Lower MAV)'),
+        intensityDescription: pick(
+          'RIR 2 - Temel bileşik hareketlerde set hacmini artırma.',
+          'RIR 2 - Ramping set volume on primary compound movements.'
+        ),
       };
     case 'ACCUMULATION_W4':
       return {
         phase: 'ACCUMULATION_W4',
         targetRir: 1,
-        volumeFocus: 'Zirve Yükleme (MAV Üst Sınır)',
-        intensityDescription: 'RIR 1 - Yüksek efor ve hipertrofi zirve uyarımı.',
+        volumeFocus: pick('Zirve Yükleme (MAV Üst Sınır)', 'Peak Overload (Upper MAV)'),
+        intensityDescription: pick(
+          'RIR 1 - Yüksek efor ve hipertrofi zirve uyarımı.',
+          'RIR 1 - High effort and peak hypertrophy stimulus.'
+        ),
       };
     case 'OVERREACHING':
       return {
         phase: 'OVERREACHING',
         targetRir: 0,
-        volumeFocus: 'Maksimum Toparlanabilir Hacim (MRV)',
-        intensityDescription: 'RIR 0-1 - Tam tükeniş testi ve overreaching mikro döngüsü.',
+        volumeFocus: pick('Maksimum Toparlanabilir Hacim (MRV)', 'Maximum Recoverable Volume (MRV)'),
+        intensityDescription: pick(
+          'RIR 0-1 - Tam tükeniş testi ve overreaching mikro döngüsü.',
+          'RIR 0-1 - Near-failure testing and overreaching microcycle.'
+        ),
       };
     case 'REACTIVE_DELOAD':
       return {
         phase: 'REACTIVE_DELOAD',
         targetRir: 4,
-        volumeFocus: 'Reaktif Deload (%50 Hacim, -%10 Yük)',
-        intensityDescription: 'RIR 4 - Akut platodan ve yüksek yorgunluktan toparlanma.',
+        volumeFocus: pick('Reaktif Deload (%50 Hacim, -%10 Yük)', 'Reactive Deload (50% Volume, -10% Load)'),
+        intensityDescription: pick(
+          'RIR 4 - Akut platodan ve yüksek yorgunluktan toparlanma.',
+          'RIR 4 - Recovering from acute plateau and high fatigue.'
+        ),
       };
     case 'PLANNED_DELOAD':
     default:
@@ -1169,15 +1307,21 @@ export const getMesocyclePhaseTarget = (
         return {
           phase: 'ACCUMULATION_W1',
           targetRir: 3,
-          volumeFocus: 'Minimum Etkili Hacim (MEV)',
-          intensityDescription: 'RIR 3 - Temiz form ve başlangıç yükleme temeli.',
+          volumeFocus: pick('Minimum Etkili Hacim (MEV)', 'Minimum Effective Volume (MEV)'),
+          intensityDescription: pick(
+            'RIR 3 - Temiz form ve başlangıç yükleme temeli.',
+            'RIR 3 - Clean form and baseline loading.'
+          ),
         };
       }
       return {
         phase: 'PLANNED_DELOAD',
         targetRir: 4,
-        volumeFocus: 'Planlı Deload (%50 Hacim, -%10 Yük)',
-        intensityDescription: 'RIR 4-5 - Santral sinir sistemi ve bağ dokusu tam toparlanması.',
+        volumeFocus: pick('Planlı Deload (%50 Hacim, -%10 Yük)', 'Planned Deload (50% Volume, -10% Load)'),
+        intensityDescription: pick(
+          'RIR 4-5 - Santral sinir sistemi ve bağ dokusu tam toparlanması.',
+          'RIR 4-5 - Full CNS and connective tissue recovery.'
+        ),
       };
   }
 };
@@ -1195,7 +1339,10 @@ export const calculateHypertrophyVolumeAdaptation = (
     return {
       setDelta: 0,
       action: 'MAINTAIN',
-      reason: 'Geri bildirim belirtilmedi. Mevcut set hacmi korunuyor.',
+      reason: pick(
+        'Geri bildirim belirtilmedi. Mevcut set hacmi korunuyor.',
+        'No feedback provided. Keeping current set volume.'
+      ),
     };
   }
 
@@ -1206,7 +1353,10 @@ export const calculateHypertrophyVolumeAdaptation = (
     return {
       setDelta: -2,
       action: 'DELOAD_OR_SWAP',
-      reason: 'Eklemlerde ağrı/rahatsızlık yüksek. Aşırı yıpranmayı önlemek için -2 set azaltın veya biyomekanik alternatif egzersize geçin.',
+      reason: pick(
+        'Eklemlerde ağrı/rahatsızlık yüksek. Aşırı yıpranmayı önlemek için -2 set azaltın veya biyomekanik alternatif egzersize geçin.',
+        'Joint pain/discomfort is high. Drop 2 sets or switch to a biomechanically friendly alternative to prevent overuse.'
+      ),
     };
   }
 
@@ -1214,7 +1364,10 @@ export const calculateHypertrophyVolumeAdaptation = (
     return {
       setDelta: -1,
       action: 'REDUCE_SET',
-      reason: 'Aşırı yorgunluk/kas ağrısı (DOMS) ve toparlanma yetersizliği. Gelecek hafta -1 set azaltarak toparlanmayı destekleyin.',
+      reason: pick(
+        'Aşırı yorgunluk/kas ağrısı (DOMS) ve toparlanma yetersizliği. Gelecek hafta -1 set azaltarak toparlanmayı destekleyin.',
+        'Excessive fatigue/muscle soreness (DOMS) and poor recovery. Reduce by 1 set next week to support recovery.'
+      ),
     };
   }
 
@@ -1223,7 +1376,10 @@ export const calculateHypertrophyVolumeAdaptation = (
     return {
       setDelta: 1,
       action: 'ADD_SET',
-      reason: 'Yüksek efor/uyarım, sıfır eklem rahatsızlığı ve toparlanma uygun. Hacim artırımı için gelecek hafta +1 çalışma seti ekleyin.',
+      reason: pick(
+        'Yüksek efor/uyarım, sıfır eklem rahatsızlığı ve toparlanma uygun. Hacim artırımı için gelecek hafta +1 çalışma seti ekleyin.',
+        'Strong stimulus, zero joint discomfort, and good recovery. Add +1 working set next week to accumulate volume.'
+      ),
     };
   }
 
@@ -1232,7 +1388,10 @@ export const calculateHypertrophyVolumeAdaptation = (
     return {
       setDelta: 1,
       action: 'ADD_SET',
-      reason: 'Düşük efor ve hızlı toparlanma tespit edildi (MEV altı). Uyarımı artırmak için +1 set ekleyin.',
+      reason: pick(
+        'Düşük efor ve hızlı toparlanma tespit edildi (MEV altı). Uyarımı artırmak için +1 set ekleyin.',
+        'Low fatigue and fast recovery detected (below MEV). Add +1 set to increase stimulus.'
+      ),
     };
   }
 
@@ -1240,7 +1399,9 @@ export const calculateHypertrophyVolumeAdaptation = (
   return {
     setDelta: 0,
     action: 'MAINTAIN',
-    reason: 'İdeal efor ve toparlanma dengesi. Mevcut set sayısını koruyarak progresif aşırı yüklemeye odaklanın.',
+    reason: pick(
+      'İdeal efor ve toparlanma dengesi. Mevcut set sayısını koruyarak progresif aşırı yüklemeye odaklanın.',
+      'Ideal balance of effort and recovery. Maintain your current set count and focus on progressive overload.'
+    ),
   };
 };
-

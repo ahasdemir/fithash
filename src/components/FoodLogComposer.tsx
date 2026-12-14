@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { translateMealType, useI18n } from '../i18n';
 import {
   COMPOSER_MEAL_ORDER,
   COMPOSER_MIN_TOUCH_TARGET,
@@ -79,6 +80,7 @@ export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps>
   disabled = false,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const totals = useMemo(
@@ -90,7 +92,7 @@ export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps>
     return null;
   }
 
-  const mealShort = SHORT_MEAL_LABELS[meal];
+  const mealShort = translateMealType(meal.toLowerCase(), language);
   const roundedKcal = Math.round(totals.calories);
 
   const handlePress = () => {
@@ -109,7 +111,10 @@ export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps>
       disabled={disabled}
       activeOpacity={0.75}
       accessibilityRole="button"
-      accessibilityLabel={`Dünün aynısı, ${mealShort} öğünü, ${yesterdayEntries.length} öğe, ${roundedKcal} kalori. Onay ekranında aç.`}
+      accessibilityLabel={pick(
+        `Dünün aynısı, ${mealShort} öğünü, ${yesterdayEntries.length} öğe, ${roundedKcal} kalori. Onay ekranında aç.`,
+        `Same as yesterday, ${mealShort} meal, ${yesterdayEntries.length} items, ${roundedKcal} calories. Open in review sheet.`
+      )}
     >
       <Ionicons
         name="repeat-outline"
@@ -124,8 +129,11 @@ export const MealYesterdayRepeatButton: React.FC<MealYesterdayRepeatButtonProps>
         ellipsizeMode="tail"
       >
         {compact
-          ? `Dünün aynısı · ${mealShort}`
-          : `Dünün aynısı · ${mealShort} (${yesterdayEntries.length} öğe · ${roundedKcal} kcal)`}
+          ? pick(`Dünün aynısı · ${mealShort}`, `Same as yesterday · ${mealShort}`)
+          : pick(
+              `Dünün aynısı · ${mealShort} (${yesterdayEntries.length} öğe · ${roundedKcal} kcal)`,
+              `Same as yesterday · ${mealShort} (${yesterdayEntries.length} items · ${roundedKcal} kcal)`
+            )}
       </Text>
       {!compact ? (
         <Ionicons
@@ -180,6 +188,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
   autoFocus = false,
 }) => {
   const { colors } = useTheme();
+  const { pick, locale, language } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const trimmed = text.trim();
@@ -210,7 +219,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
     [showSelectedYesterdayChip, activeYesterdayEntries]
   );
 
-  const selectedMealShort = SHORT_MEAL_LABELS[selectedMeal];
+  const selectedMealShort = translateMealType(selectedMeal.toLowerCase(), language);
 
   const handlePressSelectedYesterday = () => {
     if (onCopyYesterdayMeal) {
@@ -236,7 +245,10 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             importantForAccessibility="no"
           />
           <Text style={styles.activeDateChipText} numberOfLines={1} ellipsizeMode="tail">
-            {activeDateLabel} · {SHORT_MEAL_LABELS[selectedMeal]} öğününe eklenecek
+            {pick(
+              `${activeDateLabel} · ${selectedMealShort} öğününe eklenecek`,
+              `${activeDateLabel} · Adding to ${selectedMealShort}`
+            )}
           </Text>
         </View>
       ) : null}
@@ -245,7 +257,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
       <View style={styles.mealStrip} accessibilityRole="radiogroup">
         {COMPOSER_MEAL_ORDER.map(meal => {
           const isSelected = meal === selectedMeal;
-          const label = SHORT_MEAL_LABELS[meal];
+          const label = translateMealType(meal.toLowerCase(), language);
           return (
             <TouchableOpacity
               key={meal}
@@ -256,7 +268,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
               onPress={() => onSelectMeal(meal)}
               activeOpacity={0.75}
               accessibilityRole="radio"
-              accessibilityLabel={`${label} öğünü`}
+              accessibilityLabel={pick(`${label} öğünü`, `${label} meal`)}
               accessibilityState={{ selected: isSelected }}
             >
               <Text
@@ -288,7 +300,10 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
           <TextInput
             ref={inputRef}
             style={styles.textInput}
-            placeholder="200g tavuk göğsü 150g basmati pilav, yarım kase yoğurt"
+            placeholder={pick(
+              '200g tavuk göğsü 150g basmati pilav, yarım kase yoğurt',
+              '200g chicken breast, 150g basmati rice, half cup yogurt'
+            )}
             placeholderTextColor={colors.textMuted}
             value={text}
             onChangeText={onChangeText}
@@ -301,7 +316,10 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
               if (canSubmit) onSubmit();
             }}
             autoCorrect={false}
-            accessibilityLabel="Yediklerini yaz, örneğin 200 gram tavuk göğsü, 150 gram basmati pilav, yarım kase yoğurt"
+            accessibilityLabel={pick(
+              'Yediklerini yaz, örneğin 200 gram tavuk göğsü, 150 gram basmati pilav, yarım kase yoğurt',
+              'Type what you ate, for example 200 grams chicken breast, 150 grams basmati rice, half cup yogurt'
+            )}
             testID="food-log-composer-input"
           />
           <TouchableOpacity
@@ -309,7 +327,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             style={[styles.clearBtn, text.length === 0 && styles.clearBtnHidden]}
             disabled={text.length === 0}
             accessibilityRole="button"
-            accessibilityLabel="Metni temizle"
+            accessibilityLabel={pick('Metni temizle', 'Clear text')}
             accessibilityElementsHidden={text.length === 0}
             importantForAccessibility={text.length > 0 ? 'yes' : 'no-hide-descendants'}
           >
@@ -334,7 +352,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
         disabled={!canSubmit}
         activeOpacity={0.85}
         accessibilityRole="button"
-        accessibilityLabel="Öğünü çözümle ve kontrol et"
+        accessibilityLabel={pick('Öğünü çözümle ve kontrol et', 'Analyze and review meal')}
         accessibilityState={{ disabled: !canSubmit }}
         testID="food-log-composer-submit"
       >
@@ -355,7 +373,7 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             !canSubmit && styles.submitBtnTextDisabled,
           ]}
         >
-          {isResolving ? 'Çözümleniyor…' : 'Çözümle'}
+          {isResolving ? pick('Çözümleniyor…', 'Analyzing…') : pick('Çözümle', 'Analyze')}
         </Text>
       </TouchableOpacity>
 
@@ -390,9 +408,14 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
           onPress={handlePressSelectedYesterday}
           activeOpacity={0.75}
           accessibilityRole="button"
-          accessibilityLabel={`Dünün ${selectedMealShort} öğününü kopyala, ${activeYesterdayEntries.length} öğe, ${Math.round(yesterdayTotals.calories)} kalori${
-            todayMealEntryCount > 0 ? ', onay ekranında kontrol et' : ''
-          }`}
+          accessibilityLabel={pick(
+            `Dünün ${selectedMealShort} öğününü kopyala, ${activeYesterdayEntries.length} öğe, ${Math.round(yesterdayTotals.calories)} kalori${
+              todayMealEntryCount > 0 ? ', onay ekranında kontrol et' : ''
+            }`,
+            `Copy yesterday's ${selectedMealShort}, ${activeYesterdayEntries.length} items, ${Math.round(yesterdayTotals.calories)} calories${
+              todayMealEntryCount > 0 ? ', review in confirmation sheet' : ''
+            }`
+          )}
         >
           <Ionicons
             name="repeat-outline"
@@ -402,8 +425,10 @@ export const FoodLogComposer: React.FC<FoodLogComposerProps> = ({
             importantForAccessibility="no"
           />
           <Text style={styles.yesterdayChipText} numberOfLines={1} ellipsizeMode="tail">
-            Dünün aynısı · {selectedMealShort} ({activeYesterdayEntries.length} öğe ·{' '}
-            {Math.round(yesterdayTotals.calories)} kcal)
+            {pick(
+              `Dünün aynısı · ${selectedMealShort} (${activeYesterdayEntries.length} öğe · ${Math.round(yesterdayTotals.calories)} kcal)`,
+              `Same as yesterday · ${selectedMealShort} (${activeYesterdayEntries.length} items · ${Math.round(yesterdayTotals.calories)} kcal)`
+            )}
           </Text>
           <Ionicons
             name="chevron-forward"

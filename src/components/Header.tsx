@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ThemeColors, useTheme } from '../theme';
+import { useI18n } from '../i18n';
 
 interface HeaderProps {
   title: string;
@@ -21,6 +22,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { mode, colors, toggleTheme } = useTheme();
+  const { pick } = useI18n();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const handleToggleTheme = () => {
@@ -47,7 +49,7 @@ export const Header: React.FC<HeaderProps> = ({
           style={styles.iconButton}
           onPress={handleToggleTheme}
           activeOpacity={0.75}
-          accessibilityLabel="Tema Değiştir"
+          accessibilityLabel={pick('Tema Değiştir', 'Toggle Theme')}
         >
           <Ionicons
             name={mode === 'dark' ? 'sunny-outline' : 'moon-outline'}
@@ -63,7 +65,7 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Ionicons name="flame-outline" size={14} color={colors.textPrimary} />
           <Text style={styles.streakText} numberOfLines={1} ellipsizeMode="tail">
-            {`${streakDays} GÜN`}
+            {pick(`${streakDays} GÜN`, `${streakDays}D`)}
           </Text>
         </TouchableOpacity>
 
@@ -72,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
             style={styles.iconButton}
             onPress={onOpenSettings}
             activeOpacity={0.75}
-            accessibilityLabel="Ayarlar"
+            accessibilityLabel={pick('Ayarlar', 'Settings')}
           >
             <Ionicons name="settings-outline" size={16} color={colors.textPrimary} />
           </TouchableOpacity>

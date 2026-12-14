@@ -10,6 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS , useTheme , subscribeTheme } from '../theme';
+import { getMonthsFull, getWeekdaysShortMonFirst, useI18n } from '../i18n';
 import { WorkoutSession } from '../types/fitness';
 import { calculateStreakDays, getMondayOfWeek, getLocalDateString } from '../services/storage';
 
@@ -24,11 +25,6 @@ interface StreakModalProps {
   onUpdateWorkoutDays: (days: number[]) => void;
 }
 
-const MONTH_NAMES = [
-  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'
-];
-
 export const StreakModal: React.FC<StreakModalProps> = ({
   visible,
   onClose,
@@ -38,11 +34,15 @@ export const StreakModal: React.FC<StreakModalProps> = ({
   onUpdateWorkoutDays,
 }) => {
   useTheme();
+  const { pick, locale, language } = useI18n();
   const today = new Date();
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(new Date());
   const [customAlert, setCustomAlert] = useState<CustomAlertOptions | null>(null);
 
   if (!visible) return null;
+
+  const monthNames = getMonthsFull(language);
+  const weekdaysShort = getWeekdaysShortMonFirst(language);
 
   const targetDays = Math.max(1, Array.isArray(workoutDays) ? workoutDays.length : (workoutDays || 4));
   const streakCount = calculateStreakDays(workouts, targetDays, weeklyTargetHistory);
@@ -150,11 +150,16 @@ export const StreakModal: React.FC<StreakModalProps> = ({
           activeOpacity={hasCompletedWorkout ? 0.7 : 1}
           onPress={() => {
             if (dayWorkouts && dayWorkouts.length > 0) {
-              const summary = dayWorkouts.map(w => `• ${w.name} (${(w.totalVolume || 0).toLocaleString('tr-TR')} kg hacim)`).join('\n');
+              const summary = dayWorkouts
+                .map(
+                  w =>
+                    `• ${w.name} (${(w.totalVolume || 0).toLocaleString(locale)} kg ${pick('hacim', 'volume')})`
+                )
+                .join('\n');
               setCustomAlert({
                 visible: true,
                 type: 'info',
-                title: `${cellDateStr} Antrenmanı`,
+                title: pick(`${cellDateStr} Antrenmanı`, `${cellDateStr} Workout`),
                 message: summary,
                 onConfirm: () => setCustomAlert(null),
               });
@@ -187,8 +192,15 @@ export const StreakModal: React.FC<StreakModalProps> = ({
         {/* Modal Header */}
         <View style={styles.header}>
           <View style={{ flex: 1, marginRight: 10 }}>
-            <Text style={styles.modalTitle}>Streak & Haftalık Hedef</Text>
-            <Text style={styles.modalSubTitle}>Haftalık spor hedefini tamamladıkça serin kesintisiz devam eder.</Text>
+            <Text style={styles.modalTitle}>
+              {pick('Streak & Haftalık Hedef', 'Streak & Weekly Goal')}
+            </Text>
+            <Text style={styles.modalSubTitle}>
+              {pick(
+                'Haftalık spor hedefini tamamladıkça serin kesintisiz devam eder.',
+                'Hit your weekly workout goal to keep your streak going.'
+              )}
+            </Text>
           </View>
           <TouchableOpacity style={styles.closeBtn} onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <Ionicons name="close-circle" size={28} color={COLORS.textMuted} />
@@ -200,11 +212,18 @@ export const StreakModal: React.FC<StreakModalProps> = ({
           <View style={styles.heroCard}>
             <View style={styles.heroTop}>
               <Ionicons name="flame" size={32} color={COLORS.primaryText} />
-              <Text style={styles.heroVal}>{streakCount} Gün</Text>
+              <Text style={styles.heroVal}>
+                {streakCount} {pick('Gün', streakCount === 1 ? 'Day' : 'Days')}
+              </Text>
             </View>
-            <Text style={styles.heroTitle}>Aktif Antrenman Serisi</Text>
+            <Text style={styles.heroTitle}>
+              {pick('Aktif Antrenman Serisi', 'Active Workout Streak')}
+            </Text>
             <Text style={styles.heroSub}>
-              Haftalık Hedef: {targetDays} Gün • Bu Hafta: {completedThisWeekCount}/{targetDays} Gün
+              {pick(
+                `Haftalık Hedef: ${targetDays} Gün • Bu Hafta: ${completedThisWeekCount}/${targetDays} Gün`,
+                `Weekly Goal: ${targetDays} Days • This Week: ${completedThisWeekCount}/${targetDays} Days`
+              )}
             </Text>
           </View>
 
@@ -217,10 +236,12 @@ export const StreakModal: React.FC<StreakModalProps> = ({
                   size={18}
                   color={isTargetMetThisWeek ? COLORS.pastel.green : COLORS.primary}
                 />
-                <Text style={styles.weekProgressTitle}>Bu Haftanın Durumu</Text>
+                <Text style={styles.weekProgressTitle}>
+                  {pick('Bu Haftanın Durumu', 'This Week’s Progress')}
+                </Text>
               </View>
               <Text style={[styles.weekProgressBadge, isTargetMetThisWeek && styles.weekProgressBadgeSuccess]}>
-                {completedThisWeekCount} / {targetDays} Gün ({progressPercent}%)
+                {completedThisWeekCount} / {targetDays} {pick('Gün', 'Days')} ({progressPercent}%)
               </Text>
             </View>
 
@@ -237,16 +258,27 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 
             <Text style={styles.weekProgressMsg}>
               {isTargetMetThisWeek
-                ? 'Harika! Bu haftaki hedefini tamamladın. Serin güvende.'
-                : `Haftalık hedefe ulaşmak için bu hafta ${remainingNeeded} gün daha spor yapmalısın.`}
+                ? pick(
+                    'Harika! Bu haftaki hedefini tamamladın. Serin güvende.',
+                    'Great job! You hit your weekly goal. Your streak is safe.'
+                  )
+                : pick(
+                    `Haftalık hedefe ulaşmak için bu hafta ${remainingNeeded} gün daha spor yapmalısın.`,
+                    `Train ${remainingNeeded} more ${remainingNeeded === 1 ? 'day' : 'days'} this week to hit your weekly goal.`
+                  )}
             </Text>
           </View>
 
           {/* Weekly Target Days Stepper */}
           <View style={styles.targetSection}>
-            <Text style={styles.sectionHeaderTitle}>HAFTALIK HEDEF AYARI</Text>
+            <Text style={styles.sectionHeaderTitle}>
+              {pick('HAFTALIK HEDEF AYARI', 'WEEKLY GOAL SETTING')}
+            </Text>
             <Text style={styles.sectionSubTitle}>
-              Haftada kaç gün antrenman yapmak istediğinizi belirleyin.
+              {pick(
+                'Haftada kaç gün antrenman yapmak istediğinizi belirleyin.',
+                'Choose how many days per week you want to work out.'
+              )}
             </Text>
 
             {/* Stepper Card */}
@@ -270,11 +302,16 @@ export const StreakModal: React.FC<StreakModalProps> = ({
               <View style={styles.stepperCenter}>
                 <View style={styles.stepperNumberRow}>
                   <Ionicons name="barbell" size={20} color={COLORS.primary} />
-                  <Text style={styles.stepperValueText}>{targetDays} Gün</Text>
-                  <Text style={styles.stepperUnitText}>/ Hafta</Text>
+                  <Text style={styles.stepperValueText}>
+                    {targetDays} {pick('Gün', targetDays === 1 ? 'Day' : 'Days')}
+                  </Text>
+                  <Text style={styles.stepperUnitText}>{pick('/ Hafta', '/ Week')}</Text>
                 </View>
                 <Text style={styles.stepperSubText}>
-                  {targetDays} Gün Spor • {7 - targetDays} Gün Dinlenme
+                  {pick(
+                    `${targetDays} Gün Spor • ${7 - targetDays} Gün Dinlenme`,
+                    `${targetDays} Training • ${7 - targetDays} Rest`
+                  )}
                 </Text>
               </View>
 
@@ -303,7 +340,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
               </TouchableOpacity>
 
               <Text style={styles.monthTitle}>
-                {MONTH_NAMES[month]} {year}
+                {monthNames[month]} {year}
               </Text>
 
               <TouchableOpacity style={styles.monthNavBtn} onPress={handleNextMonth}>
@@ -313,7 +350,7 @@ export const StreakModal: React.FC<StreakModalProps> = ({
 
             {/* Days of Week Header */}
             <View style={styles.dowRow}>
-              {['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'].map(dow => (
+              {weekdaysShort.map(dow => (
                 <Text key={dow} style={styles.dowText}>{dow}</Text>
               ))}
             </View>
@@ -327,14 +364,18 @@ export const StreakModal: React.FC<StreakModalProps> = ({
               <View style={[styles.legendDot, { backgroundColor: COLORS.pastel.greenBg, borderColor: COLORS.pastel.green }]}>
                 <Ionicons name="checkmark" size={10} color={COLORS.pastel.green} />
               </View>
-              <Text style={styles.legendText}>Tamamlanan Antrenman Günü</Text>
+              <Text style={styles.legendText}>
+                {pick('Tamamlanan Antrenman Günü', 'Completed Workout Day')}
+              </Text>
             </View>
 
             <View style={styles.legendItem}>
               <View style={[styles.legendDot, { backgroundColor: 'rgba(107, 114, 128, 0.1)', borderColor: 'rgba(107, 114, 128, 0.3)' }]}>
                 <Ionicons name="ellipse" size={6} color="#6B7280" />
               </View>
-              <Text style={styles.legendText}>Dinlenme / Boş Gün</Text>
+              <Text style={styles.legendText}>
+                {pick('Dinlenme / Boş Gün', 'Rest / Off Day')}
+              </Text>
             </View>
           </View>
         </ScrollView>

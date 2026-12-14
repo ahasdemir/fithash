@@ -17,6 +17,7 @@ import {
   getEnvFatSecretProxyApiKey,
   getEnvFatSecretProxyUrl,
 } from '../../constants/fatsecret';
+import { pick } from '../../i18n/core';
 
 export const NUTRITION_CONNECTION_STORAGE_KEY = '@fithash/nutrition_connection_v1';
 export const NUTRITION_USE_PROXY_STORAGE_KEY = '@fithash/nutrition_use_proxy_v1';
@@ -110,26 +111,30 @@ export async function saveUseProxyMode(enabled: boolean): Promise<void> {
 
 /**
  * Validates and normalizes a nutrition proxy connection input.
- * - URL must parse via WHATWG `URL`.
- * - Only `http:` and `https:` protocols are accepted.
- * - Trailing slashes are trimmed.
- * - Query strings (`?`) and fragments (`#`) are rejected on base URLs.
- * - Empty API key is allowed (for unauthenticated loopback proxies).
  */
 export function validateNutritionConnectionInput(
   input: NutritionConnectionInput
 ): NutritionConnectionValidationResult {
   if (!input || typeof input.proxyUrl !== 'string') {
-    return { ok: false, error: 'Geçerli bir proxy adresi girin.' };
+    return {
+      ok: false,
+      error: pick('Geçerli bir proxy adresi girin.', 'Enter a valid proxy URL.'),
+    };
   }
 
   const trimmedUrl = input.proxyUrl.trim();
   if (!trimmedUrl) {
-    return { ok: false, error: 'Proxy adresi boş olamaz.' };
+    return {
+      ok: false,
+      error: pick('Proxy adresi boş olamaz.', 'Proxy URL cannot be empty.'),
+    };
   }
 
   if (/\s/.test(trimmedUrl)) {
-    return { ok: false, error: 'Proxy adresi boşluk içeremez.' };
+    return {
+      ok: false,
+      error: pick('Proxy adresi boşluk içeremez.', 'Proxy URL cannot contain spaces.'),
+    };
   }
 
   let parsed: URL;
@@ -138,35 +143,56 @@ export function validateNutritionConnectionInput(
   } catch {
     return {
       ok: false,
-      error: 'Geçerli bir URL girin (ör. http://192.168.0.3:8790).',
+      error: pick(
+        'Geçerli bir URL girin (ör. http://192.168.0.3:8790).',
+        'Enter a valid URL (e.g. http://192.168.0.3:8790).'
+      ),
     };
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return {
       ok: false,
-      error: 'Yalnızca http:// veya https:// adresleri desteklenir.',
+      error: pick(
+        'Yalnızca http:// veya https:// adresleri desteklenir.',
+        'Only http:// or https:// URLs are supported.'
+      ),
     };
   }
 
   if (!parsed.hostname) {
-    return { ok: false, error: 'Geçerli bir sunucu adresi girin.' };
+    return {
+      ok: false,
+      error: pick('Geçerli bir sunucu adresi girin.', 'Enter a valid server hostname.'),
+    };
   }
 
   if (parsed.search || parsed.hash) {
     return {
       ok: false,
-      error: 'Proxy adresi sorgu (?) veya parça (#) içeremez.',
+      error: pick(
+        'Proxy adresi sorgu (?) veya parça (#) içeremez.',
+        'Proxy URL cannot contain a query (?) or fragment (#).'
+      ),
     };
   }
 
   if (input.apiKey !== undefined && typeof input.apiKey !== 'string') {
-    return { ok: false, error: 'API anahtarı metin olmalıdır.' };
+    return {
+      ok: false,
+      error: pick('API anahtarı metin olmalıdır.', 'API key must be a string.'),
+    };
   }
 
   const trimmedApiKey = (input.apiKey ?? '').trim();
   if (/[\r\n]/.test(trimmedApiKey)) {
-    return { ok: false, error: 'API anahtarı satır sonu karakteri içeremez.' };
+    return {
+      ok: false,
+      error: pick(
+        'API anahtarı satır sonu karakteri içeremez.',
+        'API key cannot contain newline characters.'
+      ),
+    };
   }
 
   const normalizedUrl = parsed.toString().replace(/\/+$/, '');
@@ -231,7 +257,6 @@ export async function loadNutritionConnection(): Promise<NutritionConnection | n
 
 /**
  * Validates, normalizes, and persists the runtime nutrition connection override.
- * Throws an Error with a Turkish validation message if the input is invalid.
  */
 export async function saveNutritionConnection(
   input: NutritionConnectionInput
@@ -326,7 +351,10 @@ export async function testNutritionConnection(
 
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   if (typeof fetchFn !== 'function') {
-    return { ok: false, reason: 'Ağ istemcisi kullanılamıyor' };
+    return {
+      ok: false,
+      reason: pick('Ağ istemcisi kullanılamıyor', 'Network client is unavailable'),
+    };
   }
 
   const timeoutMs = options.timeoutMs ?? NUTRITION_HEALTH_TIMEOUT_MS;
@@ -354,7 +382,13 @@ export async function testNutritionConnection(
 
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
-        return { ok: false, reason: `Yetkilendirme hatası (HTTP ${response.status})` };
+        return {
+          ok: false,
+          reason: pick(
+            `Yetkilendirme hatası (HTTP ${response.status})`,
+            `Authorization error (HTTP ${response.status})`
+          ),
+        };
       }
       return { ok: false, reason: `HTTP ${response.status}` };
     }
@@ -364,7 +398,10 @@ export async function testNutritionConnection(
       if (text.trim()) {
         const parsed = JSON.parse(text) as { ok?: unknown };
         if (parsed && typeof parsed === 'object' && parsed.ok === false) {
-          return { ok: false, reason: 'Sunucu hazır değil' };
+          return {
+            ok: false,
+            reason: pick('Sunucu hazır değil', 'Server is not ready'),
+          };
         }
       }
     } catch {
@@ -378,18 +415,27 @@ export async function testNutritionConnection(
       (err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message)));
     if (isAbort) {
       const seconds = Math.round(timeoutMs / 1000);
-      return { ok: false, reason: `Zaman aşımı (${seconds} sn)` };
+      return {
+        ok: false,
+        reason: pick(`Zaman aşımı (${seconds} sn)`, `Timed out (${seconds}s)`),
+      };
     }
 
     if (err instanceof Error) {
       const msg = err.message.trim();
       if (!msg || /^(network request failed|failed to fetch|fetch failed)$/i.test(msg)) {
-        return { ok: false, reason: 'Sunucuya ulaşılamadı' };
+        return {
+          ok: false,
+          reason: pick('Sunucuya ulaşılamadı', 'Could not reach server'),
+        };
       }
       return { ok: false, reason: msg.slice(0, 120) };
     }
 
-    return { ok: false, reason: 'Sunucuya ulaşılamadı' };
+    return {
+      ok: false,
+      reason: pick('Sunucuya ulaşılamadı', 'Could not reach server'),
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }
