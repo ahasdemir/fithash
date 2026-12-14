@@ -17,20 +17,18 @@ FitHash is built for lifters who care about the numbers: autoregulated load prog
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/workout.jpg" width="420" alt="Workout tab" /><br /><sub><b>Workout</b> — quick start, routines, drag to reorder</sub></td>
-    <td align="center"><img src="docs/screenshots/active-workout.jpg" width="420" alt="Active workout" /><br /><sub><b>Active session</b> — sets, kg, reps, RIR</sub></td>
+    <td align="center"><img src="docs/screenshots/workout.jpg" width="260" alt="Workout" /><br /><sub><b>Workout</b> — quick start, routines, drag to reorder</sub></td>
+    <td align="center"><img src="docs/screenshots/active-workout.jpg" width="260" alt="Active session" /><br /><sub><b>Active session</b> — sets, kg, reps, RIR</sub></td>
+    <td align="center"><img src="docs/screenshots/analytics.jpg" width="260" alt="Analytics" /><br /><sub><b>Analytics</b> — volume, splits, recovery</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/analytics.jpg" width="420" alt="Analytics" /><br /><sub><b>Analytics</b> — volume, splits, recovery</sub></td>
-    <td align="center"><img src="docs/screenshots/history.jpg" width="420" alt="History" /><br /><sub><b>History</b> — every session, editable</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/muscles.jpg" width="420" alt="Muscle recovery" /><br /><sub><b>Recovery</b> — readiness &amp; weekly set targets</sub></td>
-    <td align="center"><img src="docs/screenshots/library.jpg" width="420" alt="Library" /><br /><sub><b>Library</b> — 144 exercises, PRs &amp; filters</sub></td>
+    <td align="center"><img src="docs/screenshots/history.jpg" width="260" alt="History" /><br /><sub><b>History</b> — every session, editable</sub></td>
+    <td align="center"><img src="docs/screenshots/muscles.jpg" width="260" alt="Recovery" /><br /><sub><b>Recovery</b> — readiness &amp; weekly set targets</sub></td>
+    <td align="center"><img src="docs/screenshots/library.jpg" width="260" alt="Library" /><br /><sub><b>Library</b> — 144 exercises, PRs &amp; filters</sub></td>
   </tr>
 </table>
 
-<sub>All screenshots are 1600×900 (16:9). The app screen is shown crisp over a blurred copy of itself; UI captured at a 390×844 viewport with eight weeks of demo training data.</sub>
+<sub>All screenshots are 1080×1920 (9:16). The app screen is shown crisp over a blurred copy of itself; UI captured at a 390×844 viewport with eight weeks of demo training data.</sub>
 
 ---
 
