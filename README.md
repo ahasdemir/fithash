@@ -24,7 +24,7 @@ FitHash is built for lifters who care about the numbers: autoregulated load prog
   <tr>
     <td align="center"><img src="docs/screenshots/history.jpg" width="260" alt="History" /><br /><sub><b>History</b> — every session, editable</sub></td>
     <td align="center"><img src="docs/screenshots/muscles.jpg" width="260" alt="Recovery" /><br /><sub><b>Recovery</b> — readiness &amp; weekly set targets</sub></td>
-    <td align="center"><img src="docs/screenshots/library.jpg" width="260" alt="Library" /><br /><sub><b>Library</b> — 144 exercises, PRs &amp; filters</sub></td>
+    <td align="center"><img src="docs/screenshots/library.jpg" width="260" alt="Library" /><br /><sub><b>Library</b> — 149 exercises, PRs &amp; filters</sub></td>
   </tr>
 </table>
 
