@@ -28,7 +28,7 @@ FitHash is built for lifters who care about the numbers: autoregulated load prog
   </tr>
 </table>
 
-<sub>All screenshots are 1080×1920 (9:16). The app screen is shown crisp over a blurred copy of itself; UI captured at a 390×844 viewport with eight weeks of demo training data.</sub>
+<sub>Tüm ekran görüntüleri 1080×1920 (9:16) ve uygulamanın kendisinden alındı.</sub>
 
 ---
 
